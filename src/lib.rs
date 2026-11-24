@@ -1,12 +1,15 @@
 //! axross-files-matrix as a library: the parts of the city (the binary is
 //! `src/main.rs`; the tests drive the window through [`app::App`]).
 
+pub mod anon;
 pub mod app;
 pub mod bench;
 pub mod cache;
 pub mod camera;
 pub mod city;
 pub mod cli;
+pub mod demo;
+pub mod demo_mcp;
 pub mod detach;
 pub mod dump;
 pub mod flash;

@@ -128,6 +128,10 @@ pub const HELP: &[(&str, &str)] = &[
         "let the mouse go, close the menu and windows, give a connect up, then clear the choice",
     ),
     ("H / F1", "this help"),
+    (
+        "F9",
+        "anonymous mode: every name made up or hidden (screenshots, showing the program)",
+    ),
 ];
 
 #[cfg(test)]
@@ -159,6 +163,7 @@ mod tests {
             Key::M,
             Key::L,
             Key::Enter,
+            Key::F9,
         ] {
             assert!(!seen.contains(&k), "{k:?} moves and is a shortcut");
         }

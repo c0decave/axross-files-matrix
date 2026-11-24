@@ -272,6 +272,22 @@ The first release: the MVP of the spec.
   from the nearest open folder above (a call a folder, not one per level
   above it); `--dump-city` says how far its walk got.
 - **Previews** of Latin-1 and UTF-16 text show the text, not hex.
+- **The demo** (`--demo`, *Start the demo*, offered at the first start): a
+  made-up town - a home folder, a NAS, and as systems a web server, a
+  cloud bucket, a phone, a printer that needs unlocking, an FTP server that
+  fails - and a computer with its cores at work, nothing of this machine's
+  read; landmarks (a terabyte file, a folder sixty deep, tens of thousands
+  of tiny files, a corner that changed a moment ago and glows), a few files
+  that keep changing, a tour with captions that any key takes over, a DEMO
+  badge. The same seed, the same town.
+- **Anonymous mode** (`--anonymous[=hide|replace]`, F9, the bar's badge,
+  Settings): every name the window shows - files, folders, islands,
+  paths, the machine's host and parts' models, saved connections, hosts,
+  users, spots, messages - made up (stable for the session, from a random
+  key, keeping a file's kind) or hidden; search, preview and Open off while
+  it is on; `--dump-city --anonymous` too. A test fills a tree, a machine
+  and saved connections with a canary word, opens every window and panel
+  and looks for the word in every text the window shows.
 - **Performance, measured**: `--benchmark` says where the CPU's time goes
   (level of detail, instances, encoding and upload), how the city was made
   (walk, layout, picking boxes, instances), the peak memory, and takes

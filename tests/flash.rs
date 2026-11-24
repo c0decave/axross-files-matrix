@@ -997,3 +997,67 @@ fn high_up_is_calm_2m() {
         high_up_is_calm(2_000_000);
     }
 }
+
+/// The demo's town flown through, turned in and toured: no frame veiled,
+/// and what is shown within the rule.
+#[test]
+fn the_demo_is_never_veiled() {
+    if !support::gpu_available() {
+        return;
+    }
+    let fps = 30.0;
+    let mut bad = Vec::new();
+    for (name, seconds, tour) in [("tour", 20.0, true), ("fly-and-turn", 6.0, false)] {
+        let s = Scratch::new(&format!("demo-veil-{name}"));
+        std::fs::create_dir_all(s.0.join("config")).unwrap();
+        std::fs::write(s.0.join("config/settings.json"), br#"{"hint_seen": true}"#).unwrap();
+        let mut opts = options(&s);
+        opts.demo = true;
+        opts.demo_scale = 0.3;
+        opts.flash_guard = true;
+        opts.fixed_lod = false;
+        opts.step = Some(1.0 / fps);
+        let mut h = harness(opts, egui::vec2(1280.0, 800.0));
+        settle(&mut h);
+        if !tour {
+            h.state_mut().tour = None;
+            let (c, side) = the_city_of(&mut h);
+            let app = h.state_mut();
+            app.camera.set_mode(axross_files_matrix::camera::Mode::Fly);
+            app.look_from(c + vec3(-side * 0.4, 50.0, 0.0), c);
+        }
+        for _ in 0..(2.0 * fps) as usize {
+            h.step();
+            let _ = h.render();
+        }
+        let first = h.render().expect("rendered");
+        let mut m = M11::new(first.width() as usize, first.height() as usize, fps);
+        let mut v = 0;
+        for k in 0..(seconds * fps) as usize {
+            if !tour {
+                if k == 0 {
+                    h.key_down(egui::Key::W);
+                }
+                if k == (3.0 * fps) as usize {
+                    h.key_up(egui::Key::W);
+                    h.key_down(egui::Key::Q);
+                }
+            }
+            h.step();
+            let img = h.render().expect("rendered");
+            m.push_rgba(&img);
+            if h.state_mut().guard_veiling() {
+                v += 1;
+            }
+            if k == 45 && std::env::var_os("AFM_SHOTS").is_some() {
+                let _ = support::shot(&mut h, &format!("demo-{name}"));
+            }
+        }
+        let r = m.reading();
+        eprintln!("demo {name}: veiled {v} frames, meter {r:?}");
+        if v > 0 || r.fails() {
+            bad.push(format!("{name}: veiled {v}, meter {:?}", r.c));
+        }
+    }
+    assert!(bad.is_empty(), "{bad:?}");
+}

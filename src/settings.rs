@@ -135,6 +135,13 @@ pub struct Settings {
     pub hint_seen: bool,
     /// Folders added in Sources (islands at every start, until removed).
     pub sources: Vec<String>,
+    /// Anonymous mode's style ("hide" or "replace") and whether it is on at
+    /// the start; a seed pins its made-up names from start to start.
+    pub anonymous_style: String,
+    pub anonymous_at_start: bool,
+    pub anonymous_seed: Option<u64>,
+    /// The demo offered once (the first start).
+    pub demo_offered: bool,
 }
 
 impl Default for Settings {
@@ -173,6 +180,10 @@ impl Default for Settings {
             open_types: Vec::new(),
             hint_seen: false,
             sources: Vec::new(),
+            anonymous_style: "replace".into(),
+            anonymous_at_start: false,
+            anonymous_seed: None,
+            demo_offered: false,
         }
     }
 }

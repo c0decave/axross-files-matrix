@@ -985,6 +985,44 @@ pub fn visibly_changed(shown: &(Vec<f32>, f32), new: &(Vec<f32>, f32)) -> bool {
 }
 
 impl Sampler {
+    /// The demo's computer at work: each core's load a slow swell of its
+    /// own (periods of 5 to 13 seconds - well under three a second), the
+    /// memory a little up and down.
+    pub fn demo(cores: usize, wake: crate::walk::Wake) -> Sampler {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let quiet = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let q = quiet.clone();
+        let _ = std::thread::Builder::new()
+            .name("afm-demo-load".into())
+            .spawn(move || {
+                let start = std::time::Instant::now();
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    let t = start.elapsed().as_secs_f32();
+                    let loads: Vec<f32> = (0..cores)
+                        .map(|k| {
+                            let period = 5.0 + (k * 7 % 9) as f32;
+                            let phase = k as f32 * 1.7;
+                            (0.45 + 0.35 * (t / period * std::f32::consts::TAU + phase).sin())
+                                .clamp(0.05, 0.95)
+                        })
+                        .collect();
+                    let share = 0.55 + 0.1 * (t / 17.0).sin();
+                    if tx.send((loads, share)).is_err() {
+                        break;
+                    }
+                    if !q.load(std::sync::atomic::Ordering::Relaxed) {
+                        wake();
+                    }
+                }
+            });
+        Sampler {
+            rx,
+            last: None,
+            quiet,
+        }
+    }
+
     pub fn start(wake: crate::walk::Wake) -> Sampler {
         let (tx, rx) = std::sync::mpsc::channel();
         let quiet = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));

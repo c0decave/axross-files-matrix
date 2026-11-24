@@ -20,7 +20,7 @@ use crate::search::Search;
 use crate::settings::{self, Settings, Spot};
 use crate::systems::SysState;
 use crate::theme::{self, Theme};
-use crate::tree::{Kind, NodeId, display_name};
+use crate::tree::{Kind, NodeId};
 use crate::update::{Install, UpdateMode};
 use crate::update_ui::Updater;
 use crate::walk::{self, Event, Msg, Walker};
@@ -36,6 +36,12 @@ use std::time::{Duration, Instant};
 pub struct StartOptions {
     /// Folders given on the command line: islands of these alone.
     pub paths: Vec<PathBuf>,
+    /// Anonymous mode from the start (`--anonymous[=hide|replace]`).
+    pub anonymous: Option<crate::anon::Style>,
+    /// The demo: its town and computer, nothing of this machine's
+    /// (`--demo`), and its size (1: a few hundred thousand entries).
+    pub demo: bool,
+    pub demo_scale: f32,
     /// A made-up island of this many files.
     pub synthetic: Option<usize>,
     /// The system's mountpoints as islands.
@@ -91,6 +97,9 @@ impl Default for StartOptions {
     fn default() -> StartOptions {
         StartOptions {
             paths: Vec::new(),
+            anonymous: None,
+            demo: false,
+            demo_scale: 1.0,
             synthetic: None,
             mounts: true,
             mcp: true,
@@ -176,6 +185,8 @@ enum Bg {
 #[derive(Clone, Debug)]
 pub struct SysRow {
     pub name: String,
+    /// The name as shown (anonymous mode: made up or hidden).
+    pub shown: String,
     sign: &'static str,
     family: &'static str,
     color: Color32,
@@ -367,9 +378,12 @@ pub fn check_source(path: &std::path::Path, roots: Vec<PathBuf>) -> Result<Check
     let root = match std::fs::canonicalize(path) {
         Ok(p) if p.is_dir() => p,
         Ok(p) => {
-            return Err(format!("{}: no folder (a file is no island)", p.display()));
+            return Err(format!(
+                "{}: no folder (a file is no island)",
+                shown_path(p.as_os_str())
+            ));
         }
-        Err(e) => return Err(format!("{}: {e}", path.display())),
+        Err(e) => return Err(format!("{}: {e}", shown_path(path.as_os_str()))),
     };
     let (tx, rx) = std::sync::mpsc::channel();
     let n = roots.len();
@@ -392,6 +406,63 @@ pub fn check_source(path: &std::path::Path, roots: Vec<PathBuf>) -> Result<Check
     }
     Ok(CheckedSource { root, islands })
 }
+
+/// The demo town's seed (the same town every time).
+pub const DEMO_SEED: u64 = 2026;
+
+/// The start's options for the demo: nothing of this machine's - no
+/// mounts, no folders, its own computer, its own server, no cache.
+fn demo_options(opts: &mut StartOptions) {
+    opts.paths.clear();
+    opts.mounts = false;
+    opts.synthetic = None;
+    opts.hardware = true;
+    opts.use_cache = false;
+    opts.machine = Some(crate::hw::demo_machine());
+    opts.mcp = true;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    opts.mcp_client = crate::demo_mcp::start(DEMO_SEED, opts.demo_scale, now).ok();
+}
+
+/// The demo's tour: a camera that shows the program by itself, step by
+/// step with a caption each, round and round - any key, click or drag
+/// takes the camera back.
+#[derive(Clone, Debug, Default)]
+pub struct Tour {
+    pub step: usize,
+    /// When the step began (the window's clock).
+    pub since: Option<f32>,
+}
+
+/// The tour's steps: what the camera does, and what is said.
+pub const TOUR: [(&str, &str); 6] = [
+    (
+        "overview",
+        "The town from above: every folder a district, every file a building",
+    ),
+    (
+        "home",
+        "The home folder, low: height is size, colour is type, glow is how new",
+    ),
+    (
+        "search",
+        "Search by name: every *.mkv lights up - N flies to the next",
+    ),
+    (
+        "system",
+        "Teleport (T) to another system: the web server, over SSH through axross",
+    ),
+    (
+        "machine",
+        "The computer itself: cores lit by their load, disks tied to their islands",
+    ),
+    (
+        "free",
+        "Fly yourself: W A S D, Q / E to turn, Space / C up and down - any key takes over",
+    ),
+];
 
 /// A row of the Teleport menu the keyboard can take.
 #[derive(Clone, Debug)]
@@ -460,6 +531,82 @@ pub fn expand_home(text: &str, home: Option<&std::path::Path>) -> PathBuf {
 /// connections from the command line, and its MCP server lists every
 /// protocol and frees a given-up connect's slot at once.
 pub const AXROSS_VERSION: &str = "0.15.186";
+
+/// A node's name as shown, at most `max` characters - through anonymous
+/// mode (see [`crate::anon`]): every file and folder name the window shows
+/// goes through here (a folder's said to be one when hidden).
+fn node_name(n: &crate::tree::Node, max: usize) -> String {
+    if crate::anon::on() {
+        cut(crate::anon::name(&n.name, Some(n.kind == Kind::Dir)), max)
+    } else {
+        crate::tree::display_name(&n.name, max)
+    }
+}
+
+/// A path (or any text of the machine's: a command line) as shown.
+fn shown_path(p: &std::ffi::OsStr) -> String {
+    if crate::anon::on() {
+        crate::anon::path(p)
+    } else {
+        crate::tree::display_text(p)
+    }
+}
+
+/// Text that names a person's things (a saved connection, a host, a user,
+/// a machine's part) as shown: `what` it is.
+fn shown_text(text: &str, what: &str, max: usize) -> String {
+    if crate::anon::on() {
+        crate::anon::text(text, what)
+    } else {
+        crate::wire::shown(text, max)
+    }
+}
+
+/// An island's title as shown: in anonymous mode its kind and number.
+fn shown_title(isl: &Island) -> String {
+    if !crate::anon::on() {
+        return isl.title.clone();
+    }
+    let kind = match (&isl.source, isl.hw.is_some()) {
+        (_, true) => "this computer",
+        (IslandSource::Mcp { backend, .. }, _) if backend.profile.is_some() => "system",
+        (IslandSource::Mcp { .. }, _) => "backend",
+        (IslandSource::Local { .. }, _) => "disk",
+        _ => "island",
+    };
+    match crate::anon::style() {
+        crate::anon::Style::Replace if isl.hw.is_none() => crate::anon::text(&isl.title, kind),
+        _ => format!("{kind} {}", isl.id),
+    }
+}
+
+/// Whether a value says only an amount ("16 GiB", "3.2 GHz", "4 cores"):
+/// nothing of a person's in it.
+fn numbers_only(v: &str) -> bool {
+    const UNITS: [&str; 14] = [
+        "b", "kib", "mib", "gib", "tib", "kb", "mb", "gb", "tb", "mhz", "ghz", "%", "cores",
+        "threads",
+    ];
+    v.split_whitespace().all(|w| {
+        let w = w
+            .trim_matches(|c: char| c == ',' || c == '(' || c == ')')
+            .to_ascii_lowercase();
+        w.chars()
+            .all(|c| c.is_ascii_digit() || c == '.' || c == '-' || c == '/')
+            || UNITS.contains(&w.as_str())
+    })
+}
+
+/// `s` cut to `max` characters (an ellipsis when cut).
+fn cut(s: String, max: usize) -> String {
+    if s.chars().count() <= max {
+        s
+    } else {
+        let mut t: String = s.chars().take(max.saturating_sub(1)).collect();
+        t.push('…');
+        t
+    }
+}
 
 /// "1 island", "2 islands", "0 islands".
 pub fn count(n: u64, one: &str, many: &str) -> String {
@@ -767,6 +914,9 @@ pub struct App {
     /// went with it while held.
     ctrl_since: Option<f32>,
     ctrl_used: bool,
+    /// The demo's tour while it runs, and when its town last "changed".
+    pub tour: Option<Tour>,
+    demo_touched: f32,
     /// Pixels a point.
     ppp: f32,
     last_cam: Option<(Vec3, f32, f32)>,
@@ -862,12 +1012,23 @@ impl App {
 
     pub fn with_context(
         ctx: &egui::Context,
-        opts: StartOptions,
+        mut opts: StartOptions,
         render_stats: Option<Arc<Mutex<Stats>>>,
     ) -> App {
+        if opts.demo {
+            demo_options(&mut opts);
+        }
         let config = opts.config_dir.clone().unwrap_or_else(settings::config_dir);
         let settings_path = config.join(settings::FILE);
         let (settings, loaded) = settings::load(&settings_path);
+        // anonymous mode first of all: nothing is shown before it holds
+        let style = opts.anonymous.unwrap_or(if settings.anonymous_at_start {
+            crate::anon::Style::parse(&settings.anonymous_style)
+                .unwrap_or(crate::anon::Style::Replace)
+        } else {
+            crate::anon::Style::Off
+        });
+        crate::anon::set(style, settings.anonymous_seed);
         let theme = theme::find(&settings.theme);
         ctx.set_visuals(theme::visuals(theme));
         // (a character no font has is drawn as a box - in a test harness
@@ -978,6 +1139,8 @@ impl App {
             budget_collapse: 0.0,
             ctrl_since: None,
             ctrl_used: false,
+            tour: None,
+            demo_touched: 0.0,
             ppp: 1.0,
             last_cam: None,
             stuck_for: 0.0,
@@ -1024,7 +1187,10 @@ impl App {
         };
         if let settings::Loaded::Salvaged { keys, backup } = &loaded {
             let kept = backup.as_ref().map_or(String::new(), |b| {
-                format!("; the file as it was is kept as {}", b.display())
+                format!(
+                    "; the file as it was is kept as {}",
+                    shown_path(b.as_os_str())
+                )
             });
             app.toast(format!(
                 "Some settings were not understood and have their defaults: {}{kept}",
@@ -1034,7 +1200,7 @@ impl App {
         if let settings::Loaded::SetAside(p) = loaded {
             app.toast(format!(
                 "The settings file could not be read; set aside as {}",
-                p.display()
+                shown_path(p.as_os_str())
             ));
         }
         app.ask_mode_open = app.settings.ask_mode_before_flight;
@@ -1046,6 +1212,7 @@ impl App {
                 wake();
             });
         }
+        app.tour = app.opts.demo.then(Tour::default);
         app.populate();
         app
     }
@@ -1097,6 +1264,9 @@ impl App {
                 let _ = tx.send(Bg::Startup(Box::new(found)));
                 wake();
             });
+        if self.opts.demo {
+            self.populate_demo();
+        }
         if let Some(files) = self.opts.synthetic {
             let i = self.add_island(
                 IslandSource::Synthetic { files, seed: 7 },
@@ -1106,11 +1276,178 @@ impl App {
             self.islands[i].expected = files + files / 6;
             self.start_walk(i, &[]);
         }
-        if self.opts.mcp && self.settings.mcp.enabled {
+        if self.opts.mcp && (self.settings.mcp.enabled || self.opts.demo) {
             self.connect_mcp();
         }
         self.probe_axross();
         self.prune_cache(false);
+    }
+
+    /// The demo's own islands: the laptop's home folder and the NAS, each
+    /// on a disk of the demo's computer (the beams); the phone, the bucket
+    /// and the web server come as systems through the demo's server.
+    fn populate_demo(&mut self) {
+        let seed = DEMO_SEED;
+        let scale = self.opts.demo_scale;
+        for (place, title, disk) in [
+            (
+                crate::demo::Place::Home,
+                "/home/alex  (ext4, nvme0n1p1)",
+                0usize,
+            ),
+            (crate::demo::Place::Nas, "/mnt/nas  (nfs, nas.local)", 1),
+        ] {
+            let i = self.add_island(
+                IslandSource::Demo { place, seed, scale },
+                title.into(),
+                Ring::Local,
+            );
+            self.islands[i].disks = vec![disk];
+            self.islands[i].expected = (crate::demo::ENTRIES as f32 * scale * 0.5) as usize;
+            self.start_walk(i, &[]);
+        }
+    }
+
+    /// The tour's next move, when its step's time has come.
+    fn tour_step(&mut self) {
+        const STEP: f32 = 9.0;
+        let now = self.time();
+        let Some(tour) = self.tour.as_mut() else {
+            return;
+        };
+        // (it waits for the town: the first islands stood)
+        if self.islands.iter().filter(|i| i.city.is_some()).count() < 2 {
+            return;
+        }
+        let begin = match tour.since {
+            None => true,
+            Some(at) if now - at >= STEP => {
+                tour.step = (tour.step + 1) % TOUR.len();
+                true
+            }
+            Some(_) => false,
+        };
+        let step = tour.step;
+        let since = *tour.since.get_or_insert(now);
+        if begin {
+            tour.since = Some(now);
+            match TOUR[step].0 {
+                "overview" => self.overview(true),
+                "home" => self.home(),
+                "search" if !crate::anon::on() => {
+                    self.run_search("*.mkv");
+                    self.next_hit(false);
+                }
+                "system" => self.teleport_system("web-01", Vec::new()),
+                "machine" => {
+                    if let Some(i) = self.islands.iter().position(|i| i.hw.is_some()) {
+                        self.frame_island(i);
+                    }
+                }
+                _ => {}
+            }
+            if let Some(t) = self.tour.as_mut() {
+                t.since = Some(now);
+            }
+        } else if TOUR[step].0 == "search" && ((now - since) / 3.0).fract() < 0.02 {
+            self.next_hit(false);
+        }
+    }
+
+    /// The demo's town lives: every twelve seconds a few files of the home
+    /// folder "change" (their glow moves on) - gently: one building lights
+    /// up at a time, never a field.
+    fn demo_life(&mut self) {
+        if !self.opts.demo {
+            return;
+        }
+        let now = self.time();
+        if now - self.demo_touched < 12.0 {
+            return;
+        }
+        self.demo_touched = now;
+        let Some(i) = self.islands.iter().position(|i| {
+            matches!(
+                i.source,
+                IslandSource::Demo {
+                    place: crate::demo::Place::Home,
+                    ..
+                }
+            )
+        }) else {
+            return;
+        };
+        let isl = &mut self.islands[i];
+        if !isl.status.done || isl.tree.len() < 100 {
+            return;
+        }
+        let mut tree = (*isl.tree).clone();
+        let wall = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let n = tree.nodes.len() as u64;
+        let mut r = (now * 1000.0) as u64 ^ 0x9e37_79b9;
+        for _ in 0..3 {
+            r = r.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            let k = (r >> 33) % n;
+            let mut at = k as usize;
+            if tree.nodes[at].kind == Kind::Dir {
+                continue;
+            }
+            tree.nodes[at].mtime = wall;
+            tree.nodes[at].newest = wall;
+            while at != 0 {
+                at = tree.nodes[at].parent as usize;
+                tree.nodes[at].newest = tree.nodes[at].newest.max(wall);
+            }
+        }
+        isl.replace_tree(tree);
+    }
+
+    /// The tour's caption, low in the view.
+    fn tour_caption(&self, ui: &Ui, rect: Rect) {
+        let Some(tour) = &self.tour else { return };
+        let t = self.theme;
+        egui::Area::new(egui::Id::unique("afm-tour"))
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(Pos2::new(rect.center().x, rect.bottom() - 16.0))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::new()
+                    .fill(t.surface.gamma_multiply(0.9))
+                    .stroke((1.0, t.accent))
+                    .corner_radius(4.0)
+                    .inner_margin(egui::Margin::symmetric(12, 6))
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(TOUR[tour.step].1).color(t.strong));
+                        ui.label(
+                            RichText::new("the demo's tour - any key or click takes over")
+                                .size(11.0)
+                                .color(t.muted),
+                        );
+                    });
+            });
+    }
+
+    /// The demo, now: what stands goes (its walks end, its server too), the
+    /// demo's town and computer come (`--demo` from the start).
+    pub fn start_demo(&mut self) {
+        while let Some(i) = (0..self.islands.len()).next_back() {
+            self.remove_island(i);
+        }
+        self.shutdown_mcp();
+        self.mcp = McpState::Off;
+        self.live.clear();
+        self.machine = None;
+        self.sampler = None;
+        self.opts.demo = true;
+        demo_options(&mut self.opts);
+        self.auto_frame = true;
+        self.framed = None;
+        self.frame_on = None;
+        self.populate();
+        self.tour = Some(Tour::default());
+        self.toast("The demo: a made-up town and computer - nothing of this machine's".into());
     }
 
     /// What the start's thread found: the machine's island, the local ones.
@@ -1147,6 +1484,9 @@ impl App {
             }
             if self.opts.machine.is_none() {
                 self.sampler = Some(hw::Sampler::start(self.wake.clone()));
+            } else if self.opts.demo {
+                // (the demo's computer at work)
+                self.sampler = Some(hw::Sampler::demo(m.cpu.cores.len(), self.wake.clone()));
             }
             self.machine = Some(m);
             self.placed_sides.clear();
@@ -1372,7 +1712,7 @@ impl App {
                 };
                 let line = used
                     .iter()
-                    .map(|a| crate::tree::display_text(a))
+                    .map(|a| shown_path(a))
                     .collect::<Vec<_>>()
                     .join(" ");
                 let result = client.and_then(|c| {
@@ -1514,7 +1854,7 @@ impl App {
             } else {
                 self.toast(format!(
                     "{} is no longer among axross's saved connections",
-                    crate::wire::shown(name, 80)
+                    shown_text(name, "system", 80)
                 ));
             }
             return;
@@ -1541,7 +1881,10 @@ impl App {
                 return;
             }
             SysState::Unavailable(why) => {
-                self.toast(format!("{} cannot be opened here: {why}", profile.name));
+                self.toast(format!(
+                    "{} cannot be opened here: {why}",
+                    shown_text(&profile.name, "system", 80)
+                ));
                 return;
             }
             _ => {}
@@ -1755,7 +2098,7 @@ impl App {
         self.close_on_server(&backend);
         self.live.remove(name);
         self.remove_island(i);
-        self.toast(format!("{name} closed"));
+        self.toast(format!("{} closed", shown_text(name, "system", 80)));
     }
 
     /// Stops island `i`'s walk: what it found stays, said to be all there
@@ -1778,7 +2121,7 @@ impl App {
         isl.status.note = Some("stopped by hand".into());
         isl.dirty = true;
         isl.epoch += 1;
-        let title = isl.title.clone();
+        let title = shown_title(isl);
         self.world_version += 1;
         self.toast(format!("{title}: walk stopped"));
     }
@@ -1790,7 +2133,7 @@ impl App {
         if !root.is_absolute() {
             return Err(format!(
                 "{}: give the whole path (from / or ~)",
-                root.display()
+                shown_path(root.as_os_str())
             ));
         }
         let roots = self.local_roots();
@@ -1834,20 +2177,23 @@ impl App {
                 .find(|(g, _)| g == given)
                 .map_or(given, |(_, real)| real);
             if *r == root {
-                return Err(format!("{} is an island already", root.display()));
+                return Err(format!(
+                    "{} is an island already",
+                    shown_path(root.as_os_str())
+                ));
             }
             if root.starts_with(r) {
                 return Err(format!(
                     "{} lies inside the island {}: it is shown there already",
-                    root.display(),
-                    isl.title
+                    shown_path(root.as_os_str()),
+                    shown_title(isl)
                 ));
             }
             if r.starts_with(&root) {
                 return Err(format!(
                     "the island {} lies inside {}: take that island out first",
-                    isl.title,
-                    root.display()
+                    shown_title(isl),
+                    shown_path(root.as_os_str())
                 ));
             }
         }
@@ -1880,7 +2226,10 @@ impl App {
         let text = text.trim().to_string();
         let path = expand_home(&text, dirs::home_dir().as_deref());
         if !path.is_absolute() {
-            self.toast(format!("{text}: give the whole path (from / or ~)"));
+            self.toast(format!(
+                "{}: give the whole path (from / or ~)",
+                shown_path(std::ffi::OsStr::new(&text))
+            ));
             return;
         }
         let roots = self.local_roots();
@@ -2022,12 +2371,15 @@ impl App {
         };
         if let Some(e) = self.islands[i].status.error.clone() {
             self.pending_fly = None;
-            self.toast(format!("{}: {e}", f.what));
+            self.toast(format!("{}: {e}", shown_text(&f.what, "place", 80)));
             return;
         }
         if Instant::now() > f.deadline {
             self.pending_fly = None;
-            self.toast(format!("{} could not be reached in time", f.what));
+            self.toast(format!(
+                "{} could not be reached in time",
+                shown_text(&f.what, "place", 80)
+            ));
             return;
         }
         let shown = self.islands[i]
@@ -2353,8 +2705,16 @@ impl App {
                         }
                     }
                     // the systems opened at the start (on their own: a hung
-                    // host holds nothing else)
-                    for name in self.settings.mcp.open_profiles.clone() {
+                    // host holds nothing else) - the demo's own in the demo
+                    let at_start: Vec<String> = if self.opts.demo {
+                        crate::demo_mcp::OPEN_AT_START
+                            .iter()
+                            .map(|s| s.to_string())
+                            .collect()
+                    } else {
+                        self.settings.mcp.open_profiles.clone()
+                    };
+                    for name in at_start {
                         if !(again && reopen.contains(&name)) && self.system_island(&name).is_none()
                         {
                             self.open_system(&name, None);
@@ -3057,6 +3417,42 @@ impl App {
             .map(|h| (self.island_of_city(h.island).unwrap_or(0), h.node))
     }
 
+    /// Anonymous mode on or off (the style from the settings), at once:
+    /// every name shown is made up or hidden from this frame on (the
+    /// machine's island and the Teleport menu included); the search, the
+    /// preview and Open are off while it is on.
+    pub fn set_anonymous(&mut self, on: bool) {
+        let style = if on {
+            crate::anon::Style::parse(&self.settings.anonymous_style)
+                .unwrap_or(crate::anon::Style::Replace)
+        } else {
+            crate::anon::Style::Off
+        };
+        crate::anon::set(style, self.settings.anonymous_seed);
+        if on {
+            self.search = None;
+            self.preview = None;
+        }
+        // (every cache of what is shown made again)
+        self.systems_version += 1;
+        self.tp_cache.stamp = None;
+        self.world_version += 1;
+        self.toast(if on {
+            "Anonymous: names made up or hidden (search, preview and Open are off)".into()
+        } else {
+            "Anonymous mode off: the real names".into()
+        });
+    }
+
+    /// The chosen thing's preview as text, when it has come and is text
+    /// (the tests).
+    pub fn preview_text(&self) -> Option<String> {
+        match &self.preview.as_ref()?.preview.as_ref()?.content {
+            preview::Content::Text(text) => Some(text.clone()),
+            _ => None,
+        }
+    }
+
     /// The 3D view's place in the window (points).
     pub fn view_rect(&self) -> Rect {
         self.view_rect
@@ -3230,6 +3626,12 @@ impl App {
     }
 
     fn start_preview(&mut self, island: usize, node: NodeId) {
+        // (anonymous: no preview - a file's content and pictures would show
+        // what the names hide)
+        if crate::anon::on() {
+            self.preview = None;
+            return;
+        }
         let Some(isl) = self.islands.get(island) else {
             return;
         };
@@ -3256,6 +3658,13 @@ impl App {
                 backend: backend.id.clone(),
                 path: isl.tree.remote_path_bytes(root, node),
             }),
+            // (the demo's home and NAS: their sample content from the
+            // demo's server)
+            IslandSource::Demo { .. } => self.opts.mcp_client.clone().map(|client| Where::Remote {
+                client,
+                backend: "demo".into(),
+                path: isl.tree.remote_path_bytes("/", node),
+            }),
             _ => None,
         };
         let Some(at) = at else {
@@ -3279,6 +3688,12 @@ impl App {
 
     /// Runs a search (from the field, or tests).
     pub fn run_search(&mut self, query: &str) {
+        // (anonymous: off - it would find the real names the window hides)
+        if crate::anon::on() && !query.trim().is_empty() {
+            self.search = None;
+            self.toast("Search is off in anonymous mode (it would find the real names)".into());
+            return;
+        }
         self.search_text = query.to_string();
         self.search = if query.trim().is_empty() {
             None
@@ -3645,6 +4060,7 @@ impl App {
                 Key::Z,
                 Key::H,
                 Key::F1,
+                Key::F9,
                 Key::Slash,
                 Key::N,
                 Key::O,
@@ -3691,6 +4107,10 @@ impl App {
                     }
                 }
                 Key::H | Key::F1 => self.help_open = !self.help_open,
+                Key::F9 => {
+                    let on = !crate::anon::on();
+                    self.set_anonymous(on);
+                }
                 Key::Enter if widget_focus.is_some() => {}
                 Key::N | Key::Enter => self.next_hit(mods.shift),
                 Key::L => self.legend_open = !self.legend_open,
@@ -3725,7 +4145,7 @@ impl App {
                         if let Some(n) = name {
                             self.cancel_system(&n);
                         }
-                        self.toast(format!("{}: cancelled", f.what));
+                        self.toast(format!("{}: cancelled", shown_text(&f.what, "place", 80)));
                     } else {
                         self.selected = None;
                         self.sel_box = None;
@@ -3779,7 +4199,7 @@ impl App {
                 .islands
                 .get(i)
                 .and_then(|isl| isl.tree.get(node))
-                .map(|x| display_name(&x.name, 60))
+                .map(|x| node_name(x, 60))
                 .unwrap_or_default(),
             None => format!("spot {n}"),
         };
@@ -3805,10 +4225,7 @@ impl App {
             }
         }) {
             Some((name, rel)) => {
-                let shown = format!(
-                    "{name}: /{}",
-                    crate::tree::display_text(&crate::tree::os_from_bytes(&rel))
-                );
+                let shown = format!("{name}: /{}", shown_path(&crate::tree::os_from_bytes(&rel)));
                 (Some(name), Some(mcp::b64_encode(&rel)), shown)
             }
             None => (None, None, label),
@@ -3824,7 +4241,10 @@ impl App {
             });
         }
         let _ = settings::save(&self.settings_path, &self.settings);
-        self.toast(format!("Saved spot {n}: {label}"));
+        self.toast(format!(
+            "Saved spot {n}: {}",
+            shown_text(&label, "spot", 80)
+        ));
     }
 
     pub fn jump_spot(&mut self, n: usize) {
@@ -3871,6 +4291,10 @@ impl App {
     /// Whether the chosen thing can be opened at all (and how): None for
     /// the machine's and the made-up islands.
     pub fn can_open(&self, how: OpenHow) -> bool {
+        // (anonymous: off - a program opened shows the real name and path)
+        if crate::anon::on() {
+            return false;
+        }
         let Some((i, _)) = self.selected else {
             return false;
         };
@@ -3898,6 +4322,18 @@ impl App {
     /// plainly when it cannot), with the default program (a question
     /// first for anything that may run), or in the file manager.
     pub fn open_selected(&mut self, how: OpenHow) {
+        if self
+            .selected
+            .and_then(|(i, _)| self.islands.get(i))
+            .is_some_and(|isl| matches!(isl.source, IslandSource::Demo { .. }) || self.opts.demo)
+        {
+            self.toast("A demo file: nothing on this machine to open".into());
+            return;
+        }
+        if crate::anon::on() {
+            self.toast("Open is off in anonymous mode (a program would show the real name)".into());
+            return;
+        }
         let Some((i, node)) = self.selected else {
             return;
         };
@@ -3924,7 +4360,7 @@ impl App {
                             }
                             Axross::TooOld(p) => format!(
                                 "the axross at {} is too old to open a path (that needs axross 0.15.186 or later)",
-                                crate::tree::display_text(p.as_os_str())
+                                shown_path(p.as_os_str())
                             ),
                             Axross::Ready(_) => unreachable!(),
                         };
@@ -3945,7 +4381,7 @@ impl App {
                         ),
                         None => Err(format!(
                             "{} has no saved profile: axross cannot open it by name",
-                            isl.title
+                            shown_title(isl)
                         )),
                     },
                     _ => return,
@@ -4023,7 +4459,7 @@ impl App {
         if !same {
             self.toast(format!(
                 "{} changed since it was checked (another file or a link in its place): not opened",
-                crate::tree::display_text(path.as_os_str())
+                shown_path(path.as_os_str())
             ));
             return;
         }
@@ -4082,7 +4518,7 @@ impl App {
                     );
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new(crate::tree::display_text(path.as_os_str()))
+                        RichText::new(shown_path(path.as_os_str()))
                             .monospace()
                             .color(t.strong),
                     );
@@ -4131,7 +4567,7 @@ impl App {
                     );
                 }
                 OpenAsk::Unlock { name } => {
-                    ui.label(RichText::new(format!("{name} needs unlocking in axross")).strong().size(16.0));
+                    ui.label(RichText::new(format!("{} needs unlocking in axross", shown_text(name, "system", 80))).strong().size(16.0));
                     ui.add_space(4.0);
                     ui.label(
                         "It needs a password or a key passphrase that axross has not stored. \
@@ -4161,18 +4597,24 @@ impl App {
                     });
                 }
                 OpenAsk::TooMany { name, open } => {
-                    ui.label(RichText::new(format!("{name} could not be opened")).strong().size(16.0));
+                    let shown = shown_text(name, "system", 80);
+                    let shown_open: Vec<String> =
+                        open.iter().map(|n| shown_text(n, "system", 80)).collect();
+                    ui.label(RichText::new(format!("{shown} could not be opened")).strong().size(16.0));
                     ui.add_space(4.0);
                     ui.label(format!(
                         "axross's server keeps at most {} systems open at once. Open now: {}.",
                         open.len().max(1),
-                        if open.is_empty() { "-".to_string() } else { open.join(", ") }
+                        if open.is_empty() { "-".to_string() } else { shown_open.join(", ") }
                     ));
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
                         if let Some(oldest) = open.first()
                             && ui
-                                .button(format!("Close {oldest} (visited longest ago) and open {name}"))
+                                .button(format!(
+                                    "Close {} (visited longest ago) and open {shown}",
+                                    shown_text(oldest, "system", 80)
+                                ))
                                 .clicked()
                         {
                             swap = Some((oldest.clone(), name.clone()));
@@ -4289,6 +4731,24 @@ impl App {
             // (moved by hand: the first view is left alone from now on)
             self.auto_frame = false;
         }
+        // (the demo's tour: any key, click or drag takes the camera back)
+        let touched = input.move_dir != [0.0; 3]
+            || input.turn != 0.0
+            || input.look != [0.0; 2]
+            || input.orbit != [0.0; 2]
+            || input.pan != [0.0; 2]
+            || input.scroll != 0.0
+            || response.clicked()
+            || ui.input(|i| {
+                i.events
+                    .iter()
+                    .any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))
+            });
+        if touched && self.tour.is_some() {
+            self.tour = None;
+        }
+        self.tour_step();
+        self.demo_life();
         {
             let cities = self.cities();
             let solid = |p: Vec3| city::solid(&cities, p);
@@ -4483,6 +4943,7 @@ impl App {
                 .line_segment([c - vec2(0.0, 6.0), c + vec2(0.0, 6.0)], (1.0, col));
         }
         self.key_hint(ui, rect, &input);
+        self.tour_caption(ui, rect);
         if input.scroll != 0.0 && self.camera.mode == Mode::Fly {
             self.speed_said = Some(Instant::now());
         }
@@ -4678,7 +5139,7 @@ impl App {
         let Some(isl) = self.islands.get(i) else {
             return String::new();
         };
-        let mut s = isl.title.clone();
+        let mut s = shown_title(isl);
         let system = match &isl.source {
             IslandSource::Mcp { backend, .. } => backend.profile.clone(),
             _ => None,
@@ -4695,7 +5156,12 @@ impl App {
         if isl.from_cache.is_some() && isl.status.error.is_some() {
             s.push_str("  · cached (cannot be read now)");
         } else if let Some(e) = &isl.status.error {
-            let short: String = e.chars().take(70).collect();
+            // (an error may name the path: anonymous, only that it failed)
+            let short: String = if crate::anon::on() {
+                "could not be read".into()
+            } else {
+                e.chars().take(70).collect()
+            };
             s.push_str(&format!("  · failed: {short}"));
         } else if isl.status.done && isl.tree.len() <= 1 && isl.hw.is_none() {
             s.push_str("  · empty: nothing in it");
@@ -4724,9 +5190,9 @@ impl App {
             return String::new();
         };
         let name = if node == 0 {
-            isl.title.clone()
+            shown_title(isl)
         } else {
-            display_name(&n.name, 60)
+            node_name(n, 60)
         };
         if isl.hw.is_some() {
             return name;
@@ -4786,9 +5252,9 @@ impl App {
                     rect.top() + (0.5 - y * 0.5) * rect.height(),
                 );
                 let name = if n == 0 {
-                    isl.title.clone()
+                    shown_title(isl)
                 } else {
-                    display_name(&node.name, 48)
+                    node_name(node, 48)
                 };
                 let galley = painter.layout_no_wrap(name, egui::FontId::monospace(13.0), t.strong);
                 let r = Rect::from_center_size(
@@ -4875,7 +5341,7 @@ impl App {
                     };
                     let slash = if isl.hw.is_some() { "" } else { "/" };
                     (
-                        format!("{}{slash}", display_name(&n.name, 32)),
+                        format!("{}{slash}", node_name(n, 32)),
                         12.5,
                         if isl.hw.is_some() { t.strong } else { t.label },
                     )
@@ -4886,9 +5352,9 @@ impl App {
                     };
                     // (the machine's parts: brighter, they are few)
                     if isl.hw.is_some() {
-                        (display_name(&n.name, 28), 12.0, t.label)
+                        (node_name(n, 28), 12.0, t.label)
                     } else {
-                        (display_name(&n.name, 28), 11.0, t.label_dim)
+                        (node_name(n, 28), 11.0, t.label_dim)
                     }
                 }
             };
@@ -4978,6 +5444,7 @@ impl App {
         }
         let t = self.theme;
         let mut open_sources = false;
+        let mut demo = false;
         egui::Area::new(egui::Id::unique("afm-empty"))
             .order(egui::Order::Middle)
             .pivot(egui::Align2::CENTER_CENTER)
@@ -4996,13 +5463,25 @@ impl App {
                             "Add a folder in Sources, or start the program with one:                              axross-files-matrix /path/to/folder. Saved connections of                              axross open from Teleport (T).",
                         );
                         ui.add_space(6.0);
-                        if ui.button("Sources…").clicked() {
-                            open_sources = true;
-                        }
+                        ui.horizontal(|ui| {
+                            if ui.button("Sources…").clicked() {
+                                open_sources = true;
+                            }
+                            if ui
+                                .button("Start the demo")
+                                .on_hover_text("A made-up town and computer to fly through (--demo)")
+                                .clicked()
+                            {
+                                demo = true;
+                            }
+                        });
                     });
             });
         if open_sources {
             self.sources_open = true;
+        }
+        if demo {
+            self.start_demo();
         }
     }
 
@@ -5032,6 +5511,8 @@ impl App {
         }
         let t = self.theme;
         let at = Pos2::new(rect.center().x, rect.bottom() - 44.0);
+        let offer = !self.settings.demo_offered && !self.opts.demo;
+        let mut demo = false;
         let mut close = false;
         egui::Area::new(egui::Id::unique("afm-key-hint"))
             .order(egui::Order::Foreground)
@@ -5046,6 +5527,17 @@ impl App {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(KEY_HINT).color(t.strong));
+                            // (the first start offers the demo, once)
+                            if offer
+                                && ui
+                                    .small_button("Try the demo")
+                                    .on_hover_text(
+                                        "A made-up town and computer to fly through (--demo)",
+                                    )
+                                    .clicked()
+                            {
+                                demo = true;
+                            }
                             if ui
                                 .small_button("×")
                                 .on_hover_text("Hide this hint (H shows the keys)")
@@ -5056,9 +5548,13 @@ impl App {
                         });
                     });
             });
-        if close {
+        if close || demo {
             self.settings.hint_seen = true;
+            self.settings.demo_offered = true;
             let _ = settings::save(&self.settings_path, &self.settings);
+        }
+        if demo {
+            self.start_demo();
         }
     }
 
@@ -5127,12 +5623,33 @@ impl App {
         let mut toggle_sources = false;
         let mut toggle_settings = false;
         let mut toggle_help = false;
+        let mut toggle_anonymous = false;
         let mut overview = false;
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // the write mode: visibly off (file operations come later)
                 let badge = RichText::new(" READ-ONLY ").monospace().strong().color(t.ground).background_color(t.accent);
                 ui.label(badge).on_hover_text("Nothing is changed on any disk. File operations (copy, move, rename, delete) come in a later release.");
+                // anonymous mode: a badge as plain as the read-only one -
+                // a click (or F9) switches it
+                let anon_on = crate::anon::on();
+                let label = if anon_on { " ANONYMOUS " } else { "anonymous" };
+                let badge = if anon_on {
+                    RichText::new(label).monospace().strong().color(t.ground).background_color(t.warn)
+                } else {
+                    RichText::new(label).color(t.muted)
+                };
+                if ui
+                    .add(egui::Button::new(badge).frame(!anon_on))
+                    .on_hover_text("Anonymous mode (F9): every name made up or hidden - for screenshots and showing the program. The real names stay on the disk and in the cache.")
+                    .clicked()
+                {
+                    toggle_anonymous = true;
+                }
+                if self.opts.demo {
+                    let demo = RichText::new(" DEMO ").monospace().strong().color(t.ground).background_color(t.strong);
+                    ui.label(demo).on_hover_text("The demo: a made-up town and computer - nothing of this machine's is read");
+                }
                 if !narrow {
                     let mut write = false;
                     ui.add_enabled(false, egui::Checkbox::new(&mut write, "write mode")).on_disabled_hover_text("Not available yet: this release only reads.");
@@ -5234,6 +5751,10 @@ impl App {
         self.sources_open ^= toggle_sources;
         self.settings_open ^= toggle_settings;
         self.help_open ^= toggle_help;
+        if toggle_anonymous {
+            let on = !crate::anon::on();
+            self.set_anonymous(on);
+        }
     }
 
     /// The status line: the frame rate and the warnings on the right, the
@@ -5263,7 +5784,12 @@ impl App {
         let notes: Vec<String> = self
             .islands
             .iter()
-            .filter_map(|i| i.status.note.as_ref().map(|n| format!("{}: {n}", i.title)))
+            .filter_map(|i| {
+                i.status
+                    .note
+                    .as_ref()
+                    .map(|n| format!("{}: {n}", shown_title(i)))
+            })
             .collect();
         let skipped: u64 = self.islands.iter().map(|i| i.status.skipped_names).sum();
         match &self.mcp {
@@ -5340,9 +5866,9 @@ impl App {
         };
         let Some(n) = isl.tree.get(node) else { return };
         let title = if node == 0 {
-            isl.title.clone()
+            shown_title(isl)
         } else {
-            display_name(&n.name, 200)
+            node_name(n, 200)
         };
         ui.label(
             RichText::new(title)
@@ -5355,10 +5881,19 @@ impl App {
         let mut rows: Vec<(String, String)> = Vec::new();
         if let Some(hwi) = &isl.hw {
             if let Some(info) = hwi.info.get(&node) {
-                rows.extend(info.iter().cloned());
+                // (anonymous: a part's words - its model, serial, maker, the
+                // machine's name - made up or hidden; numbers stay)
+                rows.extend(info.iter().map(|(k, v)| {
+                    if crate::anon::on() && v.chars().any(|c| c.is_alphabetic()) && !numbers_only(v)
+                    {
+                        (k.clone(), shown_text(v, k, 200))
+                    } else {
+                        (k.clone(), v.clone())
+                    }
+                }));
             }
         } else {
-            rows.push(("island".into(), isl.title.clone()));
+            rows.push(("island".into(), shown_title(isl)));
             match n.kind {
                 Kind::Dir => {
                     rows.push(("kind".into(), "folder".into()));
@@ -5411,11 +5946,11 @@ impl App {
         ui.add_space(6.0);
         let path_text = match &isl.source {
             IslandSource::Local { root, .. } => {
-                crate::tree::display_text(isl.tree.local_path(root, node).as_os_str())
+                shown_path(isl.tree.local_path(root, node).as_os_str())
             }
-            IslandSource::Mcp { root, .. } => crate::tree::display_text(
-                &crate::tree::os_from_bytes(&isl.tree.remote_path_bytes(root, node)),
-            ),
+            IslandSource::Mcp { root, .. } => shown_path(&crate::tree::os_from_bytes(
+                &isl.tree.remote_path_bytes(root, node),
+            )),
             _ => String::new(),
         };
         let raw_path = match &isl.source {
@@ -5466,8 +6001,10 @@ impl App {
             }
             if !path_text.is_empty() && ui.button("Copy path").clicked() {
                 // (the path as it is where it can be: escaped only when it is no text)
+                // (anonymous: the path as shown, never the real one)
                 let text = raw_path
                     .as_ref()
+                    .filter(|_| !crate::anon::on())
                     .and_then(|p| p.to_str().map(String::from))
                     .unwrap_or_else(|| path_text.clone());
                 ui.ctx().copy_text(text);
@@ -5640,7 +6177,8 @@ impl App {
                 .protocol_name
                 .clone()
                 .unwrap_or_else(|| p.protocol.clone());
-            let host = p.host.clone().unwrap_or_default();
+            let host = shown_text(&p.host.clone().unwrap_or_default(), "host", 200);
+            let shown = shown_text(&p.name, "system", 200);
             let state = if stale {
                 SysState::Unavailable(
                     "axross's server ended: the list as it was last known; it is being started again"
@@ -5649,10 +6187,15 @@ impl App {
             } else {
                 self.system_state_with(&p.name, island_of.get(p.name.as_str()).copied(), p)
             };
-            let label = state.label();
+            // (anonymous: a failure's words may name the host - said plainly)
+            let label = match &state {
+                SysState::Failed(_) if crate::anon::on() => "failed".to_string(),
+                s => s.label(),
+            };
+            // (the filter finds the names shown, never the real ones)
             if !crate::systems::matches(
                 &q,
-                &[&p.name, &p.protocol, &proto, &host, fam.label(), &label],
+                &[&shown, &p.protocol, &proto, &host, fam.label(), &label],
             ) {
                 continue;
             }
@@ -5664,6 +6207,7 @@ impl App {
             let [r, g, b] = fam.color();
             rows.push(SysRow {
                 name: p.name.clone(),
+                shown,
                 sign: fam.sign(),
                 family: fam.label(),
                 color: Color32::from_rgb(r, g, b),
@@ -5702,7 +6246,7 @@ impl App {
         while f.scanned < s.hits.len() {
             let (i, node) = s.hits[f.scanned];
             if let Some(n) = self.islands.get(i).and_then(|isl| isl.tree.get(node))
-                && crate::systems::matches(&q, &[&display_name(&n.name, 80)])
+                && crate::systems::matches(&q, &[&node_name(n, 80)])
             {
                 f.matched.push(f.scanned as u32);
             }
@@ -5963,7 +6507,7 @@ impl App {
                                         .on_hover_text(r.family);
                                     ui.add(
                                         egui::Label::new(
-                                            RichText::new(&r.name).monospace().strong(),
+                                            RichText::new(&r.shown).monospace().strong(),
                                         )
                                         .truncate(),
                                     );
@@ -6019,15 +6563,13 @@ impl App {
                                 continue;
                             }
                             let kids = island_districts(isl, &mut self.tp_districts);
-                            let island_hit = m(&[&isl.title]);
+                            let island_hit = m(&[&shown_title(isl)]);
                             let kids: Vec<NodeId> = if island_hit {
                                 kids.to_vec()
                             } else {
                                 kids.iter()
                                     .copied()
-                                    .filter(|c| {
-                                        m(&[&display_name(&isl.tree.nodes[*c as usize].name, 200)])
-                                    })
+                                    .filter(|c| m(&[&node_name(&isl.tree.nodes[*c as usize], 200)]))
                                     .collect()
                             };
                             if !island_hit && kids.is_empty() {
@@ -6040,7 +6582,8 @@ impl App {
                                     go = Some((i, 0));
                                 }
                                 ui.add(
-                                    egui::Label::new(RichText::new(&isl.title).strong()).truncate(),
+                                    egui::Label::new(RichText::new(shown_title(isl)).strong())
+                                        .truncate(),
                                 );
                             });
                             mark(ui, row.response.rect, here);
@@ -6059,11 +6602,11 @@ impl App {
                                             }
                                             let n = &isl.tree.nodes[c as usize];
                                             let text = if isl.hw.is_some() {
-                                                display_name(&n.name, 40)
+                                                node_name(n, 40)
                                             } else {
                                                 format!(
                                                     "{}/  {}",
-                                                    display_name(&n.name, 40),
+                                                    node_name(n, 40),
                                                     hw::human_bytes(n.total)
                                                 )
                                             };
@@ -6093,7 +6636,9 @@ impl App {
                 .show(ui, |ui| {
                     for k in 0..9 {
                         let s = self.settings.bookmarks.get(k).cloned().flatten();
-                        let label = s.as_ref().map_or("-".to_string(), |s| s.label.clone());
+                        let label = s
+                            .as_ref()
+                            .map_or("-".to_string(), |s| shown_text(&s.label, "spot", 200));
                         if !q.trim().is_empty() && !m(&[&label]) {
                             continue;
                         }
@@ -6175,7 +6720,7 @@ impl App {
                                         .islands
                                         .get(i)
                                         .and_then(|isl| isl.tree.get(node))
-                                        .map(|x| display_name(&x.name, 60))
+                                        .map(|x| node_name(x, 60))
                                         .unwrap_or_default();
                                     let row = ui.horizontal(|ui| {
                                         ui.set_height(row_h - 4.0);
@@ -6266,6 +6811,7 @@ impl App {
         let mut remove: Option<usize> = None;
         let mut add: Option<String> = None;
         let mut reconnect = false;
+        let mut start_demo = false;
         let width = 420.0_f32.min(ctx.content_rect().width() - 24.0);
         egui::Window::new("Sources")
             .open(&mut open)
@@ -6275,6 +6821,19 @@ impl App {
             .max_height(ctx.content_rect().height() - 80.0)
             .vscroll(true)
             .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    if ui
+                        .button(if self.opts.demo { "Start the demo again" } else { "Start the demo" })
+                        .on_hover_text("A made-up town and computer to fly through, with a tour - nothing of this machine's is read (--demo)")
+                        .clicked()
+                    {
+                        start_demo = true;
+                    }
+                    if self.opts.demo && ui.button("Tour").on_hover_text("The demo's tour again").clicked() {
+                        self.tour = Some(Tour::default());
+                    }
+                });
+                ui.separator();
             for (i, isl) in self.islands.iter().enumerate() {
                 ui.horizontal(|ui| {
                     let state = if isl.hw.is_some() {
@@ -6299,7 +6858,7 @@ impl App {
                     } else {
                         format!("walking: {} found", isl.status.entries)
                     };
-                    ui.label(RichText::new(&isl.title).monospace());
+                    ui.label(RichText::new(shown_title(isl)).monospace());
                     ui.label(RichText::new(state).color(t.muted));
                     let local = matches!(isl.source, IslandSource::Local { .. } | IslandSource::Synthetic { .. });
                     if isl.hw.is_none() {
@@ -6334,12 +6893,12 @@ impl App {
             ui.label(match &self.axross {
                 Axross::Ready(p) => format!(
                     "axross: {} - opens paths and saved connections ({} or later)",
-                    crate::tree::display_text(p.as_os_str()),
+                    shown_path(p.as_os_str()),
                     AXROSS_VERSION
                 ),
                 Axross::TooOld(p) => format!(
                     "axross: {} is too old to open a path; {AXROSS_VERSION} or later can",
-                    crate::tree::display_text(p.as_os_str())
+                    shown_path(p.as_os_str())
                 ),
                 Axross::Missing => format!(
                     "axross not found: install it ({AXROSS_VERSION} or later: pip install axross, or the releases page) for Open in axross and its connection manager; local folders and mounts work without it"
@@ -6375,6 +6934,8 @@ impl App {
                 }
                 McpState::Connected { label, command, client, systems } => {
                     ui.label(format!("MCP server: {label} ({} {}), {} tools", client.server, client.version, client.tools.len()));
+                    // (the command names the machine's folders: anonymous, not shown)
+                    let command = if crate::anon::on() { "(hidden: anonymous)".to_string() } else { command.clone() };
                     ui.label(RichText::new(format!("started as: {command}")).monospace().size(11.0).color(t.muted));
                     match systems {
                         Err(e) => {
@@ -6400,7 +6961,7 @@ impl App {
                                             let fam = crate::systems::Family::of(&p.protocol);
                                             let [r, g, b] = fam.color();
                                             ui.label(RichText::new(fam.sign()).monospace().color(Color32::from_rgb(r, g, b)));
-                                            ui.label(RichText::new(&p.name).monospace());
+                                            ui.label(RichText::new(shown_text(&p.name, "system", 120)).monospace());
                                             if ui.small_button("teleport").clicked() {
                                                 open_profile = Some((client.clone(), p.name.clone()));
                                             }
@@ -6416,11 +6977,14 @@ impl App {
         if reconnect {
             self.try_again_mcp();
         }
+        if start_demo {
+            self.start_demo();
+        }
         if let Some(i) = stop {
             self.stop_walk(i);
         }
         if let Some(i) = remove {
-            let title = self.islands[i].title.clone();
+            let title = shown_title(&self.islands[i]);
             self.remove_island(i);
             self.toast(format!("{title}: taken out of the city"));
         }
@@ -6604,6 +7168,31 @@ impl App {
                 });
                 ui.label(RichText::new("(the GPU is chosen at the start)").color(t.muted));
                 ui.separator();
+                ui.label(RichText::new("Anonymous mode (F9)").strong());
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut s.anonymous_style, "replace".to_string(), "made-up names");
+                    ui.radio_value(&mut s.anonymous_style, "hide".to_string(), "no names");
+                });
+                ui.checkbox(&mut s.anonymous_at_start, "Anonymous from the start");
+                let mut pinned = s.anonymous_seed.is_some();
+                if ui
+                    .checkbox(&mut pinned, "The same made-up names at every start")
+                    .on_hover_text("A key kept in the settings: the same names next time. Without it, each start draws a new key.")
+                    .changed()
+                {
+                    s.anonymous_seed = pinned.then(|| {
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(7, |d| d.as_nanos() as u64 ^ 0x5eed)
+                    });
+                }
+                ui.label(
+                    RichText::new(
+                        "A way of showing, not encryption: the cache and the settings on this disk keep the real names; search, preview and Open are off while it is on.",
+                    )
+                    .color(t.muted),
+                );
+                ui.separator();
                 ui.label(RichText::new("Flight").strong());
                 ui.add(egui::Slider::new(&mut s.mouse_sensitivity, 0.1..=5.0).text("mouse"));
                 ui.checkbox(&mut s.invert_y, "Invert the mouse's up and down");
@@ -6631,6 +7220,17 @@ impl App {
             }
         }
         if self.settings != before {
+            if crate::anon::on()
+                && (self.settings.anonymous_style != before.anonymous_style
+                    || self.settings.anonymous_seed != before.anonymous_seed)
+            {
+                // (another style or key: the names shown made again)
+                let style = crate::anon::Style::parse(&self.settings.anonymous_style)
+                    .unwrap_or(crate::anon::Style::Replace);
+                crate::anon::set(style, self.settings.anonymous_seed);
+                self.systems_version += 1;
+                self.tp_cache.stamp = None;
+            }
             self.camera.sensitivity = self.settings.mouse_sensitivity;
             self.camera.invert_y = self.settings.invert_y;
             let theme = theme::find(&self.settings.theme);

@@ -58,6 +58,8 @@ impl Default for Bench {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Dump {
     pub dir: Option<PathBuf>,
+    /// Names made up or hidden (`--anonymous[=hide|replace]`).
+    pub anonymous: Option<crate::anon::Style>,
     pub json: bool,
     pub depth: usize,
     pub synthetic: Option<usize>,
@@ -74,6 +76,12 @@ pub struct Window {
     pub fixed_lod: bool,
     /// Stays in the terminal (`--foreground`, `-F`; `--after-update` too).
     pub foreground: bool,
+    /// Anonymous mode from the start (`--anonymous[=hide|replace]`).
+    pub anonymous: Option<crate::anon::Style>,
+    /// The demo town and computer (`--demo`).
+    pub demo: bool,
+    /// The demo's size (`--demo-scale`, 1: a few hundred thousand entries).
+    pub demo_scale: f32,
 }
 
 impl Default for Window {
@@ -87,6 +95,9 @@ impl Default for Window {
             frame_stats: false,
             fixed_lod: false,
             foreground: false,
+            anonymous: None,
+            demo: false,
+            demo_scale: 1.0,
         }
     }
 }
@@ -109,7 +120,12 @@ const BENCH: &[(&str, bool)] = &[
     ("--path", true),
     ("--json", false),
 ];
-const DUMP: &[(&str, bool)] = &[("--json", false), ("--depth", true), ("--synthetic", true)];
+const DUMP: &[(&str, bool)] = &[
+    ("--json", false),
+    ("--depth", true),
+    ("--synthetic", true),
+    ("--anonymous", false),
+];
 const WINDOW: &[(&str, bool)] = &[
     ("--synthetic", true),
     ("--no-mcp", false),
@@ -120,6 +136,9 @@ const WINDOW: &[(&str, bool)] = &[
     ("--foreground", false),
     ("-F", false),
     ("--after-update", false),
+    ("--anonymous", false),
+    ("--demo", false),
+    ("--demo-scale", true),
 ];
 const MODES: &[&str] = &[
     "--help",
@@ -218,6 +237,21 @@ pub fn parse(all: &[OsString]) -> Result<Command, Error> {
         Some("--dump-city") => dump(raw, &args, rest).map(Command::DumpCity),
         _ => window(raw, &args, rest).map(Command::Window),
     }
+}
+
+/// `--anonymous` or `--anonymous=hide|replace`: the style (replace
+/// without one).
+fn anonymous(arg: &str) -> Option<Result<crate::anon::Style, Error>> {
+    let rest = arg.strip_prefix("--anonymous")?;
+    Some(match rest {
+        "" => Ok(crate::anon::Style::Replace),
+        r => match r.strip_prefix('=').and_then(crate::anon::Style::parse) {
+            Some(s) => Ok(s),
+            None => Err(Error(format!(
+                "{arg}: --anonymous=hide or --anonymous=replace"
+            ))),
+        },
+    })
 }
 
 /// The value after option `k` (k: its index), or why not.
@@ -335,6 +369,9 @@ fn dump(raw: &[OsString], args: &[String], rest: &[OsString]) -> Result<Dump, Er
                     k += 1;
                 }
             }
+            a if anonymous(a).is_some() => {
+                d.anonymous = Some(anonymous(a).expect("checked")?);
+            }
             "--json" => d.json = true,
             "--depth" => {
                 d.depth = number(args, k)?;
@@ -384,6 +421,15 @@ fn window(raw: &[OsString], args: &[String], rest: &[OsString]) -> Result<Window
             "--frame-stats" => w.frame_stats = true,
             "--fixed-lod" => w.fixed_lod = true,
             "--foreground" | "-F" | "--after-update" => w.foreground = true,
+            "--demo" => w.demo = true,
+            "--demo-scale" => {
+                w.demo_scale = number::<f32>(args, k)?.clamp(0.01, 20.0);
+                w.demo = true;
+                k += 1;
+            }
+            a if anonymous(a).is_some() => {
+                w.anonymous = Some(anonymous(a).expect("checked")?);
+            }
             other if other.starts_with('-') => {
                 // (benchmark options without --benchmark: said so)
                 let mut all = known.clone();
@@ -475,6 +521,15 @@ mod tests {
         assert!(p("--self-test --json").is_err());
         assert!(p("--benchmark --dump-city /x").is_err());
         assert_eq!(p("--adapters"), Ok(Command::Adapters));
+        let Ok(Command::Window(w)) = p("--demo --anonymous=hide") else {
+            panic!()
+        };
+        assert!(w.demo && w.anonymous == Some(crate::anon::Style::Hide));
+        assert!(p("--anonymous=maybe").is_err());
+        let Ok(Command::DumpCity(d)) = p("--dump-city /x --anonymous") else {
+            panic!()
+        };
+        assert_eq!(d.anonymous, Some(crate::anon::Style::Replace));
         assert_eq!(p("x --help"), Ok(Command::Help));
     }
 }

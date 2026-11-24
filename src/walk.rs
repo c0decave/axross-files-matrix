@@ -42,6 +42,12 @@ pub enum Source {
     /// A made-up tree of `files` files (the frame-time measurements, the
     /// screenshots, `--synthetic`).
     Synthetic { files: usize, seed: u64 },
+    /// A place of the demo town ([`crate::demo`]).
+    Demo {
+        place: crate::demo::Place,
+        seed: u64,
+        scale: f32,
+    },
 }
 
 /// How much a walk reads by itself.
@@ -160,6 +166,12 @@ impl Walker {
                     lazy,
                 } => walk_mcp(client, backend, root, lazy, limits, out, req_rx, c),
                 Source::Synthetic { files, seed } => synthetic(files, seed, out),
+                Source::Demo { place, seed, scale } => {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs() as i64);
+                    emit(crate::demo::entries(place, seed, scale, now), out)
+                }
             });
         Walker {
             requests: req_tx,
@@ -1237,8 +1249,12 @@ pub fn synthetic_entries(files: usize, seed: u64) -> Vec<Entry> {
     out
 }
 
-fn synthetic(files: usize, seed: u64, mut out: Out) {
-    let entries = synthetic_entries(files, seed);
+fn synthetic(files: usize, seed: u64, out: Out) {
+    emit(synthetic_entries(files, seed), out)
+}
+
+/// A made-up tree's entries (parents first) sent as a walk sends them.
+fn emit(entries: Vec<Entry>, mut out: Out) {
     let dirs: Vec<NodeId> = std::iter::once(0)
         .chain(
             entries

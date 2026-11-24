@@ -31,6 +31,9 @@ pub struct Seen {
     pub big: Option<(usize, usize)>,
     /// The server ends at the next message it is sent (its pipe closed).
     pub die: bool,
+    /// Every saved connection's name and host carry this word (the
+    /// anonymous mode's test looks for it in everything shown).
+    pub canary: Option<&'static str>,
 }
 
 /// The protocols of axross's registry (tests/fixtures/axross-protocols.json).
@@ -113,8 +116,19 @@ fn answer(name: &str, args: &Value, seen: &Mutex<Seen>) -> Value {
     match name {
         "list_remote_profiles" => {
             // (in pages of a thousand, as axross 0.15.186 sends them)
-            let extra = seen.lock().unwrap().extra;
-            let all = profiles_with(extra);
+            let (extra, canary) = {
+                let s = seen.lock().unwrap();
+                (s.extra, s.canary)
+            };
+            let mut all = profiles_with(extra);
+            if let Some(word) = canary {
+                for p in &mut all {
+                    let n = format!("{word}-{}", p["name"].as_str().unwrap_or(""));
+                    p["name"] = json!(n);
+                    p["host"] = json!(format!("{word}.example.test"));
+                    p["username"] = json!(format!("{word}-user"));
+                }
+            }
             let offset = args["offset"].as_u64().unwrap_or(0) as usize;
             let end = (offset + 1000).min(all.len());
             let page: Vec<Value> = all[offset.min(end)..end].to_vec();
@@ -164,10 +178,17 @@ fn answer(name: &str, args: &Value, seen: &Mutex<Seen>) -> Value {
                     if p == "slow" {
                         std::thread::sleep(SLOW);
                     }
-                    let extra = seen.lock().unwrap().extra;
+                    let (extra, canary) = {
+                        let s = seen.lock().unwrap();
+                        (s.extra, s.canary)
+                    };
+                    let plain = canary
+                        .and_then(|w| p.strip_prefix(&format!("{w}-")))
+                        .unwrap_or(&p)
+                        .to_string();
                     let proto = profiles_with(extra)
                         .into_iter()
-                        .find(|x| x["name"] == p)
+                        .find(|x| x["name"] == plain)
                         .map(|x| x["protocol"].clone())
                         .unwrap_or(Value::Null);
                     if proto.is_null() {
@@ -288,6 +309,14 @@ pub fn start_with_profiles(n: usize) -> (Arc<Client>, Arc<Mutex<Seen>>) {
 pub fn start_with_limit(limit: usize) -> (Arc<Client>, Arc<Mutex<Seen>>) {
     start_with(Seen {
         limit: Some(limit),
+        ..Default::default()
+    })
+}
+
+/// The server with `word` in every saved connection's name and host.
+pub fn start_with_canary(word: &'static str) -> (Arc<Client>, Arc<Mutex<Seen>>) {
+    start_with(Seen {
+        canary: Some(word),
         ..Default::default()
     })
 }

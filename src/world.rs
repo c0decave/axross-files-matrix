@@ -31,6 +31,12 @@ pub enum IslandSource {
     },
     /// A made-up tree.
     Synthetic { files: usize, seed: u64 },
+    /// A place of the demo town.
+    Demo {
+        place: crate::demo::Place,
+        seed: u64,
+        scale: f32,
+    },
     /// The machine itself.
     Hardware,
 }
@@ -54,6 +60,7 @@ impl IslandSource {
                 )
             }
             IslandSource::Synthetic { files, seed } => format!("synthetic:{files}:{seed}"),
+            IslandSource::Demo { place, seed, scale } => format!("demo:{place:?}:{seed}:{scale}"),
             IslandSource::Hardware => "hardware".into(),
         }
     }
@@ -128,6 +135,7 @@ impl Island {
                 format!("{name}:{root}").into()
             }
             IslandSource::Synthetic { .. } => "synthetic".into(),
+            IslandSource::Demo { place, .. } => place.name().into(),
             IslandSource::Hardware => "This machine".into(),
         };
         Island {
@@ -184,6 +192,11 @@ impl Island {
             IslandSource::Synthetic { files, seed } => Some(Source::Synthetic {
                 files: *files,
                 seed: *seed,
+            }),
+            IslandSource::Demo { place, seed, scale } => Some(Source::Demo {
+                place: *place,
+                seed: *seed,
+                scale: *scale,
             }),
             IslandSource::Hardware => None,
         }

@@ -65,11 +65,15 @@ with real file access. Written in Rust (wgpu and egui), a companion of
     <td><img src="https://raw.githubusercontent.com/c0decave/axross-files-matrix/main/docs/teleport.png" alt="The teleport menu"></td>
     <td><img src="https://raw.githubusercontent.com/c0decave/axross-files-matrix/main/docs/teleport-systems.png" alt="The teleport menu with the systems of axross's connection manager"></td>
   </tr>
+  <tr>
+    <td colspan="2"><img src="https://raw.githubusercontent.com/c0decave/axross-files-matrix/main/docs/demo.png" alt="The demo: a made-up home folder, NAS, cloud bucket and computer seen from above"></td>
+  </tr>
 </table>
 
 <sub>The cities in the pictures are made-up trees (`--synthetic`), the
 machine a made-up one; the pictures are rendered by the tests
-(`AFM_SHOTS=docs cargo test --test screenshots`).</sub>
+(`AFM_SHOTS=docs cargo test --test screenshots`; the last one is the
+demo's own town, `--demo`: `AFM_SHOTS=docs cargo test --test demo`).</sub>
 
 ## Install
 
@@ -200,6 +204,7 @@ it found stays) and read again (*walk again*).
 | O / Shift+O | open in axross / with the default program |
 | L | the colour legend |
 | H / F1 | help |
+| F9 | anonymous mode: every name made up or hidden (also `--anonymous[=hide\|replace]`, the bar's badge, Settings) |
 
 **Other systems.** The Teleport menu (T) lists every connection saved in
 axross's connection manager, with its protocol, host and state (not open,
@@ -262,6 +267,47 @@ among the system's fonts (on a thread of its own, a few seconds at most)
 and adds what it finds - on Linux for example the packages
 `fonts-noto-cjk` and `fonts-noto-core`. `AFM_FONT_DIRS` names more folders
 to look in. A character no font has is drawn as a box.
+
+### The demo
+
+`axross-files-matrix --demo` (or *Start the demo* in Sources, on the empty
+screen, or offered once at the first start) flies through a made-up town
+and computer - nothing is read from the disks or the machine, no MCP
+server is started: a laptop's home folder (photos by year and month,
+music by artist and album, projects with a `node_modules` of tens of
+thousands of tiny files, a folder sixty deep, a corner changed a moment
+ago that glows), a NAS (films, series, backups with one file of a
+terabyte - the tallest tower), and as systems in the Teleport menu a web
+server over SSH and a cloud bucket (open), a phone (slow to connect), a
+printer that needs unlocking, an old FTP server whose connect fails. The
+computer has sixteen cores at work, its memory, disks tied by beams to the
+home folder and the NAS. A tour (with captions) shows the program by
+itself until a key or a click takes over; *Tour* in Sources starts it
+again. Search, the inspector, previews (of made-up content) and the
+Teleport menu work as anywhere; Open says it is a demo file. A *DEMO*
+badge stands in the bar. `--demo-scale F` makes the town F times as big.
+The same seed makes the same town.
+
+### Anonymous mode
+
+For screenshots, recordings and showing the program: `--anonymous` (or
+F9, the *anonymous* badge in the bar, or *Settings › Anonymous from the
+start*) shows a made-up name for every file and folder (`--anonymous=hide`:
+no names at all, a word for each - "folder", "image"). Made-up names stay
+the same while you fly, keep the kind of a file (a `.heic` is shown as a
+`.jpg`: the colours and the legend still say what they say) and about
+its length, and are made with a key drawn at random each start (or kept
+in the settings: *the same made-up names at every start*) - they cannot be
+worked back from the name. It covers the names on the buildings and
+districts, the islands' titles (mountpoints, devices), the tooltips, the
+inspector (the path, the machine's model and serial strings, its host;
+sizes and dates stay), the Teleport menu (saved connections, hosts,
+users, spots), Sources, the status line, the messages, and
+`--dump-city --anonymous`. The search, the preview and Open are off while
+it is on (they would find, show or open the real names). It is a way of
+showing, not encryption: the walk cache and the settings on the disk keep
+the real names; what a program you start shows (axross, a file manager)
+is its own.
 
 ### Settings
 

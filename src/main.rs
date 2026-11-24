@@ -12,7 +12,7 @@
 use axross_files_matrix::{app, cli, dump, update};
 
 const USAGE: &str = "axross-files-matrix [OPTIONS] [--] [FOLDER ...]
-       axross-files-matrix --dump-city FOLDER [--json] [--depth N]
+       axross-files-matrix --dump-city FOLDER [--json] [--depth N] [--anonymous[=hide|replace]]
        axross-files-matrix --benchmark [FILES] [--frames N] [--size WxH] [--all] [--flat] [--no-msaa]
                            [--no-bloom] [--no-guard] [--no-sky] [--no-post] [--path P] [--json]
        axross-files-matrix --help | --version | --self-test | --adapters
@@ -31,6 +31,14 @@ a name that starts with a dash.
                     second (it makes no frames itself: an idle window
                     reports nothing until something moves)
   --fixed-lod       no adaptive level of detail (measurements)
+  --demo            the demo: a made-up town (a home folder, a NAS, a phone,
+                    a cloud bucket, a web server) and computer - nothing of
+                    this machine's is read, no MCP server started;
+                    --demo-scale F makes it F times as big
+  --anonymous[=hide|replace]
+                    every name made up (replace, the default) or hidden
+                    (hide) - for screenshots and showing the program (F9 in
+                    the window; --dump-city takes it too)
   --foreground, -F  stay in the terminal (else it goes to the background)
   --dump-city DIR   walk DIR, lay it out, print the city (text, or --json),
                     down to --depth N levels (default 3); no window
@@ -142,6 +150,9 @@ fn main() -> eframe::Result {
             return Ok(());
         }
         cli::Command::DumpCity(d) => {
+            if let Some(style) = d.anonymous {
+                axross_files_matrix::anon::set(style, None);
+            }
             let dir = d.dir.unwrap_or_default();
             let opts = dump::DumpOptions {
                 json: d.json,
@@ -159,6 +170,9 @@ fn main() -> eframe::Result {
     };
     let opts = app::StartOptions {
         paths: w.paths.clone(),
+        anonymous: w.anonymous,
+        demo: w.demo,
+        demo_scale: w.demo_scale,
         synthetic: w.synthetic,
         mcp: w.mcp,
         hardware: w.hardware,

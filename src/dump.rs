@@ -4,7 +4,7 @@
 //! scripts and seeing what the layout makes of a tree.
 
 use crate::layout::{CityLayout, Params, Placed, layout, snapshot};
-use crate::tree::{Kind, NodeId, Tree, display_name};
+use crate::tree::{Kind, NodeId, Tree};
 use crate::walk::{Limits, Source, Status, walk_blocking_with};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -96,7 +96,7 @@ pub fn render(
         "buildings": l.buildings.len(),
         "walk_seconds": (walk_secs * 1000.0).round() / 1000.0,
         "layout_seconds": (layout_secs * 1000.0).round() / 1000.0,
-        "walk_error": status.error,
+        "walk_error": status.error.as_ref().map(|e| if crate::anon::on() { "could not be read".to_string() } else { e.clone() }),
     });
     if let Some(b) = raw_b64(&root.name) {
         summary["root_b64"] = json!(b);
@@ -199,6 +199,11 @@ pub fn render(
         layout_secs
     );
     if let Some(e) = &status.error {
+        let e = if crate::anon::on() {
+            "could not be read"
+        } else {
+            e.as_str()
+        };
         out.push_str(&format!("walk: {e}\n"));
     }
     for &(id, depth) in &order {
@@ -228,18 +233,30 @@ pub fn render(
 
 /// A name as JSON text: exactly (JSON escapes what needs escaping) when it
 /// is UTF-8, else shown escaped (`\xNN`) - its bytes then in `*_b64`.
+/// Anonymous (`--anonymous`): a path made up or hidden like the window's.
 fn exact(name: &std::ffi::OsStr) -> String {
+    if crate::anon::on() {
+        return crate::anon::path(name);
+    }
     match name.to_str() {
         Some(s) => s.to_string(),
         None => crate::tree::display_text(name),
     }
 }
 
-/// The name's bytes in base64 when it is no UTF-8.
+/// The name's bytes in base64 when it is no UTF-8 (never while anonymous).
 fn raw_b64(name: &std::ffi::OsStr) -> Option<String> {
-    name.to_str()
-        .is_none()
+    (name.to_str().is_none() && !crate::anon::on())
         .then(|| crate::mcp::b64_encode(&crate::tree::os_to_bytes(name)))
+}
+
+/// A name in the text dump (anonymous: made up or hidden).
+fn display_name(name: &std::ffi::OsStr, max: usize) -> String {
+    if crate::anon::on() {
+        crate::anon::name(name, None).chars().take(max).collect()
+    } else {
+        crate::tree::display_name(name, max)
+    }
 }
 
 #[cfg(test)]
