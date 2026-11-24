@@ -350,6 +350,22 @@ fn slot<'a>(v: &'a mut serde_json::Value, path: &[Seg]) -> Option<&'a mut serde_
     Some(at)
 }
 
+/// Whether `path` names a key the settings have (in `good`, made from
+/// the defaults); a list's items always count.
+fn known(good: &serde_json::Value, path: &[Seg]) -> bool {
+    let mut at = good;
+    for seg in path {
+        match seg {
+            Seg::Key(k) => match at.as_object().and_then(|o| o.get(k)) {
+                Some(v) => at = v,
+                None => return false,
+            },
+            Seg::Item(_) => return true,
+        }
+    }
+    true
+}
+
 fn shown(path: &[Seg]) -> String {
     let mut s = String::new();
     for seg in path {
@@ -379,6 +395,11 @@ fn salvage(
     dropped: &mut Vec<String>,
 ) {
     let reads = |t: &serde_json::Value| serde_json::from_value::<Settings>(t.clone()).is_ok();
+    if !known(good, path) {
+        // (a key the settings do not have: never read, it cannot fail -
+        // left out without a trial, however many there are)
+        return;
+    }
     let mut trial = good.clone();
     let Some(at) = slot(&mut trial, path) else {
         dropped.push(shown(path));
@@ -575,6 +596,31 @@ mod tests {
         assert!(!s.labels);
         assert_eq!(s.fly_speed, 40.0);
         assert!(p.exists(), "not set aside");
+    }
+
+    #[test]
+    fn thousands_of_unknown_keys_cost_no_time_in_a_salvage() {
+        // (each tried once against the defaults before: a trial costs the
+        // more the more were kept - quadratic, seconds for a few thousand)
+        let dir = Scratch::new("settings-unknown");
+        let p = dir.path().join(FILE);
+        let mut text = String::from(r#"{"read_only": "no", "bookmarks": ["#);
+        for k in 0..2000 {
+            text.push_str(if k > 0 { ",7" } else { "7" });
+        }
+        text.push(']');
+        for k in 0..3000 {
+            text.push_str(&format!(
+                r#","unknown_{k}": {{"a": [1, 2, 3], "b": "{k}"}}"#
+            ));
+        }
+        text.push('}');
+        std::fs::write(&p, &text).unwrap();
+        let t = std::time::Instant::now();
+        let (_, how) = load(&p);
+        let took = t.elapsed();
+        assert!(matches!(how, Loaded::Salvaged { .. }), "{how:?}");
+        assert!(took < std::time::Duration::from_secs(1), "{took:?}");
     }
 
     #[test]

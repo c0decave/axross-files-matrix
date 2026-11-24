@@ -232,6 +232,12 @@ pub struct IslandCity {
     /// index; their building ranges are hidden) and tiles.
     pub collapsed: Vec<u32>,
     pub collapsed_tiles: Vec<u32>,
+    /// Last frame's collapsed districts and tiles, as flags (the level of
+    /// detail's memory: a district near its threshold keeps its form
+    /// until it is clearly past it - never a block one frame and its
+    /// buildings the next).
+    pub was_collapsed: Vec<bool>,
+    pub was_tile: Vec<bool>,
     /// The towers drawn over this frame's blocks (building indices):
     /// picked as they are drawn.
     pub towers_drawn: Vec<u32>,
@@ -274,6 +280,8 @@ impl IslandCity {
             inst: Arc::new(IslandInstances::default()),
             collapsed: Vec::new(),
             collapsed_tiles: Vec::new(),
+            was_collapsed: Vec::new(),
+            was_tile: Vec::new(),
             towers_drawn: Vec::new(),
             tile_hidden: vec![false; tiles],
             target: None,
@@ -421,6 +429,20 @@ pub fn select(
     lod: &Lod,
     out: &mut FrameSet,
 ) {
+    select_again(islands, eye, frustum, lod, out, true);
+}
+
+/// [`select`]; `fresh`: the first choice of a frame (the last frame's forms
+/// are remembered first), else a choice again in the same frame (they stay
+/// the last frame's).
+fn select_again(
+    islands: &mut [&mut IslandCity],
+    eye: Vec3,
+    frustum: &Frustum,
+    lod: &Lod,
+    out: &mut FrameSet,
+    fresh: bool,
+) {
     out.opaque.clear();
     out.glow.clear();
     out.labels.clear();
@@ -428,6 +450,26 @@ pub fn select(
     out.districts_drawn = 0;
     out.collapsed = 0;
     for (k, island) in islands.iter_mut().enumerate() {
+        // (last frame's forms remembered, then cleared)
+        let nd = island.layout.districts.len();
+        let nt = island.layout.tiles.len();
+        if island.was_collapsed.len() != nd || island.was_tile.len() != nt {
+            island.was_collapsed = vec![false; nd];
+            island.was_tile = vec![false; nt];
+        } else if fresh {
+            island.was_collapsed.fill(false);
+            island.was_tile.fill(false);
+            for &d in &island.collapsed {
+                if let Some(w) = island.was_collapsed.get_mut(d as usize) {
+                    *w = true;
+                }
+            }
+            for &t in &island.collapsed_tiles {
+                if let Some(w) = island.was_tile.get_mut(t as usize) {
+                    *w = true;
+                }
+            }
+        }
         island.collapsed.clear();
         island.towers_drawn.clear();
         for &t in &island.collapsed_tiles {
@@ -512,8 +554,15 @@ pub fn select(
             if unread && angle > lod.open && dist.listing == Listing::Unlisted {
                 out.want.push((k, dist.node));
             }
-            // (the root too: a whole island far off is one block)
-            if angle < lod.collapse || (i > 0 && !has_content) {
+            // (the root too: a whole island far off is one block; one that
+            // was a block stays one until it is a tenth past the threshold,
+            // one that was open opens until a tenth below it)
+            let keep = if island.was_collapsed[i] {
+                HOLD
+            } else {
+                1.0 / HOLD
+            };
+            if angle < lod.collapse * keep || (i > 0 && !has_content) {
                 out.opaque.push(inst.blocks[i]);
                 // its tallest buildings still stand over the block
                 towers(
@@ -564,7 +613,12 @@ pub fn select(
                         }
                     }
                     let ta = tr.w().max(tr.h()) / tnear;
-                    if ta < lod.collapse {
+                    let keep = if island.was_tile[t as usize] {
+                        HOLD
+                    } else {
+                        1.0 / HOLD
+                    };
+                    if ta < lod.collapse * keep {
                         out.opaque.push(inst.tiles[t as usize]);
                         towers(
                             &layout,
@@ -621,6 +675,10 @@ pub fn select(
     }
 }
 
+/// How far past its threshold a district or tile must be to change its
+/// form (a tenth either way).
+const HOLD: f32 = 1.1;
+
 /// A tower this small on the screen (radians, its height) is not drawn
 /// over its block: about three pixels of a 800-pixel-high view.
 const TOWER_SEEN: f32 = 0.0045;
@@ -670,7 +728,7 @@ pub fn select_within(
     out: &mut FrameSet,
 ) -> Lod {
     let mut l = *lod;
-    select(islands, eye, frustum, &l, out);
+    select_again(islands, eye, frustum, &l, out, true);
     for _ in 0..4 {
         if out.opaque.len() <= budget {
             return l;
@@ -679,12 +737,12 @@ pub fn select_within(
         // (from at least a small knob: no cliff from all opened to one block)
         let from = l.collapse.max(0.01);
         l.collapse = (from * over.sqrt() * 1.3).max(from * 1.3);
-        select(islands, eye, frustum, &l, out);
+        select_again(islands, eye, frustum, &l, out, false);
     }
     if out.opaque.len() > budget {
         // (the hard bound: every district a block, every island its root)
         l.collapse = f32::MAX;
-        select(islands, eye, frustum, &l, out);
+        select_again(islands, eye, frustum, &l, out, false);
     }
     l
 }
@@ -1087,6 +1145,42 @@ mod tests {
         let v = Mat4::look_to(eye, f, Vec3::Y);
         let p = Mat4::perspective_reversed_infinite(1.0, 1.6, 0.1);
         Frustum::from_view_proj(&p.mul(&v))
+    }
+
+    #[test]
+    fn a_view_held_near_a_threshold_keeps_its_districts_forms() {
+        // the eye trembling (a hand on the mouse, the adaptive knob moving
+        // by a few per cent): no district flips between a block and its
+        // buildings from one frame to the next
+        let (_, mut c) = island_of(20_000);
+        let center = c.center();
+        let eye = center + vec3(0.0, 700.0, 1600.0);
+        let mut set = FrameSet::default();
+        let base = Lod::default();
+        select(&mut [&mut c], eye, &view(eye, center), &base, &mut set);
+        let first = c.collapsed.clone();
+        assert!(!first.is_empty());
+        let mut flips = 0;
+        for k in 0..40 {
+            let wobble = if k % 2 == 0 { 1.06 } else { 0.94 };
+            let lod = Lod {
+                collapse: base.collapse * wobble,
+                ..base
+            };
+            let e = eye + vec3(0.0, if k % 2 == 0 { 3.0 } else { -3.0 }, 0.0);
+            let before = c.collapsed.clone();
+            select(&mut [&mut c], e, &view(e, center), &lod, &mut set);
+            // (the first tremble may settle a district once; after that
+            // nothing changes back and forth)
+            if k > 0 && c.collapsed != before {
+                flips += 1;
+            }
+        }
+        assert_eq!(flips, 0, "districts flipped while the view trembled");
+        // a real change of the view still changes them
+        let far = eye * 3.0 - center * 2.0;
+        select(&mut [&mut c], far, &view(far, center), &base, &mut set);
+        assert_ne!(c.collapsed, first);
     }
 
     #[test]

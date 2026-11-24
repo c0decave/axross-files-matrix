@@ -18,12 +18,16 @@ flash, and what is not claimed:
 - **No saturated red.** No building colour is saturated red (a test checks
   the theme); folders that cannot be read are amber.
 - **Static scanlines.** They never move or flicker.
-- **Calm in motion.** While the view moves fast (its turn and its travel
-  against how near the roofs and walls are), far window specks, edge glow,
-  the rain, the search beams and passing windows are toned down and a
-  little of the picture's slow average is blended in (a motion blur) -
-  eased in and out over a quarter and a half second, so the toning itself
-  never flickers. Flights end away from the towers and ease in and out.
+- **Calm where it streams past.** Each point of the city is calmed by how
+  fast it crosses the picture (from the eye's velocity and the view's
+  turn): window specks, lit windows, the code on the towers, the search
+  beams and a little of the edges' glow where they stream past fast -
+  near things beside a flight, everything in a fast turn - while the
+  skyline ahead, the edges and the rain keep their light in a flight
+  straight on. No motion blur: the picture in flight is as sharp as at
+  rest. The view's motion is eased in and out over a quarter and a half
+  second, so the calming itself never flickers. Flights end away from the
+  towers and ease in and out; the orbit's zoom stops over a roof.
 - **Reduce motion** (Settings) stops the rain, the code on the towers and
   the warp, and slows the flights.
 
@@ -37,11 +41,23 @@ As axross-amp's, at the output (`src/flash.rs`, `src/render/post.wgsl`):
 - Each cell is followed with hysteresis: a transition is a swing of 0.1 or
   more whose darker end is below 0.8 (or 20 in the red value).
 - A *field* is a third of the picture each way (a 10° view when the city
-  fills the screen), at a twelfth's stride; it transits when a quarter of
-  its cells, net, transit in one direction within 100 ms - more turning
-  bright than dark by a quarter of the field - and the field's own mean
-  swings that way too, alternating with its last. Lit things moving across
-  a field brighten as many cells as they darken: they are no flash.
+  fills the screen), at a twelfth's stride. It transits, alternating with
+  its last, when a quarter of its cells transit in one direction at the
+  same time (within 40 ms, as WCAG and the meter count) - whatever the
+  rest of the field does: a quarter turning bright while another quarter
+  turns dark (a checkerboard reversing, two halves in turn) is a
+  transition too.
+- While the view moves (a flight, a turn, a zoom: the window tells the
+  guard), a cell's change counts only where the picture moving does not
+  explain it: each field of the last frame is shifted to line up best
+  with this one, and a cell that changed by as much after the shift
+  changed in place (the picture grown or shrunk about its middle is tried
+  too: the wheel, a flight straight ahead). A strobe, a square flashing, a
+  pattern reversing behind a flight are in place; the city streaming past
+  is not.
+- While the view is still, a field also transits when, within 100 ms, more
+  of its cells turn one way than the other by a quarter of the field and
+  its mean swings that way (a flash that builds up over a few frames).
 - Where a field has transited four times in the last second, the guard
   lays a veil over it with soft edges: the picture there is blended
   towards its own slow average (a third of a second), 85 % (95 % from
@@ -57,15 +73,48 @@ transitions in any second in any field): a boosted flight low over a dense
 city, a fast orbit, teleports pressed every frame, the search pillars and
 the highlight - and a picture that flashes on purpose at 7.5 Hz, which the
 meter must catch without the guard and which the guard must bring within
-the rule. And the guard must stay out of ordinary use: flying (also
-boosted and along a wall in a street), a next-hit flight, teleports, an
-orbit drag of 90° a second and Home, at 30 and 60 frames a second, at
-20 000, 200 000 and 2 million files, in a window of 1280 x 800 - no
-frame veiled.
+the rule. Flashing test pictures (`test_picture` in post.wgsl) go
+through the whole pipeline at 60 frames a second, each one seen by the
+meter without the guard and held within the rule with it: checkerboards
+reversing with 2 to 24 checks across (240 to 20 pixels in the test's
+480 x 300 window) at 4 to 30 Hz, two halves in turn, a square, the whole
+picture at 4 and 20 Hz, saturated red, a half-strength strobe - and a
+strobe, a square and a checkerboard behind a boosted flight. And the
+guard must stay out of ordinary use: flying (also boosted and along a
+wall in a street), a next-hit flight, teleports, an orbit drag of 90° a
+second, Home, the wheel a notch a frame in and out, and the mouse thrown
+about (120° a second, turning back every 0.3 s, with a nod), a steady
+turn with Q and with Shift+E (80° and 140° a second), at 30 frames a
+second with 20 000 and 200 000 files in a window of 1280 x 800 and at 60
+in one of 480 x 300 (60 frames a second at 1280 x 800 and 2 million
+files: `AFM_BIG=1`, slower, not part of every run) - no frame veiled,
+but where the picture itself, unguarded, flashes by the meter: in the
+480 x 300 window at 60 frames a second the lit windows of a boosted
+flight, of the wheel and of the Q turn stream across fields of a few
+hundred pixels and the meter counts 27 to 31 transitions a second in a
+field - there the guard may veil (the boosted flight 77 of 180 frames,
+the wheel 241 of 360), as is its job. A flight at the ordinary speed keeps at least 85 % of the
+contrast and of the bright pixels the same view has standing still.
 
 ## Not claimed
 
 The tests cover the scenes above at a few window sizes, on Mesa's software
-renderer. A monitor's brightness, a very large screen at close range or a
-GPU that renders differently are not measured. If you or anyone watching
+renderer. The guard sees the picture in cells of a 48th of its width: a
+pattern finer than that (checks of a few pixels) evens out inside a cell
+and is not seen - the city draws none that flashes; such a pattern is the
+meter's to find in a test, not the guard's. While the view moves, the guard
+lines each field of the last frame up with this one (a shift of up to
+three cells each way) and counts only the cells the shift does not explain:
+so a pattern of checks narrower than about eight cells (a sixth of the
+picture's width) reversing behind a moving view can look like motion to it
+- while the view is still it is caught at any size from a cell up. In a
+small window (480 x 300) at 60 frames a second, brisk motion - a boosted
+flight, the wheel, a Q turn - streams the city's fine lit windows across
+the picture so fast that the meter, pixel by pixel, counts more than six
+transitions a second in a field; the guard, cell by cell, sees motion
+there and veils it only sometimes (not the Q turn), so such motion in
+a small window is not claimed to be within the rule.
+
+A monitor's brightness, a very large screen at close range or a GPU that
+renders differently are not measured. If you or anyone watching
 has epilepsy or feels unwell, stop.

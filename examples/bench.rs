@@ -201,6 +201,9 @@ fn main() {
                         dt: 1.0 / 60.0,
                         msaa: true,
                         cut: false,
+                        moving: true,
+                        bloom: true,
+                        sky: true,
                     };
                     let t = Instant::now();
                     let mut enc =

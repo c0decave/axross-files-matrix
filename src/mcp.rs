@@ -191,7 +191,14 @@ struct ProtocolWire {
 struct SystemsWire {
     profiles: Bounded<ProfileWire, 4096>,
     protocols: Bounded<ProtocolWire, 1024>,
+    /// (paged, axross 0.15.186: where the next page starts - none at the
+    /// end -, and the profiles the server left out)
+    next_offset: Option<u64>,
+    left_out: Option<u64>,
 }
+
+/// The most pages of saved connections read (a thousand a page).
+const PROFILE_PAGES: usize = 50;
 
 /// A saved connection made safe: its name used as it is (it opens the
 /// profile) - so one that is blank, or holds control, invisible or
@@ -804,36 +811,45 @@ impl Client {
         if !self.has(Tool::ListProfiles) {
             return Err(NO_PROFILE_TOOLS.into());
         }
-        let w: SystemsWire = if let Ok(payload) =
-            self.call_payload(Tool::ListProfiles, json!({}), timeout, SMALL_LINE)
-        {
+        let page = |args: serde_json::Value| -> Result<SystemsWire, String> {
+            let payload = self.call_payload(Tool::ListProfiles, args, timeout, SMALL_LINE)?;
             if payload.trim_start().starts_with('[') {
-                SystemsWire {
+                Ok(SystemsWire {
                     profiles: serde_json::from_str(&payload).map_err(|e| e.to_string())?,
                     ..Default::default()
-                }
+                })
             } else {
-                serde_json::from_str(&payload).map_err(|e| e.to_string())?
+                serde_json::from_str(&payload).map_err(|e| e.to_string())
             }
-        } else {
-            return Err(self
-                .call_payload(Tool::ListProfiles, json!({}), timeout, SMALL_LINE)
-                .err()
-                .unwrap_or_default());
         };
-        let total = w.profiles.items.len();
-        let mut left_out = w.profiles.dropped;
-        let mut profiles: Vec<Profile> = w
-            .profiles
-            .items
-            .into_iter()
-            .filter_map(profile_of)
-            .collect();
+        // (the first page as any axross answers it - an older one takes no
+        // offset -, then page after page while the server says where the
+        // next starts)
+        let w = page(json!({}))?;
+        let mut left_out = w.profiles.dropped + w.left_out.unwrap_or(0) as usize;
+        let mut items = w.profiles.items;
+        let protocols_wire = w.protocols;
+        let mut next = w.next_offset;
+        let mut pages = 1;
+        while let Some(offset) = next.filter(|&o| o as usize > 0) {
+            if pages >= PROFILE_PAGES {
+                // (more than fifty thousand: the rest counted as left out)
+                left_out += 1;
+                break;
+            }
+            let w = page(json!({"offset": offset}))?;
+            left_out += w.profiles.dropped;
+            items.extend(w.profiles.items);
+            // (an offset that does not move on ends it)
+            next = w.next_offset.filter(|&n| n > offset);
+            pages += 1;
+        }
+        let total = items.len();
+        let mut profiles: Vec<Profile> = items.into_iter().filter_map(profile_of).collect();
         left_out += total - profiles.len();
         profiles.sort_by(|a, b| a.name.cmp(&b.name));
         profiles.dedup_by(|a, b| a.name == b.name);
-        let protocols = w
-            .protocols
+        let protocols = protocols_wire
             .items
             .into_iter()
             .filter_map(protocol_of)

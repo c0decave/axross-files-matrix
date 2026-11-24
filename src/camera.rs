@@ -24,6 +24,9 @@ pub struct Input {
     pub pan: [f32; 2],
     /// Wheel steps (+ up).
     pub scroll: f32,
+    /// Q / E: turn left (-1) or right (+1) - in flight the heading, in
+    /// orbit round the pivot.
+    pub turn: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -61,6 +64,9 @@ pub struct Camera {
     pub flight: Option<Flight>,
     /// The warp's time left (seconds; 0: none).
     pub warp: f32,
+    /// How fast Q / E turn the view now (radians a second; eased like the
+    /// velocity: it takes up and lets go over a fraction of a second).
+    pub turn_rate: f32,
 }
 
 pub const WARP_SECONDS: f32 = 0.6;
@@ -69,6 +75,10 @@ pub const EASE_IN: f32 = 0.12;
 pub const EASE_OUT: f32 = 0.2;
 /// The orbit's farthest zoom: this many world widths (at least 2 km).
 pub const ORBIT_FAR: f32 = 3.0;
+/// How fast Q / E turn the view (radians a second): 80° a second, 140°
+/// with Shift - the same at any speed of flight.
+pub const TURN_RATE: f32 = 80.0 * std::f32::consts::PI / 180.0;
+pub const TURN_BOOST: f32 = 1.75;
 const PITCH_LIMIT: f32 = 1.55;
 
 impl Default for Camera {
@@ -88,6 +98,7 @@ impl Default for Camera {
             invert_y: false,
             flight: None,
             warp: 0.0,
+            turn_rate: 0.0,
         }
     }
 }
@@ -130,7 +141,17 @@ impl Camera {
     pub fn proj(&self, aspect: f32) -> Mat4 {
         // (the warp widens the view a little)
         let kick = self.warp_amount() * 0.25;
-        Mat4::perspective_reversed_infinite(self.fov_y + kick, aspect.max(0.01), 0.1)
+        Mat4::perspective_reversed_infinite(self.fov_y + kick, aspect.max(0.01), self.near())
+    }
+
+    /// The near plane: 10 cm at street level, growing with the height (a
+    /// fiftieth of it, at most 40 m) - high above the city the depth of the
+    /// floors far below stays exact on every GPU (where a backend keeps
+    /// less of the depth's precision than reversed floating point, as
+    /// OpenGL may, district floors 5 cm apart would flicker against each
+    /// other a kilometre away).
+    pub fn near(&self) -> f32 {
+        (self.pos.y * 0.02).clamp(0.1, 40.0)
     }
 
     /// How strong the warp is now (0..1): strongest at the cut, then
@@ -200,6 +221,12 @@ impl Camera {
         }
     }
 
+    /// Lifts the eye out of a building it is in (whatever it is doing:
+    /// a flight, a jump); whether it was in one.
+    pub fn lift_out(&mut self, solid: &dyn Fn(Vec3) -> bool) -> bool {
+        lift_out(&mut self.pos, solid)
+    }
+
     /// Out of a building, if the eye is in one (a zoom into a roof, a
     /// switch of mode, a layout grown round it): straight up to the roof
     /// and a metre over it. Whether it had to move.
@@ -237,6 +264,7 @@ impl Camera {
         if let Some(f) = self.flight.as_mut() {
             // any steering ends a flight
             let steer = input.move_dir.iter().any(|v| *v != 0.0)
+                || input.turn != 0.0
                 || input.look != [0.0, 0.0]
                 || input.orbit != [0.0, 0.0]
                 || input.pan != [0.0, 0.0];
@@ -246,6 +274,10 @@ impl Camera {
                 // towers are where the picture changes most)
                 let e = f.t * f.t * f.t * (f.t * (f.t * 6.0 - 15.0) + 10.0);
                 self.pos = f.path.at(e);
+                // (a flight's path over the roofs is drawn from their
+                // districts' heights: where it grazes one, the eye goes
+                // over it - never through)
+                lift_out(&mut self.pos, solid);
                 let k = smoothstep((f.t * 1.4).min(1.0));
                 self.yaw = f.from.0 + wrap_angle(f.to.0 - f.from.0) * k;
                 self.pitch = f.from.1 + (f.to.1 - f.from.1) * k;
@@ -265,9 +297,19 @@ impl Camera {
         }
         let sens = 0.0035 * self.sensitivity;
         let inv = if self.invert_y { -1.0 } else { 1.0 };
+        // Q / E: the turn eased in and out like the movement (quicker to
+        // start than to stop: no jerk at either end)
+        let want =
+            input.turn.clamp(-1.0, 1.0) * TURN_RATE * if input.boost { TURN_BOOST } else { 1.0 };
+        let tau = if want != 0.0 { EASE_IN } else { EASE_OUT };
+        self.turn_rate += (want - self.turn_rate) * (1.0 - (-dt / tau).exp());
+        if want == 0.0 && self.turn_rate.abs() < 0.01 {
+            self.turn_rate = 0.0;
+        }
+        let turned = self.turn_rate * dt;
         match self.mode {
             Mode::Fly => {
-                self.yaw = wrap_angle(self.yaw + input.look[0] * sens);
+                self.yaw = wrap_angle(self.yaw + input.look[0] * sens + turned);
                 self.pitch =
                     (self.pitch - input.look[1] * sens * inv).clamp(-PITCH_LIMIT, PITCH_LIMIT);
                 if input.scroll != 0.0 {
@@ -305,7 +347,9 @@ impl Camera {
                 }
             }
             Mode::Orbit => {
-                self.yaw = wrap_angle(self.yaw + input.orbit[0] * sens);
+                let (was_at, was_distance) = (self.pos, self.distance);
+                // (Q / E: round the pivot)
+                self.yaw = wrap_angle(self.yaw + input.orbit[0] * sens + turned);
                 self.pitch = (self.pitch - input.orbit[1] * sens * inv).clamp(-PITCH_LIMIT, 0.2);
                 if input.scroll != 0.0 {
                     let far = (self.world * ORBIT_FAR).max(2000.0);
@@ -327,6 +371,38 @@ impl Camera {
                     self.target.y = self.target.y.max(0.0);
                 }
                 self.sync_orbit();
+                if input.scroll > 0.0 && !solid(was_at) {
+                    // (zoomed into a roof - or through a building between
+                    // the eye and the point, a notch of the wheel being
+                    // tens of metres close in: the zoom stops before it,
+                    // where the way from the last eye first meets it - no
+                    // lift a metre at a time, no picture jumping up and
+                    // down with every notch, never out the far side)
+                    let to = self.distance;
+                    let steps = ((was_distance - to) / 2.0).ceil().clamp(1.0, 256.0) as usize;
+                    let fwd = self.forward();
+                    // (and a few near planes short of it: an eye closer to
+                    // a wall than that would see into the building)
+                    let blocked = |d: f32| {
+                        let p = self.target - fwd * d;
+                        let margin = (p.y * 0.02).clamp(0.1, 40.0) * 2.0 + 1.0;
+                        solid(p) || solid(self.target - fwd * (d - margin).max(0.0))
+                    };
+                    for s in 1..=steps {
+                        let d = was_distance + (to - was_distance) * (s as f32 / steps as f32);
+                        if blocked(d) {
+                            let free = was_distance
+                                + (to - was_distance) * ((s - 1) as f32 / steps as f32);
+                            self.distance = free;
+                            self.sync_orbit();
+                            break;
+                        }
+                    }
+                    if solid(self.pos) {
+                        self.distance = was_distance;
+                        self.sync_orbit();
+                    }
+                }
                 self.free(solid);
             }
         }
@@ -361,6 +437,7 @@ impl Camera {
     ) {
         let start = self.pos;
         self.vel = Vec3::ZERO;
+        self.turn_rate = 0.0;
         let path = safe_path(start, end, ceiling);
         let length = (end - start).length();
         let mut seconds = (0.8 + length.max(1.0).log10() * 0.45).clamp(0.8, 3.0);
@@ -538,6 +615,20 @@ pub fn safe_path(a: Vec3, b: Vec3, ceiling: &dyn Fn(Vec3, Vec3) -> f32) -> Path 
         strict: !clear,
         ..smooth
     }
+}
+
+/// Lifts `pos` out of what is solid there (a metre over its roof).
+fn lift_out(pos: &mut Vec3, solid: &dyn Fn(Vec3) -> bool) -> bool {
+    if !solid(*pos) {
+        return false;
+    }
+    let mut lifted = 0.0;
+    while solid(*pos) && lifted < 5000.0 {
+        pos.y += 1.0;
+        lifted += 1.0;
+    }
+    pos.y += 1.0;
+    true
 }
 
 #[cfg(test)]
@@ -814,6 +905,134 @@ mod tests {
     }
 
     #[test]
+    fn q_and_e_turn_eased_in_flight_and_round_the_pivot_in_orbit() {
+        let open = |_: Vec3| false;
+        let mut cam = Camera {
+            mode: Mode::Fly,
+            pos: vec3(0.0, 50.0, 0.0),
+            world: 2500.0,
+            ..Default::default()
+        };
+        let right = Input {
+            turn: 1.0,
+            ..Default::default()
+        };
+        // eased in: the first frame turns a little, a second at the rate
+        cam.update(1.0 / 60.0, &right, &open);
+        assert!(
+            cam.yaw > 0.0 && cam.yaw < TURN_RATE / 60.0 * 0.5,
+            "{}",
+            cam.yaw
+        );
+        for _ in 0..59 {
+            cam.update(1.0 / 60.0, &right, &open);
+        }
+        let after = cam.yaw;
+        assert!(after > TURN_RATE * 0.7 && after < TURN_RATE, "{after}");
+        assert_eq!(cam.pos, vec3(0.0, 50.0, 0.0), "turning moves nothing");
+        // and let go eased out: it turns on a little, then stops
+        cam.update(1.0 / 60.0, &Input::default(), &open);
+        assert!(cam.yaw > after);
+        for _ in 0..90 {
+            cam.update(1.0 / 60.0, &Input::default(), &open);
+        }
+        let rest = cam.yaw;
+        cam.update(1.0 / 60.0, &Input::default(), &open);
+        assert_eq!(cam.yaw, rest, "stopped");
+        // Shift turns faster; left is the other way
+        let mut fast = Camera {
+            mode: Mode::Fly,
+            ..cam.clone()
+        };
+        let (mut a, mut b) = (cam.clone(), fast.clone());
+        for _ in 0..60 {
+            a.update(
+                1.0 / 60.0,
+                &Input {
+                    turn: -1.0,
+                    ..Default::default()
+                },
+                &open,
+            );
+            b.update(
+                1.0 / 60.0,
+                &Input {
+                    turn: -1.0,
+                    boost: true,
+                    ..Default::default()
+                },
+                &open,
+            );
+        }
+        assert!(
+            a.yaw < rest && b.yaw < a.yaw,
+            "{} {} {}",
+            rest,
+            a.yaw,
+            b.yaw
+        );
+        // orbit: round the pivot, at its distance
+        fast.mode = Mode::Orbit;
+        fast.target = vec3(0.0, 0.0, 0.0);
+        fast.distance = 200.0;
+        for _ in 0..60 {
+            fast.update(1.0 / 60.0, &right, &open);
+        }
+        assert!(((fast.pos - fast.target).length() - 200.0).abs() < 1.0);
+        assert!(fast.yaw > rest);
+    }
+
+    #[test]
+    fn the_depth_of_floors_far_below_stays_apart_high_up() {
+        // two floors 5 cm apart a kilometre and a half from an eye a
+        // kilometre up: their depths, as a 24-bit depth buffer without
+        // reversed floating point keeps them (OpenGL's worst case), differ
+        let cam = Camera {
+            mode: Mode::Fly,
+            pos: vec3(0.0, 1000.0, 0.0),
+            pitch: -0.6,
+            ..Default::default()
+        };
+        assert!(cam.near() >= 19.0);
+        let vp = cam.proj(1.6).mul(&cam.view());
+        let depth = |y: f32| {
+            let c = vp.transform([0.0, y, -1200.0, 1.0]);
+            ((c[2] / c[3]) * 16_777_215.0).round() as i64
+        };
+        assert_ne!(depth(0.05), depth(0.0), "the floors kept apart");
+        // (at street level the near plane is as close as before)
+        let low = Camera {
+            pos: vec3(0.0, 2.0, 0.0),
+            ..Default::default()
+        };
+        assert!((low.near() - 0.1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_flight_never_passes_through_a_building() {
+        // a tower 0..10 x 0..60 x 0..10 the path's heights know nothing of
+        let tower = |p: Vec3| p.x > 0.0 && p.x < 10.0 && p.z > 0.0 && p.z < 10.0 && p.y < 60.0;
+        let mut cam = Camera {
+            mode: Mode::Fly,
+            pos: vec3(-80.0, 20.0, 5.0),
+            world: 2500.0,
+            ..Default::default()
+        };
+        cam.fly_path(vec3(90.0, 20.0, 5.0), (0.0, 0.0), &|_, _| 0.0, false, None);
+        let mut frames = 0;
+        while cam.flying() {
+            cam.update(1.0 / 60.0, &Input::default(), &tower);
+            assert!(!tower(cam.pos), "inside at {:?}", cam.pos);
+            frames += 1;
+            assert!(frames < 1000);
+        }
+        // and one put inside by a jump is lifted out by itself
+        cam.pos = vec3(5.0, 30.0, 5.0);
+        assert!(cam.lift_out(&tower));
+        assert!(!tower(cam.pos));
+    }
+
+    #[test]
     fn the_eye_is_never_shut_in_a_building() {
         // a tower 0..10 x 0..60 x 0..10
         let tower = |p: Vec3| p.x > 0.0 && p.x < 10.0 && p.z > 0.0 && p.z < 10.0 && p.y < 60.0;
@@ -843,6 +1062,7 @@ mod tests {
             world: 2500.0,
             ..Default::default()
         };
+        let mut heights = Vec::new();
         for _ in 0..200 {
             cam.update(
                 1.0 / 30.0,
@@ -853,7 +1073,12 @@ mod tests {
                 &tower,
             );
             assert!(!tower(cam.pos), "{:?}", cam.pos);
+            heights.push(cam.pos.y);
         }
+        // (the zoom stops over the roof: the eye goes down and stays - it
+        // never bobs up and down with the wheel)
+        let ups = heights.windows(2).filter(|w| w[1] > w[0] + 1e-3).count();
+        assert_eq!(ups, 0, "{heights:?}");
         // and switched to free flight there: the keys move it (sideways:
         // ahead is the roof it looks down at)
         cam.set_mode(Mode::Fly);
@@ -866,6 +1091,38 @@ mod tests {
             cam.update(1.0 / 30.0, &side, &tower);
         }
         assert!((cam.pos - at).length() > 1.0);
+    }
+
+    #[test]
+    fn the_orbit_s_zoom_never_passes_through_a_building() {
+        // a thin tower 20..30 x 0..60 between the eye and the point it
+        // looks at; notches of the wheel tens of metres each
+        let tower = |p: Vec3| p.x > 0.0 && p.x < 10.0 && p.z > 20.0 && p.z < 30.0 && p.y < 60.0;
+        let mut cam = Camera {
+            mode: Mode::Orbit,
+            target: vec3(5.0, 0.0, 0.0),
+            distance: 300.0,
+            pitch: -0.3,
+            world: 2500.0,
+            ..Default::default()
+        };
+        cam.sync_orbit();
+        // (on this side, and more than a near plane from its wall: an eye
+        // closer would see into it)
+        let side = |c: &Camera| c.pos.z > 30.0 + c.near();
+        assert!(side(&cam), "the eye starts beyond the tower: {:?}", cam.pos);
+        for _ in 0..60 {
+            cam.update(
+                1.0 / 30.0,
+                &Input {
+                    scroll: 6.0,
+                    ..Default::default()
+                },
+                &tower,
+            );
+            assert!(!tower(cam.pos), "{:?}", cam.pos);
+            assert!(side(&cam), "through the tower: {:?}", cam.pos);
+        }
     }
 
     #[test]

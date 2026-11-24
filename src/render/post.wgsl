@@ -24,6 +24,7 @@ struct Globals {
     debug: vec4<f32>,       // x: the tests' flashing signal
     look: vec4<f32>,
     lens: vec4<f32>,
+    flow: vec4<f32>,        // xyz: the eye's velocity (m/s), w: how fast the view turns (rad/s)
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -140,16 +141,45 @@ fn veil_at(uv: vec2<f32>) -> f32 {
 // sRGB-encoded (and the tests' signal) - what the flash guard measures
 fn raw_at(uv: vec2<f32>) -> vec3<f32> {
     let c = textureSampleLevel(t0, s, uv, 0.0).rgb + textureSampleLevel(t1, s, uv, 0.0).rgb * g.rain.w;
-    var o = to_srgb(1.0 - exp(-c * g.params.y));
-    // (while the view moves fast, a little of the picture's slow average:
-    // a motion blur - what sweeps past is softened in time, never a
-    // flicker; still, none)
-    let m = g.lens.y * 0.5;
-    if (m > 0.001) {
-        o = mix(o, textureSampleLevel(t2, s, uv, 0.0).rgb, m);
+    let o = to_srgb(1.0 - exp(-c * g.params.y));
+    return test_picture(o, uv);
+}
+
+// The tests' flashing pictures (debug.x the signal 0..1, .y which, .z and
+// .w its sizes; all 0 in use): for the guard's tests.
+fn test_picture(o: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    let which = i32(g.debug.y + 0.5);
+    let a = g.debug.z;
+    let b = g.debug.w;
+    var k = g.debug.x;
+    var col = vec3<f32>(0.85, 0.9, 0.85);
+    if (which == 1 || which == 4) {
+        // a square [b, b + a] of the picture each way (4: in red)
+        let inside = uv.x >= b && uv.x < b + a && uv.y >= b && uv.y < b + a;
+        k = select(0.0, g.debug.x, inside);
+        if (which == 4) {
+            col = vec3<f32>(1.0, 0.0, 0.0);
+        }
+    } else if (which == 2) {
+        // a checkerboard of `a` checks across (square checks), reversing
+        let aspect = g.viewport.y * g.viewport.z;
+        let cx = i32(floor(uv.x * a));
+        let cy = i32(floor(uv.y * a * aspect));
+        k = select(1.0 - g.debug.x, g.debug.x, ((cx + cy) & 1) == 0);
+    } else if (which == 3) {
+        col = vec3<f32>(1.0, 0.0, 0.0);
+    } else if (which == 5) {
+        // two halves in turn: left of `b` and right of it, in a band `a` high
+        if (abs(uv.y - 0.5) < a * 0.5) {
+            k = select(1.0 - g.debug.x, g.debug.x, uv.x < b);
+        } else {
+            k = 0.0;
+        }
+    } else if (which == 6) {
+        // the whole picture, at strength `a` (what is behind still shows)
+        k = g.debug.x * a;
     }
-    // (the tests' signal: the whole picture flashing - for the guard)
-    return mix(o, vec3<f32>(0.85, 0.9, 0.85), g.debug.x);
+    return mix(o, col, k);
 }
 
 // the picture shown: the warp, scanlines, vignette, the veil; sRGB out
@@ -168,13 +198,6 @@ fn fs_final(in: FullOut) -> @location(0) vec4<f32> {
     } else {
         o = raw_at(in.uv);
     }
-    // scanlines: every third pixel row a little darker, never flickering
-    let row = in.pos.y;
-    let line = 0.5 - 0.5 * cos(row * 6.2831853 / 3.0);
-    o *= 1.0 - g.sky_horizon.w * line;
-    // vignette
-    let q = in.uv * 2.0 - 1.0;
-    o *= mix(1.0, smoothstep(1.6, 0.35, length(q)), 0.4);
     // the flash guard's veil: towards the picture's own slow average
     // (a third of a second: what flickers is held still), dimmed by at
     // most 40 % - never black: the city stays in sight where it is calmed
@@ -184,14 +207,34 @@ fn fs_final(in: FullOut) -> @location(0) vec4<f32> {
         let ground = slow * mix(1.0, 0.6, v);
         o = mix(o, ground, v);
     }
-    return vec4<f32>(clamp(o, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+    // scanlines: every third pixel row a little darker, never flickering
+    let row = in.pos.y;
+    let line = 0.5 - 0.5 * cos(row * 6.2831853 / 3.0);
+    o *= 1.0 - g.sky_horizon.w * line;
+    // vignette
+    let q = in.uv * 2.0 - 1.0;
+    o *= mix(1.0, smoothstep(1.6, 0.35, length(q)), 0.4);
+    o = clamp(o, vec3<f32>(0.0), vec3<f32>(1.0));
+    // (straight into the window's frame: linear where it wants linear)
+    if (g.params.x > 0.5) {
+        return vec4<f32>(from_srgb(o), 1.0);
+    }
+    return vec4<f32>(o, 1.0);
 }
 
-// the slow average of what is shown (the veil's ground)
+// the slow average of the picture (the veil's ground, the motion's
+// blend), at half the size: t2 the average so far, t0 and t1 the scene and
+// its bloom now
 @fragment
 fn fs_history(in: FullOut) -> @location(0) vec4<f32> {
-    let prev = textureSample(t0, s, in.uv).rgb;
-    let now = textureSample(t1, s, in.uv).rgb;
+    let prev = textureSample(t2, s, in.uv).rgb;
+    var now = raw_at(in.uv);
+    // (of the picture as shown: where the veil lies, veiled - the average
+    // follows what is seen, and a flash under the veil settles in it)
+    if (g.params.z > 0.5) {
+        let v = clamp(veil_at(in.uv), 0.0, 0.95);
+        now = mix(now, prev * mix(1.0, 0.6, v), v);
+    }
     return vec4<f32>(mix(prev, now, g.params.w), 1.0);
 }
 
@@ -225,14 +268,4 @@ fn fs_luma(in: FullOut) -> @location(0) vec4<f32> {
     // (8 bits each: the red value over its largest, 320)
     let taps = n * n;
     return vec4<f32>(l / taps, red / taps / 320.0, 0.0, 1.0);
-}
-
-// into egui's frame (its own encoding)
-@fragment
-fn fs_blit(in: FullOut) -> @location(0) vec4<f32> {
-    let c = textureSample(t0, s, in.uv).rgb;
-    if (g.params.x > 0.5) {
-        return vec4<f32>(from_srgb(c), 1.0);
-    }
-    return vec4<f32>(c, 1.0);
 }

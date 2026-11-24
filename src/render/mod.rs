@@ -38,8 +38,12 @@ pub struct Globals {
     /// never), y how fast, z the ground haze's height (m), w the most fog
     /// a box gets.
     pub look: [f32; 4],
-    /// x: 2 tan(fov / 2) (metres a pixel at a distance: d * x / height).
+    /// x: 2 tan(fov / 2) (metres a pixel at a distance: d * x / height),
+    /// y: how fast the view moves (0..1).
     pub lens: [f32; 4],
+    /// xyz: the eye's velocity (m/s), w: how fast the view turns (rad/s):
+    /// the city's shader calms what streams across the picture by it.
+    pub flow: [f32; 4],
 }
 
 /// How much higher the far city is drawn, at most.
@@ -162,6 +166,13 @@ pub struct FrameData {
     /// what the guard softens fades through black, never towards a ghost of
     /// the view before.
     pub cut: bool,
+    /// The view moves (a flight, a turn, a zoom, a jump): the flash guard
+    /// counts only what changes at the same moment then ([`crate::flash`]).
+    pub moving: bool,
+    /// The bloom passes (false: skipped - the benchmark's `--no-bloom`).
+    pub bloom: bool,
+    /// The sky and its rain (false: skipped - the benchmark's `--no-sky`).
+    pub sky: bool,
 }
 
 /// What the renderer tells the window (the flash guard's state, the GPU).
@@ -198,6 +209,8 @@ struct Staging {
     state: Arc<AtomicU8>,
     /// The time between the frames it measured and the one before.
     dt: f32,
+    /// The view moved in any of them.
+    moving: bool,
 }
 
 struct Targets {
@@ -208,7 +221,8 @@ struct Targets {
     scene: wgpu::TextureView,
     depth: wgpu::TextureView,
     bloom: Vec<wgpu::TextureView>,
-    final_view: wgpu::TextureView,
+    /// The picture's slow average, at half the size (two: read one, write
+    /// the other).
     history: [wgpu::TextureView; 2],
     current: usize,
     luma: wgpu::Texture,
@@ -219,7 +233,6 @@ struct Targets {
     final_bg: [wgpu::BindGroup; 2],
     history_bg: [wgpu::BindGroup; 2],
     luma_bg: [wgpu::BindGroup; 2],
-    blit_bg: wgpu::BindGroup,
 }
 
 pub struct Renderer {
@@ -237,10 +250,10 @@ pub struct Renderer {
     bright: wgpu::RenderPipeline,
     down: wgpu::RenderPipeline,
     up: wgpu::RenderPipeline,
+    /// The picture shown, drawn straight into the window's frame.
     final_pipe: wgpu::RenderPipeline,
     history: wgpu::RenderPipeline,
     luma: wgpu::RenderPipeline,
-    blit: wgpu::RenderPipeline,
     instances: wgpu::Buffer,
     capacity: u64,
     version: u64,
@@ -254,6 +267,7 @@ pub struct Renderer {
     frame: u64,
     guard: FlashGuard,
     pending_dt: f32,
+    pending_moving: bool,
     linear_target: bool,
     pub stats: Arc<Mutex<Stats>>,
 }
@@ -485,7 +499,7 @@ impl Renderer {
             "fs_sky",
             SCENE,
             None,
-            depth(false, C::Always),
+            depth(false, C::GreaterEqual),
             &[],
             None,
             1,
@@ -539,7 +553,7 @@ impl Renderer {
                     "fs_sky",
                     SCENE,
                     None,
-                    depth(false, C::Always),
+                    depth(false, C::GreaterEqual),
                     &[],
                     None,
                     4,
@@ -630,7 +644,7 @@ impl Renderer {
             &post,
             "vs_full",
             "fs_final",
-            FINAL,
+            target,
             None,
             None,
             &[],
@@ -657,19 +671,6 @@ impl Renderer {
             "vs_full",
             "fs_luma",
             LUMA,
-            None,
-            None,
-            &[],
-            None,
-            1,
-        );
-        let blit = pipeline(
-            "afm blit",
-            &post_layout,
-            &post,
-            "vs_full",
-            "fs_blit",
-            target,
             None,
             None,
             &[],
@@ -715,6 +716,7 @@ impl Renderer {
                 }),
                 state: Arc::new(AtomicU8::new(FREE)),
                 dt: 0.0,
+                moving: false,
             })
             .collect();
         Renderer {
@@ -733,7 +735,6 @@ impl Renderer {
             final_pipe,
             history,
             luma,
-            blit,
             instances,
             capacity,
             version: u64::MAX,
@@ -747,6 +748,7 @@ impl Renderer {
             frame: 0,
             guard: FlashGuard::new(),
             pending_dt: 0.0,
+            pending_moving: false,
             linear_target: target.is_srgb(),
             stats: Arc::new(Mutex::new(Stats::default())),
         }
@@ -838,25 +840,19 @@ impl Renderer {
                 wgpu::TextureUsages::empty(),
             )));
         }
-        let final_t = texture(
-            device,
-            "afm final",
-            size,
-            FINAL,
-            wgpu::TextureUsages::empty(),
-        );
+        let half = ((size.0 / 2).max(1), (size.1 / 2).max(1));
         let history = [
             view(&texture(
                 device,
                 "afm history",
-                size,
+                half,
                 FINAL,
                 wgpu::TextureUsages::empty(),
             )),
             view(&texture(
                 device,
                 "afm history",
-                size,
+                half,
                 FINAL,
                 wgpu::TextureUsages::empty(),
             )),
@@ -869,7 +865,6 @@ impl Renderer {
             wgpu::TextureUsages::COPY_SRC,
         );
         let scene = view(&scene_t);
-        let final_view = view(&final_t);
         let d = &self.dummy;
         let bright_bg = self.group(device, [&scene, d, d, d]);
         let down_bg = (0..BLOOM_LEVELS - 1)
@@ -883,8 +878,8 @@ impl Renderer {
             self.group(device, [&scene, &bloom[0], &history[1], &self.veil_view]),
         ];
         let history_bg = [
-            self.group(device, [&history[0], &final_view, d, d]),
-            self.group(device, [&history[1], &final_view, d, d]),
+            self.group(device, [&scene, &bloom[0], &history[0], &self.veil_view]),
+            self.group(device, [&scene, &bloom[0], &history[1], &self.veil_view]),
         ];
         // (the raw picture: the scene and its bloom, before the veil - with
         // the motion's blend of the slow average, as the final pass makes it)
@@ -892,7 +887,6 @@ impl Renderer {
             self.group(device, [&scene, &bloom[0], &history[0], d]),
             self.group(device, [&scene, &bloom[0], &history[1], d]),
         ];
-        let blit_bg = self.group(device, [&final_view, d, d, d]);
         self.targets = Some(Targets {
             size,
             samples,
@@ -900,7 +894,6 @@ impl Renderer {
             scene,
             depth: view(&depth_t),
             bloom,
-            final_view,
             history,
             current: 0,
             luma_view: view(&luma),
@@ -911,7 +904,6 @@ impl Renderer {
             final_bg,
             history_bg,
             luma_bg,
-            blit_bg,
         });
     }
 
@@ -943,6 +935,7 @@ impl Renderer {
                     st.buffer.unmap();
                     st.state.store(FREE, Ordering::Release);
                     let dt = st.dt;
+                    self.guard.moving = st.moving;
                     self.guard.update(&lum, &red, dt);
                     let bytes = self.guard.veil_bytes();
                     queue.write_texture(
@@ -1081,20 +1074,25 @@ impl Renderer {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &self.globals_bg, &[]);
-            pass.set_pipeline(sky);
-            pass.draw(0..3, 0..1);
             pass.set_pipeline(sea);
             pass.draw(0..3, 0..1);
-            if self.count > 0 {
+            if self.count > 0 && self.opaque > 0 {
                 pass.set_vertex_buffer(0, self.instances.slice(..));
-                if self.opaque > 0 {
-                    pass.set_pipeline(boxes);
-                    pass.draw(0..30, 0..self.opaque);
-                }
-                if self.count > self.opaque {
-                    pass.set_pipeline(glow);
-                    pass.draw(0..30, self.opaque..self.count);
-                }
+                pass.set_pipeline(boxes);
+                pass.draw(0..30, 0..self.opaque);
+            }
+            // (the sky - its rain the costliest shading of all - only where
+            // nothing stands: drawn after the city at the far plane, the
+            // depth test turns away every pixel a building or the sea took
+            // before it is shaded)
+            if f.sky {
+                pass.set_pipeline(sky);
+                pass.draw(0..3, 0..1);
+            }
+            if self.count > self.opaque {
+                pass.set_vertex_buffer(0, self.instances.slice(..));
+                pass.set_pipeline(glow);
+                pass.draw(0..30, self.opaque..self.count);
             }
         }
         let post = |encoder: &mut wgpu::CommandEncoder,
@@ -1123,35 +1121,29 @@ impl Renderer {
             pass.set_pipeline(pipe);
             pass.draw(0..3, 0..1);
         };
-        post(
-            encoder,
-            "afm bright",
-            &t.bloom[0],
-            &self.bright,
-            &t.bright_bg,
-            false,
-        );
-        for i in 0..BLOOM_LEVELS - 1 {
+        if f.bloom {
             post(
                 encoder,
-                "afm down",
-                &t.bloom[i + 1],
-                &self.down,
-                &t.down_bg[i],
+                "afm bright",
+                &t.bloom[0],
+                &self.bright,
+                &t.bright_bg,
                 false,
             );
+            for i in 0..BLOOM_LEVELS - 1 {
+                post(
+                    encoder,
+                    "afm down",
+                    &t.bloom[i + 1],
+                    &self.down,
+                    &t.down_bg[i],
+                    false,
+                );
+            }
+            for i in (0..BLOOM_LEVELS - 1).rev() {
+                post(encoder, "afm up", &t.bloom[i], &self.up, &t.up_bg[i], true);
+            }
         }
-        for i in (0..BLOOM_LEVELS - 1).rev() {
-            post(encoder, "afm up", &t.bloom[i], &self.up, &t.up_bg[i], true);
-        }
-        post(
-            encoder,
-            "afm final",
-            &t.final_view,
-            &self.final_pipe,
-            &t.final_bg[cur],
-            false,
-        );
         post(
             encoder,
             "afm history",
@@ -1163,6 +1155,7 @@ impl Renderer {
         t.current = 1 - cur;
         if f.guard {
             self.pending_dt += f.dt;
+            self.pending_moving |= f.moving || f.cut;
             post(
                 encoder,
                 "afm luma",
@@ -1198,7 +1191,9 @@ impl Renderer {
                     },
                 );
                 st.dt = self.pending_dt;
+                st.moving = self.pending_moving;
                 self.pending_dt = 0.0;
+                self.pending_moving = false;
                 st.state.store(COPIED, Ordering::Release);
             }
         }
@@ -1241,16 +1236,24 @@ impl Renderer {
             return;
         };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("afm blit"),
+            label: Some("afm final"),
             color_attachments: &[color(target, wgpu::LoadOp::Clear(wgpu::Color::BLACK))],
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        self.draw_final(&mut pass, t);
+    }
+
+    /// The picture shown (the warp, the veil, scanlines, vignette), drawn
+    /// into `pass` - the window's own frame: no texture of its own, no copy.
+    fn draw_final(&self, pass: &mut wgpu::RenderPass<'_>, t: &Targets) {
+        // (the slow average as it was before this frame's: the one the
+        // history pass read)
         pass.set_bind_group(0, &self.globals_bg, &[]);
-        pass.set_bind_group(1, &t.blit_bg, &[]);
-        pass.set_pipeline(&self.blit);
+        pass.set_bind_group(1, &t.final_bg[1 - t.current], &[]);
+        pass.set_pipeline(&self.final_pipe);
         pass.draw(0..3, 0..1);
     }
 }
@@ -1290,10 +1293,7 @@ impl CallbackTrait for Paint {
             return;
         };
         let Some(t) = r.targets.as_ref() else { return };
-        pass.set_bind_group(0, &r.globals_bg, &[]);
-        pass.set_bind_group(1, &t.blit_bg, &[]);
-        pass.set_pipeline(&r.blit);
-        pass.draw(0..3, 0..1);
+        r.draw_final(pass, t);
     }
 }
 

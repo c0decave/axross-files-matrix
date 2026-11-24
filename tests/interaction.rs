@@ -64,6 +64,78 @@ fn keys_switch_the_camera_and_open_the_menus() {
 }
 
 #[test]
+fn the_teleport_menu_goes_whole_by_keyboard() {
+    let s = Scratch::new("tp-keys");
+    let mut h = window(&s, 2000);
+    h.key_press(Key::T);
+    h.run_steps(2);
+    let rows = |h: &mut Harness<'static, App>| h.state_mut().teleport_rows_go();
+    let all = rows(&mut h);
+    assert!(all.len() >= 3, "{all:?}");
+    // the arrow keys are the menu's while it is open: the camera stays
+    let before = h.state_mut().camera.pos;
+    h.key_down(Key::ArrowUp);
+    h.run_steps(10);
+    h.key_up(Key::ArrowUp);
+    h.run_steps(1);
+    assert!(
+        (h.state_mut().camera.pos - before).length() < 0.01,
+        "the arrows flew"
+    );
+    // Down from the filter: the first row, Down again: the second;
+    // Enter takes it
+    h.key_press(Key::ArrowDown);
+    h.run_steps(1);
+    assert_eq!(h.state_mut().tp_cursor, Some(0));
+    h.key_press(Key::ArrowDown);
+    h.run_steps(1);
+    assert_eq!(h.state_mut().tp_cursor, Some(1));
+    // (Up and Down past the ends stay on the rows; Up from the first is
+    // back in the filter)
+    h.key_press(Key::ArrowUp);
+    h.run_steps(1);
+    h.key_press(Key::ArrowUp);
+    h.run_steps(1);
+    assert_eq!(h.state_mut().tp_cursor, None);
+    // Tab from the filter goes to the rows, not to the bar above
+    h.key_press(Key::Tab);
+    h.run_steps(1);
+    assert_eq!(h.state_mut().tp_cursor, Some(0));
+    assert!(!h.state_mut().help_open);
+    h.key_press(Key::Tab);
+    h.run_steps(1);
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    assert!(
+        h.state_mut().last_teleport_target().as_ref() == Some(&all[1]),
+        "Enter took the second row: {:?} of {all:?}",
+        h.state_mut().last_teleport_target()
+    );
+    // a filter and Enter: its first row
+    h.key_press(Key::T);
+    h.run_steps(1);
+    if !h.state_mut().teleport_open {
+        h.key_press(Key::T);
+        h.run_steps(1);
+    }
+    h.event(egui::Event::Text("synthetic".into()));
+    h.run_steps(2);
+    let first = rows(&mut h)[0].clone();
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    assert_eq!(h.state_mut().last_teleport_target(), Some(first));
+    // closed and opened again, the old filter is selected: typing replaces it
+    h.state_mut().teleport_open = false;
+    h.run_steps(1);
+    h.key_press(Key::T);
+    h.run_steps(2);
+    assert!(h.state_mut().teleport_open);
+    h.event(egui::Event::Text("zz".into()));
+    h.run_steps(2);
+    assert_eq!(h.state_mut().teleport_filter, "zz");
+}
+
+#[test]
 fn saved_spots_jump_back() {
     let s = Scratch::new("spots");
     let mut h = window(&s, 2000);
@@ -316,4 +388,108 @@ fn raised_far_towers_are_picked_2m() {
         return;
     }
     raised_towers_are_picked(2_000_000);
+}
+
+/// The far city's silhouette as rendered (the topmost lit pixel of every
+/// fourth column, from the picture itself), the pointer put `below` rows
+/// under it: how many of those name something.
+fn silhouette_named(h: &mut Harness<'static, App>, below: u32) -> (usize, usize) {
+    let img = h.render().expect("rendered");
+    let app = h.state_mut();
+    let r = app.view_rect();
+    let lum = |x: u32, y: u32| {
+        let p = img.get_pixel(x, y);
+        (0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32) / 255.0
+    };
+    let (top, bottom) = (
+        r.top() as u32 + 4,
+        (r.bottom() as u32).min(img.height()) - 4,
+    );
+    let (mut tried, mut named) = (0, 0);
+    let mut marked = img.clone();
+    let mut x = r.left() as u32 + 8;
+    while x + 8 < r.right() as u32 {
+        let sky = lum(x, top);
+        // (the top of something standing: lit four pixels down - not an
+        // island's rim, a line of a pixel or two)
+        let lit = |y: u32| lum(x, y) > sky + 0.12;
+        if let Some(y) = (top..bottom - 4).find(|&y| (0..4).all(|k| lit(y + k))) {
+            let y = y + below;
+            if y < bottom {
+                let ndc = [
+                    (x as f32 + 0.5 - r.left()) / r.width() * 2.0 - 1.0,
+                    1.0 - (y as f32 + 0.5 - r.top()) / r.height() * 2.0,
+                ];
+                tried += 1;
+                let hit = app.pick_ndc(ndc).is_some();
+                if hit {
+                    named += 1;
+                }
+                marked.put_pixel(
+                    x,
+                    y,
+                    image::Rgba(if hit {
+                        [0, 255, 0, 255]
+                    } else {
+                        [255, 0, 255, 255]
+                    }),
+                );
+            }
+        }
+        x += 4;
+    }
+    if let Some(dir) = std::env::var_os("AFM_SHOTS") {
+        let _ = std::fs::create_dir_all(&dir);
+        let _ =
+            marked.save(std::path::Path::new(&dir).join(format!("silhouette-{below}-{tried}.png")));
+    }
+    (tried, named)
+}
+
+#[test]
+fn the_far_silhouette_is_picked_where_it_is_drawn() {
+    use axross_files_matrix::math::vec3;
+    if !support::gpu_available() {
+        return;
+    }
+    let s = Scratch::new("pick-silhouette");
+    let mut o = options(&s);
+    o.synthetic = Some(200_000);
+    o.hardware = false;
+    o.fixed_lod = false;
+    let mut h = support::harness(o, egui::vec2(1280.0, 800.0));
+    support::settle(&mut h);
+    {
+        // (the city alone: no rain, no labels, legend or hint over it)
+        let app = h.state_mut();
+        app.settings.rain = false;
+        app.settings.labels = false;
+        app.settings.hint_seen = true;
+        app.legend_open = false;
+    }
+    let (c, side) = {
+        let city = h.state_mut().islands[0].city.as_ref().unwrap();
+        (city.center(), city.side())
+    };
+    let mut bad = Vec::new();
+    for (name, eye) in [
+        ("home", None),
+        ("far", Some(c + vec3(side * 1.15, side * 0.3, side * 0.35))),
+    ] {
+        match eye {
+            None => h.state_mut().home(),
+            Some(e) => h.state_mut().look_from(e, c),
+        }
+        for _ in 0..90 {
+            h.step();
+        }
+        for (below, want) in [(1, 0.97), (3, 0.99)] {
+            let (tried, named) = silhouette_named(&mut h, below);
+            eprintln!("{name}, {below} rows under the silhouette: {named} of {tried} named");
+            if tried < 50 || (named as f32) < want * tried as f32 {
+                bad.push(format!("{name} +{below}: {named} of {tried}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:?}");
 }

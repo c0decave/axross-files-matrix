@@ -40,6 +40,11 @@ impl Preference {
             Preference::LowPower => "Low power (an integrated GPU)",
         }
     }
+    /// Whether it asks for the dedicated GPU (`env`: WGPU_POWER_PREF).
+    pub fn wants_dedicated(self, env: Option<&str>) -> bool {
+        self.resolved(env) == Preference::HighPerformance
+    }
+
     /// What it comes to (the environment taken into account).
     fn resolved(self, env: Option<&str>) -> Preference {
         match self {
@@ -98,7 +103,11 @@ pub fn choose(
         .filter(|a| surface.is_none_or(|s| a.is_surface_supported(s)))
         .collect();
     if usable.is_empty() {
-        return Err("no GPU adapter can draw to this window".into());
+        return Err(if surface.is_some() {
+            "no GPU adapter can draw to this window".into()
+        } else {
+            "no GPU adapter was found".into()
+        });
     }
     if let Some(want) = name
         .map(|n| n.trim().to_ascii_lowercase())
@@ -132,13 +141,153 @@ pub fn choose(
     best.ok_or_else(|| "no GPU adapter".into())
 }
 
+/// What to say when no adapter was found: the API asked for in
+/// `WGPU_BACKEND` and what there is instead (the driver to install).
+pub fn no_adapter(why: &str) -> String {
+    let forced = std::env::var("WGPU_BACKEND")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let found = adapter_lines(wgpu::Backends::all());
+    let available = if found.is_empty() {
+        "none".to_string()
+    } else {
+        found.join("; ")
+    };
+    match forced {
+        Some(b) => format!(
+            "WGPU_BACKEND={b}: no {b} adapter was found (is its driver installed? for Vulkan with \
+             Mesa: mesa-vulkan-drivers, or vulkan-intel / vulkan-radeon). Available: {available}"
+        ),
+        None => format!("no GPU adapter ({why}). Available: {available}"),
+    }
+}
+
+/// One line for each adapter wgpu finds among `backends`: the API, the
+/// name, the kind of device, the driver.
+fn adapter_lines(backends: wgpu::Backends) -> Vec<String> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends,
+        ..wgpu::InstanceDescriptor::new_without_display_handle()
+    });
+    pollster::block_on(instance.enumerate_adapters(backends))
+        .iter()
+        .map(|a| {
+            let i = a.get_info();
+            let driver = [i.driver.trim(), i.driver_info.trim()]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!(
+                "{:?} - {} ({:?}{}{})",
+                i.backend,
+                i.name,
+                i.device_type,
+                if driver.is_empty() { "" } else { ", driver " },
+                driver
+            )
+        })
+        .collect()
+}
+
+/// `--adapters`: every adapter wgpu finds, API by API, and the one this
+/// program would draw with - to paste into a bug report.
+pub fn adapters_report() -> String {
+    let mut s = String::new();
+    for (name, b) in [
+        ("Vulkan", wgpu::Backends::VULKAN),
+        ("Metal", wgpu::Backends::METAL),
+        ("DirectX 12", wgpu::Backends::DX12),
+        ("OpenGL", wgpu::Backends::GL),
+    ] {
+        let lines = adapter_lines(b);
+        s.push_str(&format!(
+            "{name}: {}\n",
+            if lines.is_empty() { "none found" } else { "" }
+        ));
+        for l in lines {
+            s.push_str(&format!("  {l}\n"));
+        }
+    }
+    let instance =
+        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let all = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
+    let name = std::env::var("WGPU_ADAPTER_NAME").ok();
+    let power = std::env::var("WGPU_POWER_PREF").ok();
+    match choose(
+        &all,
+        None,
+        Preference::Auto,
+        name.as_deref(),
+        power.as_deref(),
+    ) {
+        Ok(a) => s.push_str(&format!("chosen: {}\n", describe(&a.get_info()))),
+        Err(e) => s.push_str(&format!("chosen: none - {}\n", no_adapter(&e))),
+    }
+    if let Some(Some(note)) = crate::offload::NOTE.get() {
+        s.push_str(&format!("two GPUs: {note}\n"));
+    }
+    if let Some(hint) = better_backend(
+        &all.iter().map(|a| a.get_info()).collect::<Vec<_>>(),
+        &choose(&all, None, Preference::Auto, None, None)
+            .map(|a| a.get_info())
+            .ok(),
+    ) {
+        s.push_str(&format!("note: {hint}\n"));
+    }
+    s
+}
+
+/// A word when the adapter drawn with is OpenGL while the same device has
+/// a Vulkan, Metal or DirectX 12 one (left unused), or when OpenGL is all
+/// there is on a system that would have Vulkan with its driver.
+pub fn better_backend(
+    all: &[wgpu::AdapterInfo],
+    used: &Option<wgpu::AdapterInfo>,
+) -> Option<String> {
+    let used = used.as_ref()?;
+    if used.backend != wgpu::Backend::Gl || is_software(&used.name, used.device_type) {
+        return None;
+    }
+    let modern = all.iter().find(|a| {
+        matches!(
+            a.backend,
+            wgpu::Backend::Vulkan | wgpu::Backend::Metal | wgpu::Backend::Dx12
+        ) && !is_software(&a.name, a.device_type)
+    });
+    Some(match modern {
+        Some(m) => format!(
+            "Drawn with OpenGL although {:?} is there ({}): unset WGPU_BACKEND, or set it to {}",
+            m.backend,
+            m.name,
+            format!("{:?}", m.backend).to_lowercase()
+        ),
+        None => "Drawn with OpenGL: no Vulkan driver was found - installing it (Mesa: \
+                 mesa-vulkan-drivers; or vulkan-intel, vulkan-radeon) usually draws faster"
+            .to_string(),
+    })
+}
+
+static HINT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+/// What the help window says about the API the window draws with (a
+/// better one there, or to be had with its driver), if anything.
+pub fn backend_hint() -> Option<&'static str> {
+    HINT.get().and_then(|h| h.as_deref())
+}
+
 /// eframe's wgpu setup with this preference.
 pub fn configuration(pref: Preference) -> egui_wgpu::WgpuConfiguration {
     let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.native_adapter_selector = Some(Arc::new(move |adapters, surface| {
         let name = std::env::var("WGPU_ADAPTER_NAME").ok();
         let power = std::env::var("WGPU_POWER_PREF").ok();
-        choose(adapters, surface, pref, name.as_deref(), power.as_deref())
+        let chosen = choose(adapters, surface, pref, name.as_deref(), power.as_deref());
+        // (for the help window: a better API that was not used)
+        let infos: Vec<wgpu::AdapterInfo> = adapters.iter().map(|a| a.get_info()).collect();
+        let used = chosen.as_ref().ok().map(|a| a.get_info());
+        let _ = HINT.set(better_backend(&infos, &used));
+        chosen
     }));
     egui_wgpu::WgpuConfiguration {
         wgpu_setup: egui_wgpu::WgpuSetup::CreateNew(setup),
@@ -194,6 +343,45 @@ mod tests {
             assert_eq!(Preference::from_key(p.key()), p);
         }
         assert_eq!(Preference::from_key("nonsense"), Preference::Auto);
+    }
+
+    fn info(name: &str, backend: wgpu::Backend, t: D) -> wgpu::AdapterInfo {
+        let mut i = wgpu::AdapterInfo::new(t, backend);
+        i.name = name.into();
+        i
+    }
+
+    #[test]
+    fn opengl_is_said_when_vulkan_is_there_or_would_be_with_its_driver() {
+        use wgpu::Backend as B;
+        let gl = info(
+            "Mesa Intel(R) Iris(R) Xe Graphics (RPL-P)",
+            B::Gl,
+            D::IntegratedGpu,
+        );
+        let vk = info(
+            "Intel(R) Iris(R) Xe Graphics (RPL-P)",
+            B::Vulkan,
+            D::IntegratedGpu,
+        );
+        // Vulkan used: nothing to say
+        assert_eq!(
+            better_backend(&[gl.clone(), vk.clone()], &Some(vk.clone())),
+            None
+        );
+        // OpenGL used while Vulkan is there (forced): said, with the fix
+        let s = better_backend(&[gl.clone(), vk.clone()], &Some(gl.clone())).unwrap();
+        assert!(s.contains("Vulkan") && s.contains("WGPU_BACKEND"), "{s}");
+        // OpenGL alone: the driver to install
+        let s = better_backend(std::slice::from_ref(&gl), &Some(gl.clone())).unwrap();
+        assert!(s.contains("mesa-vulkan-drivers"), "{s}");
+        // a software renderer's Vulkan does not count
+        let lvp = info("llvmpipe (LLVM 15)", B::Vulkan, D::Cpu);
+        assert!(
+            better_backend(&[gl.clone(), lvp], &Some(gl))
+                .unwrap()
+                .contains("driver")
+        );
     }
 
     #[test]

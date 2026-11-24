@@ -93,7 +93,8 @@ local folders and mounts only - everything else works.
 ## With axross
 
 [axross](https://github.com/c0decave/axross) is the file manager this city
-belongs to. With **axross 0.15.186 or later** the city does more:
+belongs to. With **axross 0.15.186 or newer** (the next axross release:
+0.15.185 is the latest so far) the city does more:
 
 | What | How | Needs |
 |---|---|---|
@@ -109,7 +110,9 @@ uv fetch it). Nothing goes through a shell. *Sources* says what was found:
 the axross program and whether it can open paths, the MCP server's name,
 version, tool count and the command it was started with - or that it was
 not found, and how to install it. A server that ends is noticed and started
-again.
+again (after 2, 4, 8 ... seconds); the systems that were open open again
+with it, on their islands. One that keeps ending within a minute of its
+start is left after five tries, said in Sources (*try again*).
 
 ## GPU
 
@@ -129,11 +132,27 @@ Overrides, for a start from a terminal:
 | `WGPU_ADAPTER_NAME` | a part of the adapter's name, e.g. `nvidia`, `radeon`, `intel` |
 | `WGPU_POWER_PREF` | `high` or `low` (when the setting is automatic) |
 
+`axross-files-matrix --adapters` lists every adapter wgpu finds, API by
+API, and the one it would draw with - to paste into a bug report. A laptop
+with two GPUs (Optimus, PRIME) shows OpenGL programs only the integrated
+one: when the setting prefers the dedicated GPU, the program asks for it
+before its graphics start - NVIDIA's own driver through PRIME render
+offload (`__NV_PRIME_RENDER_OFFLOAD`, its GLX, EGL and Vulkan vendor), a
+Mesa driver through `DRI_PRIME` - unless these variables are set already;
+if no window comes of it, it starts again without them. The help window
+(H) says what was found and used, and when OpenGL draws although Vulkan is
+there or would be with its driver (Mesa: `mesa-vulkan-drivers`; the Vulkan
+loader: `libvulkan1`).
+
 `axross-files-matrix --benchmark` measures it on your machine: a city of
-200 000 files flown through for 600 frames offscreen (no vsync), with the
-adapter, the boxes and draw calls per frame, and the CPU side and the whole
-frame as median, p95 and p99 (`--json` for the numbers, `--all` to draw
-every building with no level of detail, `--size 3840x2160`).
+200 000 files flown through for 600 frames offscreen (into a texture: no
+window, no vsync, each frame waited for with a fence), with the adapter,
+the variant it ran, the boxes and draw calls per frame, the CPU side and
+the whole frame as median, p95 and p99, and the GPU's own time where the
+backend has timestamp queries (`--json` for the numbers, `--all` to draw
+every building with no level of detail, `--size 3840x2160`, `--no-msaa`,
+`--no-bloom`, `--no-guard`, `--no-sky`, `--no-post` to see what each part
+costs). An option it does not know is an error, with the one likely meant.
 
 ## Use
 
@@ -161,8 +180,9 @@ it found stays) and read again (*walk again*).
 | Key / mouse | |
 |---|---|
 | W A S D (arrows) | fly forward, left, back, right |
-| Q / E | down / up |
-| Shift | five times as fast (the speed grows with the height) |
+| Q / E | turn left / right (orbit: round the point), eased in and out |
+| Space / C | up / down (Page Up / Page Down too; Ctrl held alone is down) |
+| Shift | five times as fast, turns faster (the speed grows with the height) |
 | wheel | flight speed factor; in orbit: zoom |
 | right drag | look around (fly) / turn (orbit) |
 | M | capture the mouse to look (Esc lets go) |
@@ -172,10 +192,11 @@ it found stays) and read again (*walk again*).
 | click | choose (orbit: and fly there); double-click: fly there |
 | / or Ctrl+F | search (text, or a glob like `*.iso`) |
 | N / Enter | fly to the next hit (Shift: teleport) |
-| T | teleport menu (typing filters it): other systems, islands, districts, spots, hits |
+| T | teleport menu (typing filters it): other systems, islands, districts, spots, hits; Down/Up (or Tab) go through its rows, Enter takes one - from the filter, the first |
 | 1 - 9, Ctrl+1 - 9 | jump to a saved spot, save one |
 | Home | back to the first view (the biggest city, low) |
 | Z | frame the chosen island whole (kept while it grows) |
+| Overview | the map: the whole world from above (the bar's button) |
 | O / Shift+O | open in axross / with the default program |
 | L | the colour legend |
 | H / F1 | help |

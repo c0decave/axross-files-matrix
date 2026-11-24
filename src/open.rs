@@ -651,6 +651,23 @@ const BUNDLES: &[&str] = &[
     "service",
     "systemextension",
     "dext",
+    "slidesaver",
+    "component",
+    "colorpicker",
+    "vst",
+    "vst3",
+    "audiounit",
+    "aaxplugin",
+    "driver",
+    "framework",
+    "ime",
+    "inputmethod",
+    "spi",
+    "fs",
+    "mailbundle",
+    "xcplugin",
+    "ideplugin",
+    "safariextension",
 ];
 
 /// Names without a type, and text types, that a desktop opens by their
@@ -764,7 +781,13 @@ pub fn folder_runs(path: &Path) -> Option<&'static str> {
         .map(|n| n.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
     let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
-    if BUNDLES.contains(&ext) || path.join("Contents").join("Info.plist").exists() {
+    // (any folder with the inside of a bundle - Contents/Info.plist, or a
+    // program in Contents/MacOS - whatever its name)
+    let contents = path.join("Contents");
+    if BUNDLES.contains(&ext)
+        || contents.join("Info.plist").exists()
+        || contents.join("MacOS").is_dir()
+    {
         return Some("it is an application bundle: opening it runs it");
     }
     if path.join("AppRun").exists() {
@@ -1287,6 +1310,15 @@ mod tests {
             "X.prefPane",
             "Y.kext",
             "Z.saver",
+            "Show.slideSaver",
+            "Synth.component",
+            "Pick.colorPicker",
+            "Amp.vst",
+            "Amp.VST3",
+            "Fx.audiounit",
+            "Look.qlgenerator",
+            "In.plugin",
+            "Lib.framework",
         ] {
             std::fs::create_dir_all(d.join(name)).unwrap();
             let r = risk_of(&d.join(name), None, &[]).unwrap_or_else(|| panic!("{name}"));
@@ -1298,6 +1330,12 @@ mod tests {
         assert!(
             risk_of(&d.join("Plain"), None, &[]).is_some(),
             "a bundle by its content"
+        );
+        // (a program inside, without an Info.plist)
+        std::fs::create_dir_all(d.join("Bare/Contents/MacOS")).unwrap();
+        assert!(
+            risk_of(&d.join("Bare"), None, &[]).is_some(),
+            "a bundle by its program"
         );
         std::fs::create_dir_all(d.join("tool.AppDir")).unwrap();
         std::fs::write(d.join("tool.AppDir/AppRun"), "x").unwrap();

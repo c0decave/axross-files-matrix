@@ -112,8 +112,18 @@ fn answer(name: &str, args: &Value, seen: &Mutex<Seen>) -> Value {
     let system = backend.strip_prefix("profile:").unwrap_or("");
     match name {
         "list_remote_profiles" => {
+            // (in pages of a thousand, as axross 0.15.186 sends them)
             let extra = seen.lock().unwrap().extra;
-            wrap(json!({"profiles": profiles_with(extra), "protocols": registry()}))
+            let all = profiles_with(extra);
+            let offset = args["offset"].as_u64().unwrap_or(0) as usize;
+            let end = (offset + 1000).min(all.len());
+            let page: Vec<Value> = all[offset.min(end)..end].to_vec();
+            let mut out = json!({"profiles": page, "total": all.len(), "left_out": 0,
+                "next_offset": if end < all.len() { json!(end) } else { Value::Null }});
+            if offset == 0 {
+                out["protocols"] = json!(registry());
+            }
+            wrap(out)
         }
         "list_backends" => wrap(json!({"backends": []})),
         "open_remote_profile" => {

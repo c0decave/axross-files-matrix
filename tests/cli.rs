@@ -91,13 +91,26 @@ fn dumps_a_city_as_json() {
     );
     let v: serde_json::Value = serde_json::from_slice(&dashed.stdout).unwrap();
     assert_eq!(v["city"]["files"], 1);
+    // (a folder named --help, after `--`: a folder, not the help)
+    std::fs::create_dir_all(dir.join("--help")).unwrap();
     let not_help = exe()
+        .current_dir(&dir)
+        .args(["--dump-city", "--", "--help"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&not_help.stdout).starts_with("city of "),
+        "{}",
+        String::from_utf8_lossy(&not_help.stderr)
+    );
+    // (and a second folder is said to be one too many, code 2)
+    let two = exe()
         .args(["--dump-city"])
         .arg(dir.join("-x"))
         .args(["--", "--help"])
         .output()
         .unwrap();
-    assert!(String::from_utf8_lossy(&not_help.stdout).starts_with("city of "));
+    assert_eq!(two.status.code(), Some(2));
     let text = exe().arg("--dump-city").arg(&dir).output().unwrap();
     assert!(String::from_utf8_lossy(&text.stdout).starts_with("city of "));
     let missing = exe()

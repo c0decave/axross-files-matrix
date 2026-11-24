@@ -333,6 +333,69 @@ fn shortcuts_work_with_a_button_in_focus() {
 }
 
 #[test]
+fn q_and_e_turn_space_and_c_rise_and_sink_and_space_presses_no_button() {
+    let s = Scratch::new("keys-turn");
+    let mut opts = options(&s);
+    opts.synthetic = Some(500);
+    let mut h = window(opts, egui::vec2(1100.0, 700.0));
+    h.state_mut()
+        .camera
+        .set_mode(axross_files_matrix::camera::Mode::Fly);
+    let hold = |h: &mut Harness<'static, App>, key: Key, frames: usize| {
+        h.key_down(key);
+        h.run_steps(frames);
+        h.key_up(key);
+        // (eased out: a second to come to rest)
+        h.run_steps(30);
+    };
+    let cam = |h: &mut Harness<'static, App>| {
+        let c = &h.state_mut().camera;
+        (c.pos, c.yaw)
+    };
+    // Q turns left, E right (the heading; the eye stays where it is)
+    let (p0, y0) = cam(&mut h);
+    hold(&mut h, Key::Q, 15);
+    let (p1, y1) = cam(&mut h);
+    assert!(
+        axross_files_matrix::camera::wrap_angle(y1 - y0) < -0.3,
+        "Q turned left: {y0} -> {y1}"
+    );
+    assert!((p1 - p0).length() < 0.01, "Q moves nothing");
+    hold(&mut h, Key::E, 15);
+    let (_, y2) = cam(&mut h);
+    assert!(axross_files_matrix::camera::wrap_angle(y2 - y1) > 0.3);
+    // Space rises, C and Ctrl alone sink; a focused button is not pressed
+    // by Space (the Overview button would put the camera over the map)
+    h.get_by_label("Overview").focus();
+    h.run_steps(2);
+    let (p2, y2) = cam(&mut h);
+    hold(&mut h, Key::Space, 15);
+    let (p3, y3) = cam(&mut h);
+    assert!(p3.y > p2.y + 1.0, "Space rose: {} -> {}", p2.y, p3.y);
+    assert!((y3 - y2).abs() < 1e-4 && !h.state_mut().camera.flying());
+    assert_eq!(
+        h.state_mut().camera.mode,
+        axross_files_matrix::camera::Mode::Fly,
+        "the focused button was not pressed"
+    );
+    hold(&mut h, Key::C, 15);
+    let (p4, _) = cam(&mut h);
+    assert!(p4.y < p3.y - 1.0, "C sank");
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::CTRL));
+    h.run_steps(15);
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    h.run_steps(30);
+    let (p5, _) = cam(&mut h);
+    assert!(p5.y < p4.y - 1.0, "Ctrl alone sank");
+    // Ctrl+F is the search's, and moves nothing
+    let (p6, _) = cam(&mut h);
+    h.key_press_modifiers(egui::Modifiers::CTRL, Key::F);
+    h.run_steps(3);
+    let (p7, _) = cam(&mut h);
+    assert!((p7 - p6).length() < 0.5, "Ctrl+F moved {:?}", p7 - p6);
+}
+
+#[test]
 fn the_mouse_is_let_go_when_the_window_loses_focus() {
     let s = Scratch::new("capture");
     let mut opts = options(&s);
@@ -510,6 +573,8 @@ fn an_unknown_type_can_be_trusted_and_settings_ask_again() {
         }
         other => panic!("{other:?}"),
     }
+    // (what Enter does is said: it is the safe button's)
+    o.h.get_by_label_contains("Enter shows it in the file manager");
     o.h.get_by_label("Do not ask again for .xyz files (Settings can undo it)")
         .click();
     o.h.run_steps(1);
@@ -793,6 +858,72 @@ fn an_open_on_a_disk_that_does_not_answer_says_so() {
     }
     h.get_by_label_contains("No answer from the disk");
     assert!(log.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_first_view_frames_every_folder_given() {
+    let s = Scratch::new("first-two");
+    let (a, b) = (s.0.join("big"), s.0.join("small"));
+    for (d, n) in [(&a, 400), (&b, 120)] {
+        for k in 0..n {
+            let sub = d.join(format!("d{}", k % 12));
+            std::fs::create_dir_all(&sub).unwrap();
+            std::fs::write(sub.join(format!("f{k}.bin")), vec![0u8; 100 + k * 37]).unwrap();
+        }
+    }
+    let mut opts = options(&s);
+    opts.hardware = false;
+    opts.paths = vec![a, b];
+    let mut h = window(opts, egui::vec2(1100.0, 700.0));
+    assert!(h.state_mut().settle(Duration::from_secs(30)));
+    for _ in 0..200 {
+        h.run_steps(1);
+        if !h.state_mut().camera.flying() {
+            break;
+        }
+    }
+    let app = h.state_mut();
+    assert_eq!(app.islands.len(), 2);
+    for isl in &app.islands {
+        let b = isl.city.as_ref().unwrap().aabb();
+        for p in [
+            b.min,
+            b.max,
+            axross_files_matrix::math::vec3(b.min.x, 0.0, b.max.z),
+            axross_files_matrix::math::vec3(b.max.x, 0.0, b.min.z),
+        ] {
+            assert!(app.in_view(p), "{}: {p:?} cut off", isl.title);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_an_island_a_file_and_a_missing_folder_are_no_new_islands() {
+    let s = Scratch::new("sources-links");
+    let real = s.0.join("real");
+    std::fs::create_dir_all(real.join("child")).unwrap();
+    std::fs::write(real.join("child/f.txt"), "x").unwrap();
+    std::fs::write(s.0.join("file.txt"), "x").unwrap();
+    std::os::unix::fs::symlink(&real, s.0.join("link")).unwrap();
+    // the island given by its link (as on a command line)
+    let mut opts = options(&s);
+    opts.hardware = false;
+    opts.paths = vec![s.0.join("link")];
+    let mut h = window(opts, egui::vec2(1000.0, 650.0));
+    let n = h.state_mut().islands.len();
+    let app = h.state_mut();
+    // the folder itself, by its own name: that island
+    let e = app.add_source(real.clone()).unwrap_err();
+    assert!(e.contains("island already"), "{e}");
+    // a folder inside it
+    let e = app.add_source(real.join("child")).unwrap_err();
+    assert!(e.contains("lies inside"), "{e}");
+    // a file, and a folder that is not there
+    let e = app.add_source(s.0.join("file.txt")).unwrap_err();
+    assert!(e.contains("no folder"), "{e}");
+    assert!(app.add_source(s.0.join("missing")).is_err());
+    assert_eq!(app.islands.len(), n, "no new island");
 }
 
 #[cfg(unix)]

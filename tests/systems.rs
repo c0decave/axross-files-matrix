@@ -750,3 +750,61 @@ fn a_server_that_ends_is_noticed_and_started_again() {
         "{rows:?}"
     );
 }
+
+#[test]
+fn after_the_server_is_started_again_what_was_open_opens_again() {
+    let s = Scratch::new("systems-server-restart-reopen");
+    let (o, seen) = opts(&s);
+    let mut h = window(o);
+    h.state_mut().teleport_system("sftp-box", Vec::new());
+    wait(&mut h, "sftp-box open", |a| {
+        matches!(a.system_state("sftp-box"), SysState::Open)
+    });
+    let island = {
+        let app = h.state_mut();
+        app.islands[island_of(app, "sftp-box")].id
+    };
+    // the server ends while sftp-box is open
+    seen.lock().unwrap().die = true;
+    h.state_mut().teleport_system("webdav-box", Vec::new());
+    wait(&mut h, "the end noticed", |a| {
+        matches!(a.mcp, axross_files_matrix::app::McpState::Failed(_))
+    });
+    // started again: sftp-box is opened again by itself, on its island,
+    // through the new server - and read again
+    let (client, seen2) = fake_mcp::start();
+    h.state_mut().opts.mcp_client = Some(client);
+    wait(&mut h, "started again", |a| {
+        matches!(a.mcp, axross_files_matrix::app::McpState::Connected { .. })
+    });
+    wait(&mut h, "sftp-box open again", |a| {
+        matches!(a.system_state("sftp-box"), SysState::Open)
+    });
+    assert!(
+        seen2.lock().unwrap().opened.iter().any(|o| o == "sftp-box"),
+        "{:?}",
+        seen2.lock().unwrap().opened
+    );
+    let app = h.state_mut();
+    let i = island_of(app, "sftp-box");
+    assert_eq!(app.islands[i].id, island, "the same island");
+    assert!(app.islands[i].status.error.is_none());
+    // and one that failed with the server is opened by a teleport, at once
+    // (no close needed first)
+    h.state_mut().teleport_system("webdav-box", Vec::new());
+    wait(&mut h, "webdav-box open", |a| {
+        matches!(a.system_state("webdav-box"), SysState::Open)
+    });
+}
+
+#[test]
+fn twelve_thousand_saved_connections_come_in_pages() {
+    // (one line of them all passed the 8 MiB bound of a line at about
+    // 11 000: axross sends a thousand a page, each page read in turn)
+    let (client, _) = fake_mcp::start_with_profiles(12_000);
+    let s = client.systems(Duration::from_secs(60)).expect("listed");
+    assert!(s.profiles.len() >= 12_000, "{}", s.profiles.len());
+    assert!(s.profiles.iter().any(|p| p.name == "many-11999"));
+    assert!(!s.protocols.is_empty());
+    assert_eq!(s.left_out, 0);
+}

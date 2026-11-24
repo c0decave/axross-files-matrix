@@ -9,13 +9,13 @@
 // a terminal it attaches to that one for --help and what it says)
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use axross_files_matrix::{app, dump, update};
-use std::path::PathBuf;
+use axross_files_matrix::{app, cli, dump, update};
 
 const USAGE: &str = "axross-files-matrix [OPTIONS] [--] [FOLDER ...]
        axross-files-matrix --dump-city FOLDER [--json] [--depth N]
-       axross-files-matrix --benchmark [FILES] [--frames N] [--size WxH] [--all] [--flat] [--no-msaa] [--path P] [--json]
-       axross-files-matrix --help | --version | --self-test
+       axross-files-matrix --benchmark [FILES] [--frames N] [--size WxH] [--all] [--flat] [--no-msaa]
+                           [--no-bloom] [--no-guard] [--no-sky] [--no-post] [--path P] [--json]
+       axross-files-matrix --help | --version | --self-test | --adapters
 
 Without folders every mountpoint the system shows is an island (pseudo file
 systems hidden), with axross's remote backends when axross-headless-mcp or
@@ -41,151 +41,132 @@ a name that starts with a dash.
                     where the CPU's time goes, the city's making, the peak
                     memory; --all draws every building (no level of
                     detail), --flat puts the files in one folder,
-                    --no-msaa draws without smooth edges, --path spiral|
-                    fly|orbit|teleport the camera's way; --json
+                    --no-msaa draws without smooth edges, --no-bloom
+                    without the bloom, --no-guard without the flash
+                    guard's measuring, --no-sky without the sky and its
+                    rain, --no-post without all three (what each costs);
+                    --path spiral|fly|orbit|teleport the camera's way;
+                    --json. Each frame is drawn into a texture (no window,
+                    no vsync) and waited for; the GPU's own time is said
+                    where the backend has timestamp queries
+  --adapters        every GPU adapter found, API by API, and the one used
 
 The GPU: a dedicated one by default (Settings > GPU); WGPU_ADAPTER_NAME
 picks one by a part of its name, WGPU_BACKEND the API (vulkan, metal,
 dx12, gl), WGPU_POWER_PREF (high, low) the preference.
 
-Keys: W A S D fly (faster the higher), Q / E down and up, Shift faster,
+Keys: W A S D fly (faster the higher), Q / E turn left and right, Space /
+C up and down (Page Up / Page Down, Ctrl alone down too), Shift faster,
 the wheel a speed factor, right drag or M looks around, F switches free
 flight and orbit, / searches, N the next hit, T teleports, 1-9 saved spots
 (Ctrl saves), Home back to the first view, Z frames the chosen island, O
 opens in axross, L the legend, H the help. Read-only: nothing on any disk
 is changed.";
 
-fn value_after(args: &[String], name: &str) -> Option<String> {
-    let i = args.iter().position(|a| a == name)?;
-    args.get(i + 1).cloned()
-}
-
 fn main() -> eframe::Result {
     #[cfg(windows)]
     attach_to_the_terminal();
     let all: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-    // (options only before `--`; after it, folders - whatever they look like)
-    let (raw, rest): (Vec<std::ffi::OsString>, Vec<std::ffi::OsString>) =
-        match all.iter().position(|a| a == "--") {
-            Some(i) => (all[..i].to_vec(), all[i + 1..].to_vec()),
-            None => (all.clone(), Vec::new()),
-        };
-    let args: Vec<String> = raw
+    let command = match cli::parse(&all) {
+        Ok(c) => c,
+        Err(cli::Error(e)) => {
+            eprintln!("axross-files-matrix: {e}");
+            std::process::exit(2);
+        }
+    };
+    let args: Vec<String> = all
         .iter()
         .map(|a| axross_files_matrix::fspath::os_to_string(a))
         .collect();
-    if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("{USAGE}");
-        return Ok(());
-    }
-    if args.iter().any(|a| a == "--version") {
-        println!("axross-files-matrix {}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
-    }
-    if args.iter().any(|a| a == "--self-test") {
-        #[cfg(target_os = "linux")]
-        if let Some(missing) = window_library_missing() {
-            eprintln!("axross-files-matrix: the window cannot be opened: {missing}");
-            std::process::exit(1);
+    // (a laptop with two GPUs: the dedicated one asked for before any
+    // graphics start - and before any thread does: the environment is
+    // still this thread's alone)
+    let offloaded = if matches!(
+        command,
+        cli::Command::Window(_) | cli::Command::Benchmark(_) | cli::Command::Adapters
+    ) {
+        prefer_dedicated_gpu()
+    } else {
+        false
+    };
+    let w = match command {
+        cli::Command::Help => {
+            println!("{USAGE}");
+            return Ok(());
         }
-        println!("{}", update::self_test_answer(update::Version::current()));
-        return Ok(());
-    }
-    if let Some(i) = raw.iter().position(|a| a == "--benchmark") {
-        let files = args
-            .get(i + 1)
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(200_000);
-        let size = value_after(&args, "--size")
-            .and_then(|v| {
-                let (w, h) = v.split_once(['x', 'X'])?;
-                Some((w.parse().ok()?, h.parse().ok()?))
-            })
-            .unwrap_or((1920, 1080));
-        let settings_path =
-            axross_files_matrix::settings::config_dir().join(axross_files_matrix::settings::FILE);
-        let opts = axross_files_matrix::bench::BenchOptions {
-            files,
-            frames: value_after(&args, "--frames")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(600),
-            size,
-            all: args.iter().any(|a| a == "--all"),
-            flat: args.iter().any(|a| a == "--flat"),
-            msaa: !args.iter().any(|a| a == "--no-msaa"),
-            path: value_after(&args, "--path").unwrap_or_else(|| "spiral".into()),
-            preference: axross_files_matrix::gpu::Preference::from_key(
-                &axross_files_matrix::settings::load(&settings_path).0.gpu,
-            ),
-        };
-        match axross_files_matrix::bench::run(&opts) {
-            Ok(r) if args.iter().any(|a| a == "--json") => {
-                println!("{}", serde_json::to_string_pretty(&r).unwrap_or_default())
+        cli::Command::Version => {
+            println!("axross-files-matrix {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        cli::Command::SelfTest => {
+            #[cfg(target_os = "linux")]
+            if let Some(missing) = window_library_missing() {
+                eprintln!("axross-files-matrix: the window cannot be opened: {missing}");
+                std::process::exit(1);
             }
-            Ok(r) => print!("{}", r.text()),
-            Err(e) => {
-                eprintln!("axross-files-matrix: the benchmark cannot run: {e}");
-                std::process::exit(3);
+            println!("{}", update::self_test_answer(update::Version::current()));
+            return Ok(());
+        }
+        cli::Command::Adapters => {
+            print!("{}", axross_files_matrix::gpu::adapters_report());
+            return Ok(());
+        }
+        cli::Command::Benchmark(b) => {
+            let settings_path = axross_files_matrix::settings::config_dir()
+                .join(axross_files_matrix::settings::FILE);
+            let opts = axross_files_matrix::bench::BenchOptions {
+                files: b.files,
+                frames: b.frames,
+                size: b.size,
+                all: b.all,
+                flat: b.flat,
+                msaa: b.msaa,
+                bloom: b.bloom,
+                guard: b.guard,
+                sky: b.sky,
+                path: b.path.clone(),
+                preference: axross_files_matrix::gpu::Preference::from_key(
+                    &axross_files_matrix::settings::load(&settings_path).0.gpu,
+                ),
+            };
+            match axross_files_matrix::bench::run(&opts) {
+                Ok(r) if b.json => {
+                    println!("{}", serde_json::to_string_pretty(&r).unwrap_or_default())
+                }
+                Ok(r) => print!("{}", r.text()),
+                Err(e) => {
+                    eprintln!("axross-files-matrix: the benchmark cannot run: {e}");
+                    std::process::exit(3);
+                }
             }
+            return Ok(());
         }
-        return Ok(());
-    }
-    if let Some(i) = raw.iter().position(|a| a == "--dump-city") {
-        // (the folder: right after the option, or after `--`)
-        let Some(dir) = raw
-            .get(i + 1)
-            .filter(|a| !a.to_string_lossy().starts_with('-'))
-            .or(rest.first())
-        else {
-            eprintln!("axross-files-matrix: --dump-city needs a folder");
-            std::process::exit(2);
-        };
-        let opts = dump::DumpOptions {
-            json: args.iter().any(|a| a == "--json"),
-            depth: value_after(&args, "--depth")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(3),
-            ..Default::default()
-        };
-        let synthetic = value_after(&args, "--synthetic").and_then(|v| v.parse().ok());
-        let (tree, layout, status, w, l) = dump::city_of(&PathBuf::from(dir), synthetic);
-        print!("{}", dump::render(&tree, &layout, &status, &opts, w, l));
-        if status.error.is_some() && synthetic.is_none() {
-            std::process::exit(1);
-        }
-        return Ok(());
-    }
-    // the options; what is left over are folders (raw: names that are no
-    // UTF-8 are kept)
-    let mut opts = app::StartOptions::default();
-    let mut skip_next = false;
-    for (k, a) in raw.iter().enumerate() {
-        if skip_next {
-            skip_next = false;
-            continue;
-        }
-        let s = a.to_string_lossy();
-        match s.as_ref() {
-            "--frames" | "--size" | "--depth" | "--path" => skip_next = true,
-            "--all" | "--json" | "--flat" | "--no-msaa" => {}
-            "--synthetic" => {
-                opts.synthetic = args.get(k + 1).and_then(|v| v.parse().ok());
-                skip_next = true;
+        cli::Command::DumpCity(d) => {
+            let dir = d.dir.unwrap_or_default();
+            let opts = dump::DumpOptions {
+                json: d.json,
+                depth: d.depth,
+                ..Default::default()
+            };
+            let (tree, layout, status, w, l) = dump::city_of(&dir, d.synthetic);
+            print!("{}", dump::render(&tree, &layout, &status, &opts, w, l));
+            if status.error.is_some() && d.synthetic.is_none() {
+                std::process::exit(1);
             }
-            "--no-mcp" => opts.mcp = false,
-            "--no-hardware" => opts.hardware = false,
-            "--no-cache" => opts.use_cache = false,
-            "--frame-stats" => opts.frame_stats = true,
-            "--fixed-lod" => opts.fixed_lod = true,
-            "--foreground" | "-F" | "--after-update" => {}
-            s if s.starts_with('-') => {
-                eprintln!("axross-files-matrix: unknown option {s} (--help says which there are)");
-                std::process::exit(2);
-            }
-            _ => opts.paths.push(PathBuf::from(a)),
+            return Ok(());
         }
-    }
-    opts.paths.extend(rest.iter().map(PathBuf::from));
+        cli::Command::Window(w) => w,
+    };
+    let opts = app::StartOptions {
+        paths: w.paths.clone(),
+        synthetic: w.synthetic,
+        mcp: w.mcp,
+        hardware: w.hardware,
+        use_cache: w.cache,
+        frame_stats: w.frame_stats,
+        fixed_lod: w.fixed_lod,
+        ..app::StartOptions::default()
+    };
     // (from a terminal: to the background)
     if axross_files_matrix::detach::wanted(&args) {
         match axross_files_matrix::detach::spawn(&all) {
@@ -240,7 +221,7 @@ fn main() -> eframe::Result {
         ),
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "axross-files-matrix",
         options,
         Box::new(move |cc| {
@@ -250,7 +231,69 @@ fn main() -> eframe::Result {
             axross_files_matrix::detach::signal_ready();
             Ok(Box::new(app))
         }),
-    )
+    );
+    if result.is_err() && offloaded {
+        // (the dedicated GPU asked for, and no window came of it: once
+        // more without asking - never no window at all)
+        eprintln!(
+            "axross-files-matrix: the window could not be made on the dedicated GPU; again on the integrated one"
+        );
+        let mut command = std::process::Command::new(
+            std::env::current_exe().unwrap_or_else(|_| "axross-files-matrix".into()),
+        );
+        command.args(std::env::args_os().skip(1));
+        command.env(NO_OFFLOAD, "1");
+        for (name, _) in &OFFLOAD_SET {
+            command.env_remove(name);
+        }
+        let code = command.status().ok().and_then(|s| s.code()).unwrap_or(1);
+        std::process::exit(code);
+    }
+    result
+}
+
+/// Set when the window is made again without asking for the dedicated GPU.
+const NO_OFFLOAD: &str = "AXROSS_FILES_MATRIX_NO_OFFLOAD";
+
+/// The variables [`prefer_dedicated_gpu`] may set.
+const OFFLOAD_SET: [(&str, ()); 5] = [
+    ("__NV_PRIME_RENDER_OFFLOAD", ()),
+    ("__GLX_VENDOR_LIBRARY_NAME", ()),
+    ("__EGL_VENDOR_LIBRARY_FILENAMES", ()),
+    ("__VK_LAYER_NV_optimus", ()),
+    ("DRI_PRIME", ()),
+];
+
+/// On a laptop with two GPUs, when the setting prefers the dedicated one:
+/// PRIME render offload asked for in this process's environment (see
+/// [`axross_files_matrix::offload`]). Whether anything was set.
+fn prefer_dedicated_gpu() -> bool {
+    let settings_path =
+        axross_files_matrix::settings::config_dir().join(axross_files_matrix::settings::FILE);
+    let pref = axross_files_matrix::gpu::Preference::from_key(
+        &axross_files_matrix::settings::load(&settings_path).0.gpu,
+    );
+    let power = std::env::var("WGPU_POWER_PREF").ok();
+    let mut sys = axross_files_matrix::offload::system();
+    sys.wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let decision = axross_files_matrix::offload::decide(
+        &sys,
+        pref.wants_dedicated(power.as_deref()) && std::env::var_os(NO_OFFLOAD).is_none(),
+        &|name| std::env::var(name).ok(),
+    );
+    let set = !decision.set.is_empty();
+    for (name, value) in &decision.set {
+        // SAFETY: at the very start of main, before any thread of this
+        // program exists (no other thread reads the environment)
+        unsafe { std::env::set_var(name, value) };
+    }
+    let note = if std::env::var_os(NO_OFFLOAD).is_some() && sys.gpus.len() > 1 {
+        Some("the dedicated GPU did not give a window: the integrated one is used".to_string())
+    } else {
+        decision.note
+    };
+    let _ = axross_files_matrix::offload::NOTE.set(note);
+    set
 }
 
 /// The first library the window needs (winit loads them as it starts, by

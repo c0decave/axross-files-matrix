@@ -23,9 +23,14 @@ are a matter for that GPU.
   parts: picking under the pointer, the level of detail and the instances,
   the labels), allocations a frame, the time to the first city cold and
   from the walk cache, walks (entries a second, local and through the test
-  MCP server), the walk cache written, read and its size. Each has a limit
-  several times what is measured here - a guard against getting much
-  worse, median-based.
+  MCP server), the walk cache written, read and its size. The frame's
+  work, its level of detail, the first city and the walk cache are each
+  held to twice their time on the reference machine (`REF_*` in
+  `tests/perf.rs`), scaled to the machine the test runs on by a
+  calibration - a fixed piece of work of a frame's kind, measured in the
+  same run (as axross-amp's frame cost test): a doubling is noticed, a busy
+  machine is not. A measure over its limit is measured once more, the
+  machine calibrated again, before it fails.
 - `--frame-stats` in the window: frame times once a second, and where a
   slow frame's time went.
 - `tests/flash.rs`, `tests/menu_cost.rs`: the flash guard in ordinary use
@@ -98,6 +103,48 @@ Other measures (test profile):
 - The walk cache from the start does not show a synthetic city sooner
   (made in memory, it is as quick as its cache); it pays for real folders
   on real disks, which this machine cannot measure fairly.
+
+## On a real GPU
+
+The first numbers from real hardware, run by the user: an Intel Iris Xe
+(RPL-P, integrated), Mesa, the OpenGL backend (no Vulkan driver was found
+on that system - `--adapters` now says which APIs there are, and the help
+window says when OpenGL is used though Vulkan would be there or could be
+with its driver), 1920 x 1080, the default spiral path, release build of
+the 0.0.9 preview:
+
+| Run | Boxes a frame (median) | CPU side (median / p99) | Frame (median / p95 / p99) | Frames a second | Peak memory |
+|---|---|---|---|---|---|
+| 200 000 files, 4x MSAA | 35 277 (18 882 - 39 738) | 1.07 - 1.12 / 1.79 ms | 8.23 - 8.50 / 9.99 / 10.4 - 10.6 ms | 118 - 122 | 179 - 181 MiB |
+| 200 000 files, `--no-msaa` | as above | 1.11 ms | 7.81 / 9.25 / 9.69 ms | 128 | - |
+| 200 000 files, `--all` (every building) | 190 917 (up to 209 655) | 2.51 / 3.45 ms (level of detail 1.14, instances 0.35, encoding and upload 1.03) | 14.64 / 17.49 / 17.82 ms | 68 | - |
+| 2 million files, 4x MSAA | 46 147 (24 085 - 70 658) | 1.45 / 2.11 ms (level of detail 0.85) | 8.72 / 11.65 / 12.50 ms | 115 | 647 MiB |
+
+The 2 million city was built in 1.16 s (walk 0.53, layout 0.26, picking
+boxes 0.35, instances 0.03); the 200 000 one in 0.18 s.
+
+What it says:
+
+- **Not held to the display.** 128 frames a second without MSAA is above
+  a 120 Hz display's rate: the benchmark draws into a texture (no window,
+  no swap, no vsync) and waits for each frame with a fence. Where the
+  backend has timestamp queries, the GPU's own time is now printed apart.
+- **4x MSAA costs about 0.7 ms** here: it stays on.
+- **About 7 ms a frame are fixed** - nearly the same for 35 000 and
+  190 000 boxes (some 0.04 ms a thousand boxes on top): the full-screen
+  work at 1080p. This round cut what was plainly waste: the sky and its
+  rain, the costliest shader, is drawn after the city and only where
+  nothing stands (the depth test turns away every covered pixel before it
+  is shaded); the picture shown is drawn straight into the window's frame
+  (before: into a texture of its own, then copied - a full-screen write
+  and read saved); the slow average (the veil's ground) is kept at half
+  the size (a quarter of the pixels); the motion blur, a full-screen read
+  more, is gone. On the software renderer here the whole frame is the
+  boxes' rasterization (200 000 files at 960 x 540: 475 - 488 ms before
+  and after, alternately) - the saving is the GPU's to show: the switches
+  `--no-bloom`, `--no-guard`, `--no-sky` and `--no-post` (all three) say
+  what each part costs on a given GPU, and the GPU's own time is printed
+  where the backend has timestamp queries.
 
 ## What needs a real GPU to judge
 

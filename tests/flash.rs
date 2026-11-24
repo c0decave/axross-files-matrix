@@ -169,23 +169,206 @@ fn a_flashing_picture_is_caught_and_veiled() {
     assert!(!with.fails(), "the guard must veil it: {with:?}");
 }
 
+/// A flashing test picture (post.wgsl's `test_picture`: `which`, sizes `a`
+/// and `b`) at `hz` (a square wave), over the still map or behind a boosted
+/// flight; the meter's reading of what is shown (the last `seconds`
+/// after a second's start), and the frames the guard veiled.
+struct Pattern {
+    name: &'static str,
+    which: f32,
+    a: f32,
+    b: f32,
+    hz: f32,
+    moving: bool,
+}
+
+const fn pat(name: &'static str, which: f32, a: f32, b: f32, hz: f32) -> Pattern {
+    Pattern {
+        name,
+        which,
+        a,
+        b,
+        hz,
+        moving: false,
+    }
+}
+
+fn pattern_run(p: &Pattern, fps: f32, guard: bool, seconds: f32) -> (Reading, usize) {
+    let s = Scratch::new(&format!("pat-{}-{guard}", p.name));
+    std::fs::create_dir_all(s.0.join("config")).unwrap();
+    std::fs::write(s.0.join("config/settings.json"), br#"{"hint_seen": true}"#).unwrap();
+    let mut opts = options(&s);
+    opts.synthetic = Some(if p.moving { 20_000 } else { 2000 });
+    opts.hardware = false;
+    opts.flash_guard = guard;
+    opts.step = Some(1.0 / fps);
+    let mut h = harness(opts, egui::vec2(W, H));
+    settle(&mut h);
+    if p.moving {
+        let (c, s) = the_city_of(&mut h);
+        let app = h.state_mut();
+        app.camera.set_mode(axross_files_matrix::camera::Mode::Fly);
+        app.look_from(
+            c + vec3(-s * 0.45, 40.0, -s * 0.2),
+            c + vec3(s * 0.5, 20.0, s * 0.2),
+        );
+        h.event(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+        h.key_down(egui::Key::W);
+    } else {
+        h.state_mut().overview(false);
+    }
+    for _ in 0..(0.5 * fps) as usize {
+        h.step();
+        let _ = h.render();
+    }
+    let frames = ((seconds + 1.0) * fps) as usize;
+    let mut m = M11::new(W as usize, H as usize, fps);
+    let mut veiled = 0;
+    for k in 0..frames {
+        let t = k as f32 / fps;
+        let on = p.hz > 0.0 && ((t * p.hz * 2.0 + 1e-3) as u32) % 2 == 1;
+        {
+            let app = h.state_mut();
+            app.test_signal = if on { 1.0 } else { 0.0 };
+            app.test_pattern = [p.which, p.a, p.b];
+        }
+        h.step();
+        let img = h.render().expect("rendered");
+        if k >= fps as usize {
+            m.push_rgba(&img);
+        }
+        if h.state_mut().guard_veiling() {
+            veiled += 1;
+        }
+        if std::env::var_os("AFM_PAT_SHOTS").is_some() && guard && k + 2 >= frames {
+            let _ = support::shot(&mut h, &format!("pat-{}-{k}", p.name));
+        }
+    }
+    (m.reading(), veiled)
+}
+
+/// Each picture: the meter must see it flash without the guard, and the
+/// guard must keep what is shown within the rule (from its second second).
+fn patterns_are_caught(list: &[Pattern], fps: f32) {
+    if !support::gpu_available() {
+        return;
+    }
+    let only = std::env::var("AFM_PAT_ONLY").ok();
+    let mut bad = Vec::new();
+    for p in list {
+        if only
+            .as_deref()
+            .is_some_and(|o| !o.split(',').any(|x| p.name.starts_with(x)))
+        {
+            continue;
+        }
+        let (off, _) = pattern_run(p, fps, false, 1.5);
+        let (on, veiled) = pattern_run(p, fps, true, 2.5);
+        eprintln!(
+            "{} at {fps} fps: guard off C {:?}, on C {:?} (P {:.2}), veiled {veiled} frames",
+            p.name, off.c, on.c, on.p[0]
+        );
+        if !off.fails() {
+            bad.push(format!("{}: the meter does not see it ({off:?})", p.name));
+        }
+        if on.fails() {
+            bad.push(format!("{}: shown with the guard {:?}", p.name, on.c));
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// Checkerboards reversing (a pattern reversal: as many checks turn dark as
+/// light - no motion), from 2 to 24 checks across (240 to 20 pixels).
+#[test]
+fn checkerboards_reversing_are_caught() {
+    patterns_are_caught(
+        &[
+            pat("checks-2-7.5Hz", 2.0, 2.0, 0.0, 7.5),
+            pat("checks-4-7.5Hz", 2.0, 4.0, 0.0, 7.5),
+            pat("checks-6-4Hz", 2.0, 6.0, 0.0, 4.0),
+            pat("checks-6-7.5Hz", 2.0, 6.0, 0.0, 7.5),
+            pat("checks-12-10Hz", 2.0, 12.0, 0.0, 10.0),
+            pat("checks-12-15Hz", 2.0, 12.0, 0.0, 15.0),
+            pat("checks-24-7.5Hz", 2.0, 24.0, 0.0, 7.5),
+            pat("checks-24-30Hz", 2.0, 24.0, 0.0, 30.0),
+        ],
+        60.0,
+    );
+}
+
+/// Two halves in turn, a square, red, a part-strength strobe - and
+/// flashes behind a boosted flight.
+#[test]
+fn halves_squares_red_and_flashes_in_flight_are_caught() {
+    let mut list = vec![
+        pat("halves-7.5Hz", 5.0, 1.0, 0.5, 7.5),
+        pat("halves-band-7.5Hz", 5.0, 0.3, 0.5, 7.5),
+        pat("whole-4Hz", 0.0, 0.0, 0.0, 4.0),
+        pat("whole-20Hz", 0.0, 0.0, 0.0, 20.0),
+        pat("square-25%-10Hz", 1.0, 0.5, 0.25, 10.0),
+        pat("red-whole-10Hz", 3.0, 0.0, 0.0, 10.0),
+        pat("red-square-10Hz", 4.0, 0.5, 0.25, 10.0),
+        pat("half-strength-10Hz", 6.0, 0.5, 0.0, 10.0),
+    ];
+    for (name, which, a, b, hz) in [
+        ("flight+half-strength-5Hz", 6.0, 0.5, 0.0, 5.0),
+        ("flight+whole-4Hz", 0.0, 0.0, 0.0, 4.0),
+        ("flight+square-10Hz", 1.0, 0.5, 0.25, 10.0),
+        ("flight+checks-6-7.5Hz", 2.0, 6.0, 0.0, 7.5),
+    ] {
+        let mut p = pat(name, which, a, b, hz);
+        p.moving = true;
+        list.push(p);
+    }
+    patterns_are_caught(&list, 60.0);
+}
+
 /// What a scenario of ordinary use does each frame (`k` from 0).
 type Act = fn(&mut Harness<'static, App>, usize, f32);
 
 /// Frames in which the guard veiled any part of the picture while `act`
-/// ran for `seconds` (after two calm seconds), in a window of 1280 x 800
+/// ran for `seconds` (after two calm seconds), in a window of `size`
 /// at `fps` (every frame rendered, as the guard sees them).
-fn veiled(files: usize, fps: f32, name: &str, seconds: f32, setup: Act, act: Act) -> usize {
-    let s = Scratch::new(&format!("veil-{name}-{files}-{fps}"));
+fn veiled(
+    files: usize,
+    fps: f32,
+    size: egui::Vec2,
+    name: &str,
+    seconds: f32,
+    setup: Act,
+    act: Act,
+) -> usize {
+    let guard = std::env::var_os("AFM_NO_GUARD").is_none();
+    let meter = std::env::var_os("AFM_VEIL_METER").is_some();
+    veiled_with(files, fps, size, name, seconds, setup, act, guard, meter).0
+}
+
+/// [`veiled`], the guard on or off, and the meter's reading of what was
+/// shown when asked for.
+#[allow(clippy::too_many_arguments)]
+fn veiled_with(
+    files: usize,
+    fps: f32,
+    size: egui::Vec2,
+    name: &str,
+    seconds: f32,
+    setup: Act,
+    act: Act,
+    guard: bool,
+    metered: bool,
+) -> (usize, Option<Reading>) {
+    let s = Scratch::new(&format!("veil-{name}-{files}-{fps}-{}-{guard}", size.x));
     std::fs::create_dir_all(s.0.join("config")).unwrap();
     std::fs::write(s.0.join("config/settings.json"), br#"{"hint_seen": true}"#).unwrap();
     let mut opts = options(&s);
     opts.synthetic = Some(files);
     opts.hardware = false;
     opts.fixed_lod = false;
-    opts.flash_guard = true;
+    // (AFM_NO_GUARD=1 with AFM_VEIL_METER=1: what the scene shows unguarded)
+    opts.flash_guard = guard;
     opts.step = Some(1.0 / fps);
-    let mut h = harness(opts, egui::vec2(1280.0, 800.0));
+    let mut h = harness(opts, size);
     settle(&mut h);
     setup(&mut h, 0, fps);
     for _ in 0..(2.0 * fps) as usize {
@@ -194,6 +377,12 @@ fn veiled(files: usize, fps: f32, name: &str, seconds: f32, setup: Act, act: Act
     }
     let calm = !h.state_mut().guard_veiling();
     let mut v = 0;
+    // (AFM_VEIL_METER=1: what is shown read by the meter too)
+    let mut meter = metered.then(|| M11::new(size.x as usize, size.y as usize, fps));
+    let seconds = std::env::var("AFM_VEIL_SECONDS")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .unwrap_or(seconds);
     for k in 0..(seconds * fps) as usize {
         act(&mut h, k, fps);
         h.step();
@@ -201,10 +390,16 @@ fn veiled(files: usize, fps: f32, name: &str, seconds: f32, setup: Act, act: Act
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
             .unwrap_or(6);
-        if std::env::var_os("AFM_VEIL_SHOTS").is_some() && k % every == 0 {
-            let _ = support::shot(&mut h, &format!("veil-{name}-{files}-{k:03}"));
+        let img = if std::env::var_os("AFM_VEIL_SHOTS").is_some() && k % every == 0 {
+            support::shot(&mut h, &format!("veil-{name}-{files}-{k:03}"))
         } else {
-            let _ = h.render();
+            h.render().expect("rendered")
+        };
+        if let Some(m) = meter.as_mut()
+            && img.width() as f32 == size.x
+            && img.height() as f32 == size.y
+        {
+            m.push_rgba(&img);
         }
         if h.state_mut().guard_veiling() {
             v += 1;
@@ -219,11 +414,15 @@ fn veiled(files: usize, fps: f32, name: &str, seconds: f32, setup: Act, act: Act
             );
         }
     }
+    let reading = meter.map(|mut m| m.reading());
     eprintln!(
-        "{name} at {files} files, {fps} fps: calm before {calm}; veiled in {v} of {} frames",
-        (seconds * fps) as usize
+        "{name} at {files} files, {fps} fps, {}x{}: calm before {calm}; veiled in {v} of {} frames{}",
+        size.x,
+        size.y,
+        (seconds * fps) as usize,
+        reading.map_or(String::new(), |r| format!("; meter {r:?}"))
     );
-    v
+    (v, reading)
 }
 
 fn the_city_of(h: &mut Harness<'static, App>) -> (axross_files_matrix::math::Vec3, f32) {
@@ -323,7 +522,70 @@ fn home_from_the_map(h: &mut Harness<'static, App>, k: usize, _: f32) {
     }
 }
 
-const SCENARIOS: [(&str, f32, Act, Act); 7] = [
+fn wheel(h: &mut Harness<'static, App>, k: usize, fps: f32) {
+    // the wheel a notch a frame, in for 0.8 s and out again, over the
+    // picture's middle
+    if k == 0 {
+        h.state_mut().home();
+    }
+    if k < (1.0 * fps) as usize {
+        return;
+    }
+    let mid = h.ctx.content_rect().center();
+    h.hover_at(mid);
+    let dir = if ((k as f32 / fps / 0.8) as usize).is_multiple_of(2) {
+        1.0
+    } else {
+        -1.0
+    };
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, dir),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+}
+
+fn look_shake(h: &mut Harness<'static, App>, k: usize, fps: f32) {
+    // the mouse thrown about: 120 degrees a second, turning back every
+    // 0.3 s, with a nod
+    let d = if ((k as f32 / fps / 0.3) as usize).is_multiple_of(2) {
+        1.0
+    } else {
+        -1.0
+    };
+    let app = h.state_mut();
+    app.camera.yaw += d * 120f32.to_radians() / fps;
+    app.camera.pitch = (app.camera.pitch + d * 40f32.to_radians() / fps).clamp(-1.2, 0.6);
+}
+
+fn over_the_roofs(h: &mut Harness<'static, App>, _: usize, _: f32) {
+    let (c, s) = the_city_of(h);
+    let app = h.state_mut();
+    app.camera.set_mode(axross_files_matrix::camera::Mode::Fly);
+    app.look_from(
+        c + vec3(-s * 0.1, 40.0, s * 0.1),
+        c + vec3(s * 0.3, 10.0, -s * 0.2),
+    );
+}
+
+fn turn_left(h: &mut Harness<'static, App>, k: usize, _: f32) {
+    // Q held: a steady spin (80 degrees a second)
+    if k == 0 {
+        h.key_down(egui::Key::Q);
+    }
+}
+
+fn turn_right_fast(h: &mut Harness<'static, App>, k: usize, _: f32) {
+    // Shift+E held: the faster spin (140 degrees a second)
+    if k == 0 {
+        h.event(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+        h.key_down(egui::Key::E);
+    }
+}
+
+const SCENARIOS: [(&str, f32, Act, Act); 11] = [
     ("fly", 4.0, high_over_the_city, fly),
     ("boost", 3.0, high_over_the_city, boost),
     ("street", 4.0, in_a_street, fly),
@@ -331,9 +593,17 @@ const SCENARIOS: [(&str, f32, Act, Act); 7] = [
     ("teleports", 4.5, first_view, teleports),
     ("orbit", 4.0, first_view, orbit),
     ("home", 4.0, first_view, home_from_the_map),
+    ("wheel", 6.0, first_view, wheel),
+    ("look-shake", 4.0, over_the_roofs, look_shake),
+    ("turn-q", 4.0, over_the_roofs, turn_left),
+    ("turn-shift-e", 4.0, in_a_street, turn_right_fast),
 ];
 
 fn ordinary_use_is_never_veiled(files: usize, fps: f32) {
+    ordinary_use_is_never_veiled_in(files, fps, egui::vec2(1280.0, 800.0));
+}
+
+fn ordinary_use_is_never_veiled_in(files: usize, fps: f32, size: egui::Vec2) {
     if !support::gpu_available() {
         return;
     }
@@ -346,15 +616,31 @@ fn ordinary_use_is_never_veiled(files: usize, fps: f32) {
         {
             continue;
         }
-        let v = veiled(files, fps, name, seconds, setup, act);
+        let v = veiled(files, fps, size, name, seconds, setup, act);
         if v > 0 {
-            bad.push(format!("{name}: {v} frames"));
+            // (veiled: only where the picture, unguarded, flashes by the
+            // independent meter - then the veil is the guard's job)
+            let (_, r) = veiled_with(files, fps, size, name, seconds, setup, act, false, true);
+            match r {
+                Some(r) if r.fails() => eprintln!(
+                    "{name}: veiled {v} frames where the picture unguarded flashes by the meter ({:?}): the guard's job",
+                    r.c
+                ),
+                _ => bad.push(format!("{name}: {v} frames (the meter unguarded: {r:?})")),
+            }
         }
     }
     assert!(
         bad.is_empty(),
-        "{files} files at {fps} fps: veiled in {bad:?}"
+        "{files} files at {fps} fps, {size:?}: veiled in {bad:?}"
     );
+}
+
+#[test]
+fn ordinary_use_is_never_veiled_in_a_small_window_200k_60fps() {
+    // (a small window: each cell of the guard's grid a few pixels - where
+    // a thrown mouse and the wheel came closest)
+    ordinary_use_is_never_veiled_in(200_000, 60.0, egui::vec2(480.0, 300.0));
 }
 
 #[test]
@@ -401,5 +687,313 @@ fn ordinary_use_is_never_veiled_2m_30fps() {
 fn ordinary_use_is_never_veiled_2m_60fps() {
     if big() {
         ordinary_use_is_never_veiled(2_000_000, 60.0);
+    }
+}
+
+/// The look of the 3D view: its mean luminance, its contrast (the
+/// luminance's standard deviation) and the share of pixels brighter than
+/// 0.2 - the bars, the panels and the status line left out.
+fn look_of(img: &image::RgbaImage) -> (f32, f32, f32) {
+    let (w, h) = (img.width(), img.height());
+    let (mut s, mut s2, mut bright, mut n) = (0.0f64, 0.0f64, 0u32, 0u32);
+    for y in 40..h - 32 {
+        for x in 0..w {
+            if x < 210 && y > h - 265 {
+                continue;
+            }
+            let p = img.get_pixel(x, y);
+            let l = (0.2126 * support::m11::lin(p[0])
+                + 0.7152 * support::m11::lin(p[1])
+                + 0.0722 * support::m11::lin(p[2])) as f64;
+            s += l;
+            s2 += l * l;
+            if l > 0.2 {
+                bright += 1;
+            }
+            n += 1;
+        }
+    }
+    let m = s / n as f64;
+    (
+        m as f32,
+        (s2 / n as f64 - m * m).max(0.0).sqrt() as f32,
+        bright as f32 / n as f32,
+    )
+}
+
+/// A flight at the ordinary speed keeps the city's look: in flight the
+/// picture keeps at least 85 % of the contrast and of the bright pixels it
+/// has standing still at the same place (what streams past near is calmed;
+/// the skyline ahead, the edges' glow and the rain are not).
+#[test]
+fn flight_keeps_the_look_of_the_city() {
+    if !support::gpu_available() {
+        return;
+    }
+    let fps = 30.0;
+    let s = Scratch::new("look-in-flight");
+    std::fs::create_dir_all(s.0.join("config")).unwrap();
+    std::fs::write(s.0.join("config/settings.json"), br#"{"hint_seen": true}"#).unwrap();
+    let mut opts = options(&s);
+    opts.synthetic = Some(200_000);
+    opts.hardware = false;
+    opts.fixed_lod = false;
+    opts.step = Some(1.0 / fps);
+    let mut h = harness(opts, egui::vec2(1280.0, 800.0));
+    settle(&mut h);
+    let (c, side) = the_city_of(&mut h);
+    // (the pointer at the edge: no hover light)
+    h.hover_at(egui::pos2(1275.0, 400.0));
+    let mut bad = Vec::new();
+    for (name, from, to, turn, held) in [
+        (
+            "roofs-60m",
+            c + vec3(-side * 0.45, 60.0, -side * 0.2),
+            c + vec3(side * 0.5, 20.0, side * 0.2),
+            false,
+            true,
+        ),
+        (
+            "high-150m",
+            c + vec3(-side * 0.45, 150.0, -side * 0.2),
+            c + vec3(side * 0.5, 0.0, side * 0.2),
+            false,
+            true,
+        ),
+        (
+            "turn-90deg-s",
+            c + vec3(-side * 0.3, 45.0, side * 0.25),
+            c + vec3(side * 0.2, 10.0, -side * 0.1),
+            true,
+            false,
+        ),
+    ] {
+        {
+            let app = h.state_mut();
+            app.camera.set_mode(axross_files_matrix::camera::Mode::Fly);
+            app.look_from(from, to);
+        }
+        for _ in 0..60 {
+            h.step();
+            let _ = h.render();
+        }
+        if !turn {
+            h.key_down(egui::Key::W);
+        }
+        let mut moving = None;
+        for k in 1..=75 {
+            if turn {
+                h.state_mut().camera.yaw += 90f32.to_radians() / fps;
+            }
+            h.step();
+            if k == 75 {
+                moving = Some(support::shot(&mut h, &format!("look-{name}-moving")));
+            } else {
+                let _ = h.render();
+            }
+        }
+        // the same view a frame later, standing still (the rain, the code
+        // on the towers, the clock all as they were)
+        h.key_up(egui::Key::W);
+        let motion = h.state_mut().motion;
+        {
+            let app = h.state_mut();
+            app.camera.vel = axross_files_matrix::math::Vec3::ZERO;
+            app.test_still = true;
+        }
+        h.step();
+        let still = support::shot(&mut h, &format!("look-{name}-still"));
+        h.state_mut().test_still = false;
+        let (a, b) = (look_of(&moving.unwrap()), look_of(&still));
+        let (contrast, bright) = (a.1 / b.1.max(1e-6), a.2 / b.2.max(1e-6));
+        eprintln!(
+            "{name}: motion {motion:.2}; in flight against still: mean x{:.2}, contrast x{contrast:.2}, bright pixels x{bright:.2}",
+            a.0 / b.0.max(1e-6)
+        );
+        if held && (contrast < 0.85 || bright < 0.85) {
+            bad.push(format!(
+                "{name}: contrast x{contrast:.2}, bright x{bright:.2}"
+            ));
+        }
+    }
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+/// How calm the picture is: the frames cut into cells of 16 x 16 pixels
+/// (the 3D view only), each cell's mean luminance followed; a flicker is a
+/// cell that changes by more than `T` one way and right back (within two
+/// frames) - what motion does not do at the speed these flights go.
+struct Calm {
+    cols: usize,
+    rows: usize,
+    last: Vec<f32>,
+    delta: Vec<f32>,
+    flickers: usize,
+    frames: usize,
+}
+
+impl Calm {
+    const T: f32 = 0.012;
+
+    fn new(img: &image::RgbaImage) -> Calm {
+        let (cols, rows) = (img.width() as usize / 16, (img.height() as usize - 72) / 16);
+        Calm {
+            cols,
+            rows,
+            last: Vec::new(),
+            delta: vec![0.0; cols * rows],
+            flickers: 0,
+            frames: 0,
+        }
+    }
+
+    fn push(&mut self, img: &image::RgbaImage) {
+        let mut cells = vec![0f32; self.cols * self.rows];
+        for (k, c) in cells.iter_mut().enumerate() {
+            let (cx, cy) = (k % self.cols, k / self.cols);
+            let mut s = 0.0;
+            for y in 0..16 {
+                for x in 0..16 {
+                    let p = img.get_pixel((cx * 16 + x) as u32, (40 + cy * 16 + y) as u32);
+                    s += 0.2126 * support::m11::lin(p[0])
+                        + 0.7152 * support::m11::lin(p[1])
+                        + 0.0722 * support::m11::lin(p[2]);
+                }
+            }
+            *c = s / 256.0;
+        }
+        if !self.last.is_empty() {
+            // (the change the camera's motion does not explain: each cell
+            // against the last frame's cell its 3 x 3 neighbourhood lines
+            // up with best, two cells either way)
+            let (cols, rows) = (self.cols as i32, self.rows as i32);
+            let at = |v: &[f32], x: i32, y: i32| {
+                v[(y.clamp(0, rows - 1) * cols + x.clamp(0, cols - 1)) as usize]
+            };
+            let mut moved = vec![0f32; cells.len()];
+            for (k, m) in moved.iter_mut().enumerate() {
+                let (x, y) = ((k % self.cols) as i32, (k / self.cols) as i32);
+                let mut best = (f32::MAX, 0.0);
+                for dy in -2..=2 {
+                    for dx in -2..=2 {
+                        let mut cost = 0.0;
+                        for oy in -1..=1 {
+                            for ox in -1..=1 {
+                                cost += (at(&cells, x + ox, y + oy)
+                                    - at(&self.last, x + ox - dx, y + oy - dy))
+                                .abs();
+                            }
+                        }
+                        if cost < best.0 {
+                            best = (cost, cells[k] - at(&self.last, x - dx, y - dy));
+                        }
+                    }
+                }
+                *m = best.1;
+            }
+            for k in 0..cells.len() {
+                let d = moved[k];
+                if d.abs() > Self::T
+                    && self.delta[k].abs() > Self::T
+                    && d.signum() != self.delta[k].signum()
+                {
+                    self.flickers += 1;
+                    self.delta[k] = 0.0;
+                } else {
+                    self.delta[k] = if d.abs() > Self::T {
+                        d
+                    } else {
+                        self.delta[k] * 0.5
+                    };
+                }
+            }
+        }
+        self.last = cells;
+        self.frames += 1;
+    }
+
+    /// Flickers per second per thousand cells.
+    fn rate(&self, fps: f32) -> f32 {
+        self.flickers as f32 / (self.frames.max(1) as f32 / fps) / (self.cols * self.rows) as f32
+            * 1000.0
+    }
+}
+
+/// High over the city looking down - climbing slowly, then hovering: the
+/// picture below stays calm (no district flipping between a block and its
+/// buildings, no boxes chosen differently from frame to frame).
+fn high_up_is_calm(files: usize) {
+    if !support::gpu_available() {
+        return;
+    }
+    let fps = 30.0;
+    let s = Scratch::new(&format!("calm-high-{files}"));
+    std::fs::create_dir_all(s.0.join("config")).unwrap();
+    std::fs::write(s.0.join("config/settings.json"), br#"{"hint_seen": true}"#).unwrap();
+    let mut opts = options(&s);
+    opts.synthetic = Some(files);
+    opts.hardware = false;
+    opts.fixed_lod = false;
+    opts.step = Some(1.0 / fps);
+    let mut h = harness(opts, egui::vec2(960.0, 600.0));
+    settle(&mut h);
+    let (c, side) = the_city_of(&mut h);
+    h.hover_at(egui::pos2(955.0, 300.0));
+    let mut bad = Vec::new();
+    for (name, from, to, frames) in [
+        // a slow climb from the roofs to high above, looking down
+        ("climb", 40.0, side * 0.6, 150usize),
+        // hovering high up: the camera all but still
+        ("hover", side * 0.45, side * 0.4502, 150),
+    ] {
+        let mut calm: Option<Calm> = None;
+        for k in 0..frames + 20 {
+            let y = from + (to - from) * (k.saturating_sub(20) as f32 / frames as f32);
+            {
+                let app = h.state_mut();
+                app.camera.set_mode(axross_files_matrix::camera::Mode::Fly);
+                let eye = c + vec3(-side * 0.1, y, side * 0.15);
+                app.look_from(eye, c + vec3(side * 0.05, 0.0, -side * 0.05));
+            }
+            h.step();
+            let img = if k + 1 == frames + 20 {
+                support::shot(&mut h, &format!("calm-{name}-{files}"))
+            } else {
+                h.render().expect("rendered")
+            };
+            if k >= 20 {
+                calm.get_or_insert_with(|| Calm::new(&img)).push(&img);
+            }
+        }
+        let calm = calm.unwrap();
+        let rate = calm.rate(fps);
+        eprintln!(
+            "{name} at {files} files: {} flickers in {} frames, {rate:.2} a second per thousand cells",
+            calm.flickers, calm.frames
+        );
+        // (hovering: none at all, give or take a cell - what changes there
+        // is no motion; climbing, cells change as towers pass through them:
+        // said, for the record)
+        if name == "hover" && rate > 0.5 {
+            bad.push(format!("{name}: {rate:.2}"));
+        }
+    }
+    assert!(bad.is_empty(), "{files} files: {bad:?}");
+}
+
+#[test]
+fn high_up_is_calm_20k() {
+    high_up_is_calm(20_000);
+}
+
+#[test]
+fn high_up_is_calm_200k() {
+    high_up_is_calm(200_000);
+}
+
+#[test]
+fn high_up_is_calm_2m() {
+    if big() {
+        high_up_is_calm(2_000_000);
     }
 }

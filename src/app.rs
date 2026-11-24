@@ -152,7 +152,7 @@ enum Bg {
     Axross(Axross, Option<settings::AxrossProbe>),
     OpenChecked(Box<OpenCheck>),
     /// A folder to add, made whole and looked at (or why not).
-    SourceChecked(Result<PathBuf, String>),
+    SourceChecked(Result<CheckedSource, String>),
     /// The walk cache's size, measured again (Settings shows it).
     CacheUsage((u64, usize)),
     /// The file looked at again right before it is opened: still the one
@@ -310,8 +310,128 @@ pub fn view_motion(
     before + (now - before) * (1.0 - (-dt / tau).exp())
 }
 
+/// How the view moves (for the city's shader to calm what streams past):
+/// the eye's velocity (m/s) and how fast the view turns (radians a
+/// second), from the camera `last` frame and now, `dt` seconds apart;
+/// eased like [`view_motion`] (a quarter of a second up, half a second
+/// down), and a jump - a teleport, a cut - is no motion.
+pub fn view_flow(
+    before: [f32; 4],
+    last: Option<(Vec3, f32, f32)>,
+    cam: &crate::camera::Camera,
+    dt: f32,
+    cut: bool,
+) -> [f32; 4] {
+    let Some((pos, yaw, pitch)) = last else {
+        return [0.0; 4];
+    };
+    if cut || dt <= 0.0 {
+        return before;
+    }
+    let turn = crate::camera::wrap_angle(cam.yaw - yaw).abs() + (cam.pitch - pitch).abs();
+    let moved = cam.pos - pos;
+    // (faster than 2 km/s, or a turn of more than a radian in a frame: a
+    // jump, not a flight)
+    if moved.length() / dt > 2000.0 || turn > 1.0 {
+        return before;
+    }
+    let now = [moved.x / dt, moved.y / dt, moved.z / dt, turn / dt];
+    let speed = |f: &[f32; 4]| vec3(f[0], f[1], f[2]).length() * 0.01 + f[3];
+    let tau = if speed(&now) >= speed(&before) {
+        0.25
+    } else {
+        0.5
+    };
+    let k = 1.0 - (-dt / tau).exp();
+    let mut out = before;
+    for (o, n) in out.iter_mut().zip(now) {
+        *o += (n - *o) * k;
+    }
+    out
+}
+
+/// A folder for Sources, looked at: made whole (links and `..` resolved),
+/// and the local islands' folders made whole too (`islands`: as given,
+/// as they are).
+#[derive(Debug)]
+pub struct CheckedSource {
+    root: PathBuf,
+    islands: Vec<(PathBuf, PathBuf)>,
+}
+
+/// Looks at a folder for Sources (on a thread: a dead mount holds only
+/// it): a folder that is there - no file, nothing missing - made whole;
+/// the islands' `roots` made whole each within a second (one that does
+/// not answer is taken as given).
+pub fn check_source(path: &std::path::Path, roots: Vec<PathBuf>) -> Result<CheckedSource, String> {
+    let root = match std::fs::canonicalize(path) {
+        Ok(p) if p.is_dir() => p,
+        Ok(p) => {
+            return Err(format!("{}: no folder (a file is no island)", p.display()));
+        }
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let n = roots.len();
+    for r in roots {
+        let tx = tx.clone();
+        let _ = std::thread::Builder::new()
+            .name("afm-source-check".into())
+            .spawn(move || {
+                let real = std::fs::canonicalize(&r).unwrap_or_else(|_| r.clone());
+                let _ = tx.send((r, real));
+            });
+    }
+    let until = Instant::now() + Duration::from_secs(1);
+    let mut islands = Vec::new();
+    while islands.len() < n {
+        match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(pair) => islands.push(pair),
+            Err(_) => break,
+        }
+    }
+    Ok(CheckedSource { root, islands })
+}
+
+/// A row of the Teleport menu the keyboard can take.
+#[derive(Clone, Debug)]
+enum TpGo {
+    System(String),
+    Place(usize, NodeId),
+    Spot(usize),
+    /// (the search's hit at this index)
+    Hit(usize),
+}
+
 /// How often an ended server is started again by itself.
 pub const SERVER_RESTARTS: u32 = 5;
+
+/// How long a server must have run for its ending to start the count of
+/// restarts afresh.
+pub const SERVER_STEADY: Duration = Duration::from_secs(60);
+
+/// After axross's server ended, having run for `lived` (if it came up):
+/// the count of starts again in a row, and how long before the next (none:
+/// given up). A server that ran a minute starts the count afresh.
+pub fn next_restart(count: u32, lived: Option<Duration>) -> (u32, Option<Duration>) {
+    let count = if lived.is_some_and(|l| l >= SERVER_STEADY) {
+        1
+    } else {
+        count + 1
+    };
+    (
+        count,
+        (count <= SERVER_RESTARTS).then(|| server_backoff(count)),
+    )
+}
+
+/// What is said of a server that ended again after `n` starts again.
+pub fn gave_up_server(n: u32) -> String {
+    format!(
+        "axross's server ended again and again - started {n} times, each ending within a \
+         minute; not started again (\"try again\" here when it is fixed)"
+    )
+}
 
 /// How long before the `n`th start again (1 first): 2, 4, 8 ... 60 s.
 pub fn server_backoff(n: u32) -> Duration {
@@ -612,6 +732,12 @@ pub struct App {
     pub last_frame_instances: usize,
     /// The tests' flashing signal (0..1 over the picture; 0 in use).
     pub test_signal: f32,
+    /// Which of the tests' pictures flashes, and its two sizes (0: the
+    /// whole picture; see post.wgsl's test_picture).
+    pub test_pattern: [f32; 3],
+    /// The tests' "the same view standing still": the view's motion taken
+    /// as none (false in use).
+    pub test_still: bool,
     /// The window's size (kept for the next start).
     window_size: Option<[f32; 2]>,
     /// The start's thread has not answered yet.
@@ -633,6 +759,16 @@ pub struct App {
     /// How fast the view moves (0 still .. 1 fast; eased), and where the
     /// camera was the frame before.
     pub motion: f32,
+    /// How the view moves: the eye's velocity and its turn ([`view_flow`]).
+    pub flow: [f32; 4],
+    /// The level of detail's knob the budget of boxes ended with last.
+    budget_collapse: f32,
+    /// Ctrl held alone since (the window's clock), and whether another key
+    /// went with it while held.
+    ctrl_since: Option<f32>,
+    ctrl_used: bool,
+    /// Pixels a point.
+    ppp: f32,
     last_cam: Option<(Vec3, f32, f32)>,
     /// How long the movement keys have moved nothing, and whether that
     /// was said.
@@ -667,6 +803,16 @@ pub struct App {
     systems_version: u64,
     /// The Teleport menu's filter (across systems, islands, spots, hits).
     pub teleport_filter: String,
+    /// The Teleport menu by keyboard: the row the arrows are on (None: the
+    /// filter; Enter takes the first row), the rows of the last frame,
+    /// Enter pressed, the cursor moved this frame, the filter's id.
+    pub tp_cursor: Option<usize>,
+    tp_rows: usize,
+    tp_enter: bool,
+    tp_moved: bool,
+    tp_filter_id: Option<egui::Id>,
+    tp_go: Vec<TpGo>,
+    tp_taken: Option<TpGo>,
     /// The systems being opened or opened, by profile name.
     pub live: std::collections::HashMap<String, crate::systems::Live>,
     /// The systems' list as last known from a server that ended (shown,
@@ -675,6 +821,12 @@ pub struct App {
     stale_systems: Option<mcp::Systems>,
     server_restarts: u32,
     server_restart_at: Option<Instant>,
+    /// When the server last came up (its restarts are counted afresh
+    /// once it has run a minute).
+    server_up_at: Option<Instant>,
+    /// The systems that were open when the server ended: opened again
+    /// when it is back.
+    reopen: Vec<String>,
     attempts: u64,
     /// A flight waiting for its target.
     pub pending_fly: Option<PendingFly>,
@@ -810,6 +962,8 @@ impl App {
             view_rect: Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0)),
             last_frame_instances: 0,
             test_signal: 0.0,
+            test_pattern: [0.0; 3],
+            test_still: false,
             window_size: None,
             starting: false,
             axross: Axross::Looking,
@@ -820,6 +974,11 @@ impl App {
             frame_on: None,
             view_aspect: 1.6,
             motion: 0.0,
+            flow: [0.0; 4],
+            budget_collapse: 0.0,
+            ctrl_since: None,
+            ctrl_used: false,
+            ppp: 1.0,
             last_cam: None,
             stuck_for: 0.0,
             stuck_said: false,
@@ -837,10 +996,19 @@ impl App {
             tp_districts: std::collections::HashMap::new(),
             systems_version: 0,
             teleport_filter: String::new(),
+            tp_cursor: None,
+            tp_rows: 0,
+            tp_enter: false,
+            tp_moved: false,
+            tp_filter_id: None,
+            tp_go: Vec::new(),
+            tp_taken: None,
             live: std::collections::HashMap::new(),
             stale_systems: None,
             server_restarts: 0,
             server_restart_at: None,
+            server_up_at: None,
+            reopen: Vec::new(),
             attempts: 0,
             pending_fly: None,
             axross_manager: false,
@@ -1105,20 +1273,35 @@ impl App {
             && !client.is_alive()
         {
             self.stale_systems = systems.as_ref().ok().cloned();
-            self.mcp = McpState::Failed("axross's server ended".into());
             self.systems_version += 1;
-            for l in self.live.values_mut() {
+            for (name, l) in self.live.iter_mut() {
                 if matches!(
                     l.state,
                     SysState::Connecting | SysState::Open | SysState::Walking
                 ) {
                     l.state = SysState::Failed("axross's server ended".into());
                     l.since = None;
+                    // (opened again with the server)
+                    if !self.reopen.contains(name) {
+                        self.reopen.push(name.clone());
+                    }
                 }
             }
-            self.server_restarts += 1;
-            self.server_restart_at = Some(Instant::now() + server_backoff(self.server_restarts));
-            self.toast("axross's server ended: it is started again in a moment".into());
+            // (a server that ran a while before it ended starts the count
+            // afresh; one that keeps ending soon after its start is
+            // started a few times, ever later, and then left)
+            let lived = self.server_up_at.take().map(|at| at.elapsed());
+            let (count, wait) = next_restart(self.server_restarts, lived);
+            self.server_restarts = count;
+            if let Some(wait) = wait {
+                self.mcp = McpState::Failed("axross's server ended".into());
+                self.server_restart_at = Some(Instant::now() + wait);
+                self.toast("axross's server ended: it is started again in a moment".into());
+            } else {
+                self.mcp = McpState::Failed(gave_up_server(self.server_restarts - 1));
+                self.server_restart_at = None;
+                self.toast("axross's server keeps ending: not started again (Sources)".into());
+            }
         }
         if let Some(at) = self.server_restart_at
             && Instant::now() >= at
@@ -1129,6 +1312,14 @@ impl App {
                 self.connect_mcp();
             }
         }
+    }
+
+    /// Sources' "try again": axross's server started now, its count of
+    /// restarts afresh.
+    pub fn try_again_mcp(&mut self) {
+        self.server_restarts = 0;
+        self.server_restart_at = None;
+        self.connect_mcp();
     }
 
     fn connect_mcp(&mut self) {
@@ -1421,6 +1612,11 @@ impl App {
         let attempt = self.attempts;
         {
             let isl = &mut self.islands[i];
+            // (the server's connection now: one that ended and was started
+            // again since the island stood is not the island's any more)
+            if let IslandSource::Mcp { client: c, .. } = &mut isl.source {
+                *c = client.clone();
+            }
             // (a walk that runs is ended: the new connect starts it again)
             isl.walker = None;
             isl.status = walk::Status::default();
@@ -1587,7 +1783,9 @@ impl App {
         self.toast(format!("{title}: walk stopped"));
     }
 
-    /// Adds a folder as an island and walks it (Sources). Err: why not.
+    /// Adds a folder as an island and walks it (Sources) - looked at
+    /// first (a second at most: a dead mount is said, not waited for).
+    /// Err: why not.
     pub fn add_source(&mut self, root: PathBuf) -> Result<usize, String> {
         if !root.is_absolute() {
             return Err(format!(
@@ -1595,12 +1793,46 @@ impl App {
                 root.display()
             ));
         }
+        let roots = self.local_roots();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = std::thread::Builder::new()
+            .name("afm-source-check".into())
+            .spawn(move || {
+                let _ = tx.send(check_source(&root, roots));
+            });
+        let checked = rx
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap_or_else(|_| Err("no answer from the disk within a second".into()))?;
+        self.add_checked_source(checked)
+    }
+
+    /// The local islands' folders (to be made whole off the window's
+    /// thread: see [`check_source`]).
+    fn local_roots(&self) -> Vec<PathBuf> {
+        self.islands
+            .iter()
+            .filter_map(|isl| match &isl.source {
+                IslandSource::Local { root, .. } => Some(root.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Adds a folder [`check_source`] looked at.
+    fn add_checked_source(&mut self, checked: CheckedSource) -> Result<usize, String> {
+        let CheckedSource { root, islands } = checked;
         // one island per folder: not the same again, not one inside
-        // another (its files counted twice), nor one holding another
+        // another (its files counted twice), nor one holding another - by
+        // the folders made whole (a link to an island's folder is that
+        // island)
         for isl in &self.islands {
-            let IslandSource::Local { root: r, .. } = &isl.source else {
+            let IslandSource::Local { root: given, .. } = &isl.source else {
                 continue;
             };
+            let r = islands
+                .iter()
+                .find(|(g, _)| g == given)
+                .map_or(given, |(_, real)| real);
             if *r == root {
                 return Err(format!("{} is an island already", root.display()));
             }
@@ -1651,17 +1883,13 @@ impl App {
             self.toast(format!("{text}: give the whole path (from / or ~)"));
             return;
         }
+        let roots = self.local_roots();
         let tx = self.bg_tx.clone();
         let wake = self.wake.clone();
         let _ = std::thread::Builder::new()
             .name("afm-source-check".into())
             .spawn(move || {
-                let r = match std::fs::canonicalize(&path) {
-                    Ok(p) if p.is_dir() => Ok(p),
-                    Ok(p) => Err(format!("{}: no folder (a file is no island)", p.display())),
-                    Err(e) => Err(format!("{}: {e}", path.display())),
-                };
-                let _ = tx.send(Bg::SourceChecked(r));
+                let _ = tx.send(Bg::SourceChecked(check_source(&path, roots)));
                 wake();
             });
     }
@@ -1841,6 +2069,28 @@ impl App {
             if let IslandSource::Mcp { client, .. } = &isl.source {
                 client.shutdown();
             }
+        }
+    }
+
+    /// Gives every island of axross's server `client` (a server started
+    /// again); the islands of its backends (not of a system's connect)
+    /// are read again through it.
+    fn give_islands(&mut self, client: &Arc<Client>) {
+        let mut walk_again = Vec::new();
+        for (i, isl) in self.islands.iter_mut().enumerate() {
+            if let IslandSource::Mcp {
+                client: c, backend, ..
+            } = &mut isl.source
+                && !Arc::ptr_eq(c, client)
+            {
+                *c = client.clone();
+                if backend.profile.is_none() {
+                    walk_again.push(i);
+                }
+            }
+        }
+        for i in walk_again {
+            self.start_walk(i, &[]);
         }
     }
 
@@ -2079,20 +2329,36 @@ impl App {
             match bg {
                 Bg::Mcp(Ok((client, label, command, backends, systems))) => {
                     self.systems_version += 1;
-                    self.stale_systems = None;
-                    self.server_restarts = 0;
+                    let again = self.stale_systems.take().is_some();
                     self.server_restart_at = None;
+                    self.server_up_at = Some(Instant::now());
                     self.mcp = McpState::Connected {
                         label,
                         command,
                         client: client.clone(),
                         systems,
                     };
+                    // (a server started again: every island of the old one
+                    // takes the new connection - the backends' islands
+                    // are read again, the systems that were open are
+                    // opened again)
+                    self.give_islands(&client);
                     self.add_backends(&client, backends);
+                    let reopen = std::mem::take(&mut self.reopen);
+                    if again {
+                        for name in &reopen {
+                            if let Some(i) = self.system_island(name) {
+                                self.open_system(name, Some(i));
+                            }
+                        }
+                    }
                     // the systems opened at the start (on their own: a hung
                     // host holds nothing else)
                     for name in self.settings.mcp.open_profiles.clone() {
-                        self.open_system(&name, None);
+                        if !(again && reopen.contains(&name)) && self.system_island(&name).is_none()
+                        {
+                            self.open_system(&name, None);
+                        }
                     }
                 }
                 Bg::SystemOpened {
@@ -2123,10 +2389,15 @@ impl App {
                 Bg::Mcp(Err(Some(e))) => {
                     self.mcp = McpState::Failed(e);
                     if self.stale_systems.is_some() {
-                        // (a start again after the server ended: once more, later)
+                        // (a start again after the server ended: once more,
+                        // later - a few times)
                         self.server_restarts += 1;
-                        self.server_restart_at =
-                            Some(Instant::now() + server_backoff(self.server_restarts));
+                        if self.server_restarts <= SERVER_RESTARTS {
+                            self.server_restart_at =
+                                Some(Instant::now() + server_backoff(self.server_restarts));
+                        } else {
+                            self.mcp = McpState::Failed(gave_up_server(self.server_restarts - 1));
+                        }
                     }
                 }
                 Bg::Preview(island, node, p) => {
@@ -2151,7 +2422,7 @@ impl App {
                     }
                 }
                 Bg::CacheUsage(usage) => self.cache_usage = Some(usage),
-                Bg::SourceChecked(r) => match r.and_then(|p| self.add_source(p)) {
+                Bg::SourceChecked(r) => match r.and_then(|c| self.add_checked_source(c)) {
                     Ok(_) => self.add_source_text.clear(),
                     Err(e) => self.toast(e),
                 },
@@ -2530,9 +2801,27 @@ impl App {
                 .filter_map(|(k, i)| shown(i).map(|s| (k, i.id, s)))
                 .max_by(|a, b| a.2.0.total_cmp(&b.2.0)),
         };
-        let Some((k, id, (side, at))) = best else {
+        let Some((k, id, (mut side, at))) = best else {
             return;
         };
+        // (several local folders - given together, or kept in Sources -
+        // are framed together in the first view: none of them cut off at
+        // the window's edge)
+        let locals: Option<Aabb> = if self.frame_on.is_none() {
+            let boxes: Vec<Aabb> = self
+                .islands
+                .iter()
+                .filter(|i| matches!(i.source, IslandSource::Local { .. }) && i.hw.is_none())
+                .filter(|i| shown(i).is_some())
+                .filter_map(|i| i.city.as_ref().map(|c| c.aabb()))
+                .collect();
+            (boxes.len() > 1).then(|| boxes.into_iter().reduce(|a, b| a.union(b)).expect("two"))
+        } else {
+            None
+        };
+        if let Some(b) = locals {
+            side = (b.max.x - b.min.x).max(b.max.z - b.min.z);
+        }
         // (again when it grew or shrank by a sixth, or moved - a growing
         // system's island makes room in its ring)
         let again = match self.framed {
@@ -2560,6 +2849,8 @@ impl App {
             .fold(0.0f32, f32::max);
         let (pos, target) = if self.frame_on.is_none() && side < machine {
             self.box_view(self.world_box().expect("a city"))
+        } else if let Some(b) = locals {
+            self.box_view(b)
         } else {
             self.island_view(k)
         };
@@ -2713,7 +3004,8 @@ impl App {
         render::Raise {
             look: self.far_look(),
             lens: 2.0 * (self.camera.fov_y * 0.5).tan(),
-            height: self.view_rect.height().max(1.0),
+            // (in pixels, as the shader has it)
+            height: (self.view_rect.height() * self.ppp).max(1.0),
             eye: self.camera.pos,
         }
     }
@@ -2759,10 +3051,49 @@ impl App {
     /// What the pointer would pick at a point of the view (-1..1 each way,
     /// y up): as drawn, raised far roofs and widened far towers included.
     pub fn pick_ndc(&self, ndc: [f32; 2]) -> Option<(usize, NodeId)> {
-        let ray = self.camera.ray(ndc, self.view_aspect);
-        let cities = self.cities();
-        city::pick(&cities, &ray, &self.raise())
+        let r = self.view_rect;
+        let px = [2.0 / r.width().max(1.0), 2.0 / r.height().max(1.0)];
+        self.pick_near(ndc, px, self.view_aspect)
             .map(|h| (self.island_of_city(h.island).unwrap_or(0), h.node))
+    }
+
+    /// The 3D view's place in the window (points).
+    pub fn view_rect(&self) -> Rect {
+        self.view_rect
+    }
+
+    /// What is drawn at a point of the view (`px`: a point's size there):
+    /// what the ray meets - or, when it meets nothing, what lies within
+    /// two points of it (a far tower two pixels wide, its lit edge or its
+    /// glow a pixel beside it: the pointer on its light names it).
+    fn pick_near(&self, ndc: [f32; 2], px: [f32; 2], aspect: f32) -> Option<city::Hit> {
+        let cities = self.cities();
+        let raise = self.raise();
+        let at = |dx: f32, dy: f32| {
+            let ray = self
+                .camera
+                .ray([ndc[0] + dx * px[0], ndc[1] + dy * px[1]], aspect);
+            city::pick(&cities, &ray, &raise)
+        };
+        if let Some(h) = at(0.0, 0.0) {
+            return Some(h);
+        }
+        // (nearest first: below - a tower's top is above its body - then
+        // aside, then above)
+        const AROUND: [(f32, f32); 8] = [
+            (0.0, -1.0),
+            (-1.0, 0.0),
+            (1.0, 0.0),
+            (0.0, -2.0),
+            (-2.0, -1.0),
+            (2.0, -1.0),
+            (0.0, 1.0),
+            (-2.0, 0.0),
+        ];
+        // (a thing standing up - a tower, a block - not the floor beyond)
+        AROUND
+            .iter()
+            .find_map(|&(dx, dy)| at(dx, dy).filter(|h| h.aabb.max.y - h.aabb.min.y > 2.0))
     }
 
     /// Where a world point is in the view (-1..1 each way, y up), if in
@@ -3063,6 +3394,7 @@ impl App {
             }
             self.seen = (self.world_version, key);
             let eye = self.camera.pos;
+            let moving = self.view_moving();
             let lod = city::Lod {
                 raise: self.raise(),
                 ..self.lod
@@ -3083,7 +3415,12 @@ impl App {
                 } else {
                     city::FRAME_BUDGET
                 };
-                city::select_within(
+                // (within the budget: from the knob the last frame ended
+                // with - eased back only while the view moves - so a view
+                // near the budget is not chosen two ways in turn)
+                let mut lod = lod;
+                lod.collapse = lod.collapse.max(self.budget_collapse);
+                let ended = city::select_within(
                     &mut cities,
                     eye,
                     &frustum,
@@ -3091,6 +3428,11 @@ impl App {
                     budget,
                     &mut self.frame_set,
                 );
+                self.budget_collapse = if ended.collapse.is_finite() {
+                    ended.collapse * if moving { 0.97 } else { 1.0 }
+                } else {
+                    self.budget_collapse
+                };
             }
             // unread folders near: asked for
             let want = std::mem::take(&mut self.frame_set.want);
@@ -3168,11 +3510,25 @@ impl App {
             sel_max: smax,
             viewport: [0.0; 4],
             params: [0.0, 1.35, 0.0, 0.0],
-            debug: [self.test_signal, 0.0, 0.0, 0.0],
+            debug: [
+                self.test_signal,
+                self.test_pattern[0],
+                self.test_pattern[1],
+                self.test_pattern[2],
+            ],
             look: self.far_look(),
             lens: [2.0 * (self.camera.fov_y * 0.5).tan(), self.motion, 0.0, 0.0],
+            flow: self.flow,
         };
         (frustum, g)
+    }
+
+    /// Whether the view moves now: a flight, a turn, a zoom - anything
+    /// faster than a metre a second or a degree a second (as eased in
+    /// [`view_flow`], so a stop counts as moving until it has settled).
+    pub fn view_moving(&self) -> bool {
+        let f = self.flow;
+        self.camera.flying() || vec3(f[0], f[1], f[2]).length() > 1.0 || f[3] > 1f32.to_radians()
     }
 
     /// The camera's input from egui this frame.
@@ -3181,29 +3537,40 @@ impl App {
         // (typing in a field: no flight; a button with the keyboard's
         // focus - Tab - takes nothing from it)
         let typing = ui.ctx().text_edit_focused() || self.modal_open();
-        let (keys, mods, scroll, delta, motion) = ui.input(|i| {
-            let k = |key| i.key_down(key);
+        // (the arrow keys are the Teleport menu's while it is open)
+        let arrows = !self.teleport_open;
+        // (Ctrl held alone moves down - from a sixth of a second on, and
+        // not once another key went with it while it was held: Ctrl+F,
+        // Ctrl+1 are shortcuts and move nothing)
+        let now = self.time();
+        let (ctrl, others) = ui.input(|i| {
             (
-                [
-                    k(Key::W) || k(Key::ArrowUp),
-                    k(Key::S) || k(Key::ArrowDown),
-                    k(Key::A) || k(Key::ArrowLeft),
-                    k(Key::D) || k(Key::ArrowRight),
-                    k(Key::E) || k(Key::PageUp),
-                    k(Key::Q) || k(Key::PageDown),
-                ],
+                i.modifiers.ctrl && !i.modifiers.alt,
+                !i.keys_down.is_empty(),
+            )
+        });
+        if !ctrl {
+            self.ctrl_since = None;
+            self.ctrl_used = false;
+        } else if others {
+            self.ctrl_used = true;
+        }
+        let ctrl_alone = ctrl && !others && !self.ctrl_used && {
+            let since = *self.ctrl_since.get_or_insert(now);
+            now - since >= 1.0 / 6.0
+        };
+        let (held, mods, scroll, delta, motion) = ui.input(|i| {
+            let shortcut = (i.modifiers.ctrl || i.modifiers.command) && !i.keys_down.is_empty();
+            (
+                (!shortcut).then(|| crate::keys::held(|k| i.key_down(k), ctrl_alone, arrows)),
                 i.modifiers,
                 i.smooth_scroll_delta.y,
                 i.pointer.delta(),
                 i.pointer.motion(),
             )
         });
-        if !typing && !mods.ctrl && !mods.command {
-            input.move_dir = [
-                (keys[3] as i32 - keys[2] as i32) as f32,
-                (keys[4] as i32 - keys[5] as i32) as f32,
-                (keys[0] as i32 - keys[1] as i32) as f32,
-            ];
+        if !typing && let Some(held) = held {
+            (input.move_dir, input.turn) = crate::keys::axes(held);
             input.boost = mods.shift;
         }
         if response.hovered() || self.captured {
@@ -3247,8 +3614,22 @@ impl App {
             }
             return;
         }
+        // Space moves the camera up: it never also presses a button that
+        // has the keyboard's focus (taken from the frame's events before
+        // any button sees them; held, it still moves - see camera_input)
+        ctx.input_mut(|i| {
+            i.events.retain(|e| {
+                !matches!(
+                    e,
+                    egui::Event::Key {
+                        key: Key::Space,
+                        ..
+                    }
+                )
+            })
+        });
         // a button or another widget with the keyboard's focus (Tab): the
-        // shortcuts still work; Enter and Space are its own, Esc lets go
+        // shortcuts still work; Enter is its own, Esc lets go
         let widget_focus = ctx.memory(|m| m.focused());
         if let Some(id) = widget_focus
             && ctx.input(|i| i.key_pressed(Key::Escape))
@@ -3740,6 +4121,14 @@ impl App {
                             answer = Some(None);
                         }
                     });
+                    // (what the keys do, said: Enter is the safe button's)
+                    ui.label(
+                        RichText::new(
+                            "Enter shows it in the file manager (nothing is opened); Esc cancels.",
+                        )
+                        .size(12.0)
+                        .color(t.muted),
+                    );
                 }
                 OpenAsk::Unlock { name } => {
                     ui.label(RichText::new(format!("{name} needs unlocking in axross")).strong().size(16.0));
@@ -3887,9 +4276,11 @@ impl App {
             .step
             .unwrap_or_else(|| self.last_frame.elapsed().as_secs_f32());
         self.last_frame = Instant::now();
+        self.ppp = ui.ctx().pixels_per_point();
         self.frames += 1;
         let input = self.camera_input(ui, &response);
         if input.move_dir != [0.0; 3]
+            || input.turn != 0.0
             || input.look != [0.0; 2]
             || input.orbit != [0.0; 2]
             || input.pan != [0.0; 2]
@@ -3911,7 +4302,7 @@ impl App {
                 if self.stuck_for > 0.4 && !self.stuck_said {
                     self.stuck_said = true;
                     self.toast(
-                        "A wall or the ground is in the way: turn, rise with E, or Home".into(),
+                        "A wall or the ground is in the way: turn (Q / E), rise with Space, or Home".into(),
                     );
                 }
             } else {
@@ -3925,19 +4316,30 @@ impl App {
         let clearance = {
             // (how near the nearest roofs and walls are: a flight along a
             // wall sweeps the picture as fast as one low over the ground)
+            // (a wall beside the eye: how far it is, 5, 10 or 15 m; else
+            // the height over the roofs around)
             let cities = self.cities();
             let p = self.camera.pos;
             let mut roof = 0f32;
+            let mut wall = f32::INFINITY;
             for d in [
-                vec3(15.0, 0.0, 0.0),
-                vec3(-15.0, 0.0, 0.0),
-                vec3(0.0, 0.0, 15.0),
-                vec3(0.0, 0.0, -15.0),
+                vec3(1.0, 0.0, 0.0),
+                vec3(-1.0, 0.0, 0.0),
+                vec3(0.0, 0.0, 1.0),
+                vec3(0.0, 0.0, -1.0),
             ] {
-                roof = roof.max(city::ceiling(&cities, p, p + d));
+                let top = city::ceiling(&cities, p, p + d * 15.0);
+                roof = roof.max(top);
+                if top >= p.y {
+                    let near = [5.0, 10.0]
+                        .into_iter()
+                        .find(|&r| city::ceiling(&cities, p, p + d * r) >= p.y)
+                        .unwrap_or(15.0);
+                    wall = wall.min(near);
+                }
             }
-            if roof >= p.y {
-                3.0
+            if wall.is_finite() {
+                wall
             } else {
                 (p.y - roof).max(3.0)
             }
@@ -3950,6 +4352,11 @@ impl App {
             dt,
             self.cut,
         );
+        self.flow = view_flow(self.flow, self.last_cam, &self.camera, dt, self.cut);
+        if self.test_still {
+            self.flow = [0.0; 4];
+            self.motion = 0.0;
+        }
         self.last_cam = Some((self.camera.pos, self.camera.yaw, self.camera.pitch));
         if let Some((p, y, pi)) = self.queued_teleport
             && self.time() - self.last_teleport >= TELEPORT_GAP
@@ -3961,6 +4368,17 @@ impl App {
             && self.time() - self.last_teleport >= TELEPORT_GAP
         {
             self.teleport_to(i, n);
+        }
+        {
+            // (whatever moved the eye this frame - a teleport after the
+            // camera's own step included: it is never drawn inside a
+            // building)
+            let cities = self.cities();
+            let solid = |p: Vec3| city::solid(&cities, p);
+            let mut cam = self.camera.clone();
+            if cam.lift_out(&solid) {
+                self.camera = cam;
+            }
         }
         let aspect = rect.width() / rect.height().max(1.0);
         if (aspect - self.view_aspect).abs() > 0.02 && self.auto_frame {
@@ -3999,9 +4417,8 @@ impl App {
                     (p.x - rect.left()) / rect.width() * 2.0 - 1.0,
                     1.0 - (p.y - rect.top()) / rect.height() * 2.0,
                 ];
-                let ray = self.camera.ray(ndc, aspect);
-                let cities = self.cities();
-                city::pick(&cities, &ray, &self.raise()).map(|h| Hit {
+                let px = [2.0 / rect.width().max(1.0), 2.0 / rect.height().max(1.0)];
+                self.pick_near(ndc, px, aspect).map(|h| Hit {
                     island: self.island_of_city(h.island).unwrap_or(0),
                     ..h
                 })
@@ -4041,6 +4458,9 @@ impl App {
             dt,
             msaa: self.settings.msaa,
             cut: std::mem::take(&mut self.cut),
+            moving: self.view_moving(),
+            bloom: true,
+            sky: true,
         });
         if self.has_gpu {
             ui.painter().add(render::callback(rect, frame));
@@ -4596,6 +5016,7 @@ impl App {
         // (gone with the first key that moves, and for a mouse user with the
         // first drag or wheel turn; T, / and Home too)
         let used = input.move_dir != [0.0; 3]
+            || input.turn != 0.0
             || input.look != [0.0; 2]
             || input.orbit != [0.0; 2]
             || input.pan != [0.0; 2]
@@ -4789,7 +5210,7 @@ impl App {
                     }
                     ui.separator();
                     let fly = self.camera.mode == Mode::Fly;
-                    if ui.selectable_label(fly, "Fly").on_hover_text("Free flight: WASD, Q/E, mouse look with the right button or M (F switches)").clicked() {
+                    if ui.selectable_label(fly, "Fly").on_hover_text("Free flight: WASD, Q/E turn, Space/C up/down, mouse look with the right button or M (F switches)").clicked() {
                         self.camera.set_mode(Mode::Fly);
                     }
                     if ui.selectable_label(!fly, "Orbit").on_hover_text("Orbit and map: drag to turn, Shift or the middle button to pan, wheel to zoom, click to fly there").clicked() {
@@ -5293,6 +5714,76 @@ impl App {
         (f.matched.len(), f.scanned >= s.hits.len())
     }
 
+    /// The Teleport menu's rows the keyboard goes through, as shown last
+    /// (the tests).
+    pub fn teleport_rows_go(&self) -> Vec<String> {
+        self.tp_go.iter().map(|r| format!("{r:?}")).collect()
+    }
+
+    /// The row Enter took last (the tests).
+    pub fn last_teleport_target(&self) -> Option<String> {
+        self.tp_taken.as_ref().map(|r| format!("{r:?}"))
+    }
+
+    /// The Teleport menu's keys (before the shortcuts): Down and Up move
+    /// through its rows, Tab from the filter to them (Shift+Tab back),
+    /// Enter takes the row - or the first one, from the filter.
+    fn teleport_keys(&mut self, ctx: &egui::Context) {
+        self.tp_moved = false;
+        if !self.teleport_open || self.modal_open() {
+            return;
+        }
+        let focused = ctx.memory(|m| m.focused());
+        let in_filter = focused.is_some() && focused == self.tp_filter_id;
+        // (a button of the menu's - or of another window - with the focus:
+        // its keys are its own)
+        if focused.is_some() && !in_filter {
+            return;
+        }
+        let rows = self.tp_rows;
+        let (down, up, tab, back, enter) = ctx.input_mut(|i| {
+            (
+                i.consume_key(egui::Modifiers::NONE, Key::ArrowDown),
+                i.consume_key(egui::Modifiers::NONE, Key::ArrowUp),
+                i.consume_key(egui::Modifiers::NONE, Key::Tab),
+                i.consume_key(egui::Modifiers::SHIFT, Key::Tab),
+                i.consume_key(egui::Modifiers::NONE, Key::Enter),
+            )
+        });
+        if down || up || tab || back {
+            // (the keys are the menu's: egui moves no focus with them -
+            // Tab would go to the bar above, an arrow to a button)
+            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+        }
+        let leave_filter = |ctx: &egui::Context| {
+            if let Some(id) = focused {
+                ctx.memory_mut(|m| m.surrender_focus(id));
+            }
+        };
+        if (down || tab) && rows > 0 {
+            self.tp_cursor = Some(match self.tp_cursor {
+                None => 0,
+                Some(k) => (k + 1).min(rows - 1),
+            });
+            self.tp_moved = true;
+            leave_filter(ctx);
+        }
+        if up || back {
+            match self.tp_cursor {
+                Some(0) | None => {
+                    // (back to the filter)
+                    self.tp_cursor = None;
+                    self.focus_filter = true;
+                }
+                Some(k) => self.tp_cursor = Some(k - 1),
+            }
+            self.tp_moved = true;
+        }
+        if enter && rows > 0 {
+            self.tp_enter = true;
+        }
+    }
+
     fn teleport_window(&mut self, ctx: &egui::Context) {
         if !self.teleport_open {
             return;
@@ -5306,6 +5797,24 @@ impl App {
         let mut sys_close: Option<String> = None;
         let mut filter = self.teleport_filter.clone();
         let focus_filter = std::mem::take(&mut self.focus_filter);
+        // (the rows Down, Up and Enter go through, in the order shown)
+        let mut rows_go: Vec<TpGo> = Vec::new();
+        let cursor = self.tp_cursor;
+        let moved = self.tp_moved;
+        let accent = self.theme.accent;
+        let mark = |ui: &Ui, rect: Rect, here: bool| {
+            if here {
+                ui.painter().rect_stroke(
+                    rect.expand(2.0),
+                    3.0,
+                    egui::Stroke::new(1.5, accent),
+                    egui::StrokeKind::Outside,
+                );
+                if moved {
+                    ui.scroll_to_rect(rect, None);
+                }
+            }
+        };
         let total_systems = self.system_profiles().len();
         let t = self.theme;
         let screen = ctx.content_rect();
@@ -5329,7 +5838,10 @@ impl App {
             .default_height((screen.height() - 120.0).clamp(200.0, 640.0).min(room))
             .max_height(screen.height() - below_bar - 40.0)
             .default_pos(egui::pos2(self.view_rect.left() + 8.0, below_bar))
-            .constrain_to(egui::Rect::from_min_max(egui::pos2(0.0, below_bar), screen.max))
+            .constrain_to(egui::Rect::from_min_max(
+                egui::pos2(0.0, below_bar),
+                screen.max,
+            ))
             .vscroll(true)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -5339,15 +5851,29 @@ impl App {
                             .hint_text("name, protocol, host, …")
                             .desired_width(ui.available_width() - 8.0),
                     );
+                    self.tp_filter_id = Some(field.id);
                     if focus_filter {
-                        // (T: typing goes into the filter at once)
+                        // (T: typing goes into the filter at once - over
+                        // what it held, selected)
                         field.request_focus();
+                        if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), field.id) {
+                            let all = egui::text::CCursorRange::two(
+                                egui::text::CCursor::new(0),
+                                egui::text::CCursor::new(filter.chars().count()),
+                            );
+                            state.cursor.set_char_range(Some(all));
+                            state.store(ui.ctx(), field.id);
+                        }
                     }
                 });
                 if let Ok(rows) = &systems {
                     ui.label(
                         RichText::new(if q.trim().is_empty() {
-                            count(total_systems as u64, "saved connection", "saved connections")
+                            count(
+                                total_systems as u64,
+                                "saved connection",
+                                "saved connections",
+                            )
                         } else {
                             format!("{} of {total_systems} saved connections match", rows.len())
                         })
@@ -5355,82 +5881,135 @@ impl App {
                         .size(12.0),
                     );
                 }
-                egui::CollapsingHeader::new(RichText::new("Systems (axross's connection manager)").strong())
-                    .id_salt("tp-systems")
-                    .default_open(true)
-                    .show(ui, |ui| match &systems {
-                        Err(e) => {
-                            ui.label(RichText::new(e).color(t.muted));
-                        }
-                        Ok(rows) if rows.is_empty() => {
-                            ui.label(RichText::new(if q.trim().is_empty() {
+                egui::CollapsingHeader::new(
+                    RichText::new("Systems (axross's connection manager)").strong(),
+                )
+                .id_salt("tp-systems")
+                .default_open(true)
+                .show(ui, |ui| match &systems {
+                    Err(e) => {
+                        ui.label(RichText::new(e).color(t.muted));
+                    }
+                    Ok(rows) if rows.is_empty() => {
+                        ui.label(
+                            RichText::new(if q.trim().is_empty() {
                                 "No saved connections in axross."
                             } else {
                                 "No saved connection matches the filter."
-                            }).color(t.muted));
+                            })
+                            .color(t.muted),
+                        );
+                    }
+                    Ok(rows) => {
+                        let row_h = 24.0;
+                        let base = rows_go.len();
+                        rows_go.extend(rows.iter().map(|r| TpGo::System(r.name.clone())));
+                        // (only the rows in sight are laid out; the
+                        // keyboard's row scrolled to)
+                        let mut area = egui::ScrollArea::vertical()
+                            .id_salt("tp-system-rows")
+                            .max_height((ui.available_height() * 0.6).max(row_h * 10.0))
+                            .auto_shrink([false, true]);
+                        if moved
+                            && let Some(k) = cursor
+                                .and_then(|c| c.checked_sub(base))
+                                .filter(|k| *k < rows.len())
+                        {
+                            area = area.vertical_scroll_offset((k as f32 - 3.0).max(0.0) * row_h);
                         }
-                        Ok(rows) => {
-                            let row_h = 24.0;
-                            // (only the rows in sight are laid out)
-                            egui::ScrollArea::vertical()
-                                .id_salt("tp-system-rows")
-                                .max_height((ui.available_height() * 0.6).max(row_h * 10.0))
-                                .auto_shrink([false, true])
-                                .show_rows(ui, row_h, rows.len(), |ui, range| {
-                                    for r in &rows[range] {
-                                        ui.horizontal(|ui| {
-                                            ui.set_height(row_h - 4.0);
-                                            match &r.state {
-                                                SysState::Connecting => {
-                                                    if ui.small_button("cancel").clicked() {
-                                                        sys_cancel = Some(r.name.clone());
-                                                    }
-                                                }
-                                                SysState::Failed(_) => {
-                                                    if ui.small_button("retry").clicked() {
-                                                        sys_go = Some(r.name.clone());
-                                                    }
-                                                }
-                                                SysState::NeedsSecret => {
-                                                    if ui.small_button("unlock").clicked() {
-                                                        sys_go = Some(r.name.clone());
-                                                    }
-                                                }
-                                                SysState::Unavailable(_) => {
-                                                    ui.add_enabled(false, egui::Button::new("go").small());
-                                                }
-                                                _ => {
-                                                    if ui.small_button("go").clicked() {
-                                                        sys_go = Some(r.name.clone());
-                                                    }
-                                                }
+                        area.show_rows(ui, row_h, rows.len(), |ui, range| {
+                            let first = range.start;
+                            for (n, r) in rows[range].iter().enumerate() {
+                                let here = cursor == Some(base + first + n);
+                                let row = ui.horizontal(|ui| {
+                                    ui.set_height(row_h - 4.0);
+                                    match &r.state {
+                                        SysState::Connecting => {
+                                            if ui.small_button("cancel").clicked() {
+                                                sys_cancel = Some(r.name.clone());
                                             }
-                                            if r.has_island
-                                                && !matches!(r.state, SysState::Connecting)
-                                                && ui.small_button("close").on_hover_text("Close it (frees one of the server's open systems)").clicked()
-                                            {
-                                                sys_close = Some(r.name.clone());
+                                        }
+                                        SysState::Failed(_) => {
+                                            if ui.small_button("retry").clicked() {
+                                                sys_go = Some(r.name.clone());
                                             }
-                                            ui.label(RichText::new(r.sign).monospace().color(r.color)).on_hover_text(r.family);
-                                            ui.add(egui::Label::new(RichText::new(&r.name).monospace().strong()).truncate());
-                                            if wide {
-                                                ui.add(egui::Label::new(RichText::new(&r.where_).color(t.muted).size(12.0)).truncate())
-                                                    .on_hover_text(&r.where_);
+                                        }
+                                        SysState::NeedsSecret => {
+                                            if ui.small_button("unlock").clicked() {
+                                                sys_go = Some(r.name.clone());
                                             }
-                                            let color = match r.state {
-                                                SysState::Failed(_) | SysState::Unavailable(_) | SysState::NeedsSecret => t.warn,
-                                                SysState::Open | SysState::Walking | SysState::Connecting => t.accent,
-                                                SysState::NotOpen => t.muted,
-                                            };
-                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                ui.add(egui::Label::new(RichText::new(&r.label).color(color)).truncate())
-                                                    .on_hover_text(format!("{}\n{}", r.where_, r.label));
-                                            });
-                                        });
+                                        }
+                                        SysState::Unavailable(_) => {
+                                            ui.add_enabled(false, egui::Button::new("go").small());
+                                        }
+                                        _ => {
+                                            if ui.small_button("go").clicked() {
+                                                sys_go = Some(r.name.clone());
+                                            }
+                                        }
                                     }
+                                    if r.has_island
+                                        && !matches!(r.state, SysState::Connecting)
+                                        && ui
+                                            .small_button("close")
+                                            .on_hover_text(
+                                                "Close it (frees one of the server's open systems)",
+                                            )
+                                            .clicked()
+                                    {
+                                        sys_close = Some(r.name.clone());
+                                    }
+                                    ui.label(RichText::new(r.sign).monospace().color(r.color))
+                                        .on_hover_text(r.family);
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&r.name).monospace().strong(),
+                                        )
+                                        .truncate(),
+                                    );
+                                    if wide {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&r.where_).color(t.muted).size(12.0),
+                                            )
+                                            .truncate(),
+                                        )
+                                        .on_hover_text(&r.where_);
+                                    }
+                                    let color = match r.state {
+                                        SysState::Failed(_)
+                                        | SysState::Unavailable(_)
+                                        | SysState::NeedsSecret => t.warn,
+                                        SysState::Open
+                                        | SysState::Walking
+                                        | SysState::Connecting => t.accent,
+                                        SysState::NotOpen => t.muted,
+                                    };
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&r.label).color(color),
+                                                )
+                                                .truncate(),
+                                            )
+                                            .on_hover_text(format!("{}\n{}", r.where_, r.label));
+                                        },
+                                    );
                                 });
-                        }
-                    });
+                                if here {
+                                    ui.painter().rect_stroke(
+                                        row.response.rect.expand(2.0),
+                                        3.0,
+                                        egui::Stroke::new(1.5, accent),
+                                        egui::StrokeKind::Outside,
+                                    );
+                                }
+                            }
+                        });
+                    }
+                });
                 egui::CollapsingHeader::new(RichText::new("Islands").strong())
                     .id_salt("tp-islands")
                     .default_open(true)
@@ -5446,67 +6025,102 @@ impl App {
                             } else {
                                 kids.iter()
                                     .copied()
-                                    .filter(|c| m(&[&display_name(&isl.tree.nodes[*c as usize].name, 200)]))
+                                    .filter(|c| {
+                                        m(&[&display_name(&isl.tree.nodes[*c as usize].name, 200)])
+                                    })
                                     .collect()
                             };
                             if !island_hit && kids.is_empty() {
                                 continue;
                             }
-                            ui.horizontal(|ui| {
+                            let here = cursor == Some(rows_go.len());
+                            rows_go.push(TpGo::Place(i, 0));
+                            let row = ui.horizontal(|ui| {
                                 if ui.button("go").clicked() {
                                     go = Some((i, 0));
                                 }
-                                ui.add(egui::Label::new(RichText::new(&isl.title).strong()).truncate());
+                                ui.add(
+                                    egui::Label::new(RichText::new(&isl.title).strong()).truncate(),
+                                );
                             });
-                            let show = |ui: &mut Ui, list: &[NodeId], go: &mut Option<(usize, NodeId)>| {
-                                for &c in list {
-                                    ui.horizontal(|ui| {
-                                        ui.add_space(18.0);
-                                        if ui.small_button("go").clicked() {
-                                            *go = Some((i, c));
-                                        }
-                                        let n = &isl.tree.nodes[c as usize];
-                                        let text = if isl.hw.is_some() {
-                                            display_name(&n.name, 40)
-                                        } else {
-                                            format!("{}/  {}", display_name(&n.name, 40), hw::human_bytes(n.total))
-                                        };
-                                        ui.add(egui::Label::new(RichText::new(text).color(t.muted)).truncate());
-                                    });
-                                }
-                            };
-                            show(ui, &kids[..kids.len().min(8)], &mut go);
+                            mark(ui, row.response.rect, here);
+                            let show =
+                                |ui: &mut Ui,
+                                 list: &[NodeId],
+                                 go: &mut Option<(usize, NodeId)>,
+                                 rows_go: &mut Vec<TpGo>| {
+                                    for &c in list {
+                                        let here = cursor == Some(rows_go.len());
+                                        rows_go.push(TpGo::Place(i, c));
+                                        let row = ui.horizontal(|ui| {
+                                            ui.add_space(18.0);
+                                            if ui.small_button("go").clicked() {
+                                                *go = Some((i, c));
+                                            }
+                                            let n = &isl.tree.nodes[c as usize];
+                                            let text = if isl.hw.is_some() {
+                                                display_name(&n.name, 40)
+                                            } else {
+                                                format!(
+                                                    "{}/  {}",
+                                                    display_name(&n.name, 40),
+                                                    hw::human_bytes(n.total)
+                                                )
+                                            };
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(text).color(t.muted),
+                                                )
+                                                .truncate(),
+                                            );
+                                        });
+                                        mark(ui, row.response.rect, here);
+                                    }
+                                };
+                            show(ui, &kids[..kids.len().min(8)], &mut go, &mut rows_go);
                             if kids.len() > 8 {
                                 egui::CollapsingHeader::new(format!("{} more", kids.len() - 8))
                                     .id_salt(("tp-more", isl.id))
-                                    .show(ui, |ui| show(ui, &kids[8..], &mut go));
+                                    .show(ui, |ui| show(ui, &kids[8..], &mut go, &mut rows_go));
                             }
                         }
                     });
-                egui::CollapsingHeader::new(RichText::new("Spots (1-9 jump, Ctrl+1-9 save)").strong())
-                    .id_salt("tp-spots")
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        for k in 0..9 {
-                            let s = self.settings.bookmarks.get(k).cloned().flatten();
-                            let label = s.as_ref().map_or("-".to_string(), |s| s.label.clone());
-                            if !q.trim().is_empty() && !m(&[&label]) {
-                                continue;
-                            }
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .add_enabled(s.is_some(), egui::Button::new(format!("{}", k + 1)).small())
-                                    .clicked()
-                                {
-                                    spot = Some(k + 1);
-                                }
-                                if ui.small_button("save here").clicked() {
-                                    save = Some(k + 1);
-                                }
-                                ui.add(egui::Label::new(RichText::new(label).color(t.muted)).truncate());
-                            });
+                egui::CollapsingHeader::new(
+                    RichText::new("Spots (1-9 jump, Ctrl+1-9 save)").strong(),
+                )
+                .id_salt("tp-spots")
+                .default_open(true)
+                .show(ui, |ui| {
+                    for k in 0..9 {
+                        let s = self.settings.bookmarks.get(k).cloned().flatten();
+                        let label = s.as_ref().map_or("-".to_string(), |s| s.label.clone());
+                        if !q.trim().is_empty() && !m(&[&label]) {
+                            continue;
                         }
-                    });
+                        let here = s.is_some() && cursor == Some(rows_go.len());
+                        if s.is_some() {
+                            rows_go.push(TpGo::Spot(k + 1));
+                        }
+                        let row = ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(
+                                    s.is_some(),
+                                    egui::Button::new(format!("{}", k + 1)).small(),
+                                )
+                                .clicked()
+                            {
+                                spot = Some(k + 1);
+                            }
+                            if ui.small_button("save here").clicked() {
+                                save = Some(k + 1);
+                            }
+                            ui.add(
+                                egui::Label::new(RichText::new(label).color(t.muted)).truncate(),
+                            );
+                        });
+                        mark(ui, row.response.rect, here);
+                    }
+                });
                 // the search hits: every one, only those in sight laid out
                 if let Some(s) = &self.search
                     && !s.hits.is_empty()
@@ -5515,41 +6129,103 @@ impl App {
                     let title = format!(
                         "Search hits ({hit_count}{}{})",
                         if filtered { " match the filter" } else { "" },
-                        if !s.done || !hits_done { ", still looking" } else { "" }
+                        if !s.done || !hits_done {
+                            ", still looking"
+                        } else {
+                            ""
+                        }
                     );
                     egui::CollapsingHeader::new(RichText::new(title).strong())
                         .id_salt("tp-hits")
                         .default_open(true)
                         .show(ui, |ui| {
                             let row_h = 22.0;
-                            egui::ScrollArea::vertical()
+                            let base = rows_go.len();
+                            rows_go.extend((0..hit_count).map(|k| {
+                                TpGo::Hit(if filtered {
+                                    self.tp_cache.hits.matched[k] as usize
+                                } else {
+                                    k
+                                })
+                            }));
+                            let mut area = egui::ScrollArea::vertical()
                                 .id_salt("tp-hit-list")
                                 .max_height(row_h * 12.0)
-                                .auto_shrink([false, true])
-                                .show_rows(ui, row_h, hit_count, |ui, range| {
-                                    for k in range {
-                                        let at = if filtered { self.tp_cache.hits.matched[k] as usize } else { k };
-                                        let Some(&(i, node)) = s.hits.get(at) else { continue };
-                                        let name = self
-                                            .islands
-                                            .get(i)
-                                            .and_then(|isl| isl.tree.get(node))
-                                            .map(|x| display_name(&x.name, 60))
-                                            .unwrap_or_default();
-                                        ui.horizontal(|ui| {
-                                            ui.set_height(row_h - 4.0);
-                                            if ui.small_button("go").clicked() {
-                                                go = Some((i, node));
-                                            }
-                                            ui.add(egui::Label::new(RichText::new(name).monospace()).truncate());
-                                        });
+                                .auto_shrink([false, true]);
+                            if moved
+                                && let Some(k) = cursor
+                                    .and_then(|c| c.checked_sub(base))
+                                    .filter(|k| *k < hit_count)
+                            {
+                                area =
+                                    area.vertical_scroll_offset((k as f32 - 3.0).max(0.0) * row_h);
+                            }
+                            area.show_rows(ui, row_h, hit_count, |ui, range| {
+                                for k in range {
+                                    let here = cursor == Some(base + k);
+                                    let at = if filtered {
+                                        self.tp_cache.hits.matched[k] as usize
+                                    } else {
+                                        k
+                                    };
+                                    let Some(&(i, node)) = s.hits.get(at) else {
+                                        continue;
+                                    };
+                                    let name = self
+                                        .islands
+                                        .get(i)
+                                        .and_then(|isl| isl.tree.get(node))
+                                        .map(|x| display_name(&x.name, 60))
+                                        .unwrap_or_default();
+                                    let row = ui.horizontal(|ui| {
+                                        ui.set_height(row_h - 4.0);
+                                        if ui.small_button("go").clicked() {
+                                            go = Some((i, node));
+                                        }
+                                        ui.add(
+                                            egui::Label::new(RichText::new(name).monospace())
+                                                .truncate(),
+                                        );
+                                    });
+                                    if here {
+                                        ui.painter().rect_stroke(
+                                            row.response.rect.expand(2.0),
+                                            3.0,
+                                            egui::Stroke::new(1.5, accent),
+                                            egui::StrokeKind::Outside,
+                                        );
                                     }
-                                });
+                                }
+                            });
                         });
                 }
             });
+        if filter != self.teleport_filter {
+            // (another filter, other rows: Enter takes the first again)
+            self.tp_cursor = None;
+        }
         self.teleport_filter = filter;
         self.teleport_open = open;
+        self.tp_rows = rows_go.len();
+        if let Some(c) = self.tp_cursor
+            && c >= rows_go.len()
+        {
+            self.tp_cursor = rows_go.len().checked_sub(1);
+        }
+        if std::mem::take(&mut self.tp_enter)
+            && let Some(row) = rows_go.get(self.tp_cursor.unwrap_or(0))
+        {
+            self.tp_taken = Some(row.clone());
+            match row {
+                TpGo::System(name) => sys_go = Some(name.clone()),
+                TpGo::Place(i, n) => go = Some((*i, *n)),
+                TpGo::Spot(k) => spot = Some(*k),
+                TpGo::Hit(at) => {
+                    go = self.search.as_ref().and_then(|s| s.hits.get(*at).copied());
+                }
+            }
+        }
+        self.tp_go = rows_go;
         if let Some((i, n)) = go {
             self.teleport_to(i, n);
         }
@@ -5687,7 +6363,12 @@ impl App {
                     ui.hyperlink_to("github.com/c0decave/axross", "https://github.com/c0decave/axross");
                 }
                 McpState::Failed(e) => {
-                    ui.label(RichText::new(format!("axross could not be started: {e}")).color(t.warn));
+                    let said = if e.starts_with("axross's server") {
+                        e.clone()
+                    } else {
+                        format!("axross could not be started: {e}")
+                    };
+                    ui.label(RichText::new(said).color(t.warn));
                     if ui.button("try again").clicked() {
                         reconnect = true;
                     }
@@ -5733,7 +6414,7 @@ impl App {
         });
         self.sources_open = open;
         if reconnect {
-            self.connect_mcp();
+            self.try_again_mcp();
         }
         if let Some(i) = stop {
             self.stop_walk(i);
@@ -6012,6 +6693,16 @@ impl App {
                             a.clone()
                         });
                         ui.end_row();
+                        if let Some(Some(note)) = crate::offload::NOTE.get() {
+                            ui.label("");
+                            ui.label(RichText::new(note).color(self.theme.muted));
+                            ui.end_row();
+                        }
+                        if let Some(hint) = crate::gpu::backend_hint() {
+                            ui.label("");
+                            ui.label(RichText::new(hint).color(self.theme.warn));
+                            ui.end_row();
+                        }
                     }
                     for (k, v) in HELP {
                         ui.label(RichText::new(*k).monospace().color(self.theme.accent));
@@ -6260,51 +6951,9 @@ pub fn probe_axross(
     (state, Some(probe))
 }
 
-/// The first start's hint (and the Help window's first line).
-pub const KEY_HINT: &str =
-    "WASD fly · F orbit · / search · T teleport · Home back · Z frame island · H help";
-
-pub const HELP: &[(&str, &str)] = &[
-    ("W A S D", "fly forward, left, back, right (arrows too)"),
-    ("Q / E", "down / up"),
-    (
-        "Shift",
-        "five times as fast (flight is faster the higher it flies)",
-    ),
-    ("wheel", "flight speed factor; in orbit: zoom"),
-    ("right drag", "look around (fly) / turn (orbit)"),
-    ("M", "capture the mouse to look (Esc lets go)"),
-    ("F", "free flight / orbit and map"),
-    ("drag", "orbit: turn; Shift+drag or middle: pan"),
-    (
-        "click",
-        "choose (orbit: and fly there); double-click: fly there",
-    ),
-    ("/ or Ctrl+F", "search (text, or a glob like *.iso)"),
-    ("N / Enter", "fly to the next hit (Shift: teleport)"),
-    (
-        "T",
-        "teleport: other systems, islands, districts, spots, hits",
-    ),
-    ("1 - 9", "jump to a saved spot"),
-    ("Ctrl+1 - 9", "save this spot"),
-    ("Home", "back to the first view (the biggest city, low)"),
-    ("Z", "frame the chosen island whole (kept while it grows)"),
-    (
-        "Overview",
-        "the map: the whole world from above (the bar's button)",
-    ),
-    (
-        "O / Shift+O",
-        "open in axross / with the default program (asks first for programs)",
-    ),
-    ("L", "the colour legend"),
-    (
-        "Esc",
-        "let the mouse go, close the menu and windows, give a connect up, then clear the choice",
-    ),
-    ("H / F1", "this help"),
-];
+/// The first start's hint, and the Help window's rows (the keys' one
+/// table: [`crate::keys`]).
+pub use crate::keys::{HELP, HINT as KEY_HINT};
 
 fn invert(m: &crate::math::Mat4) -> [[f32; 4]; 4] {
     // Gauss-Jordan on the 4 x 4 (column-major in, column-major out)
@@ -6415,6 +7064,7 @@ impl App {
         self.pump(Duration::from_millis(6));
         let t_pump = t0.elapsed();
         self.step_search(Duration::from_millis(3));
+        self.teleport_keys(&ctx);
         self.keys(&ctx);
         let mode = UpdateMode::from_key(&self.settings.update_mode).unwrap_or(UpdateMode::Notify);
         if self.opts.updates {
@@ -6485,7 +7135,10 @@ impl App {
             );
         }
         self.times.push(work);
-        if !self.opts.fixed_lod && self.times.frames.len() >= 30 {
+        // (only while the view moves: a still picture never changes its
+        // detail - a district flipping between a block and its buildings
+        // while one looks at it is a flicker)
+        if !self.opts.fixed_lod && self.times.frames.len() >= 30 && self.view_moving() {
             let ms = FrameTimes::mean_ms(&self.times.frames);
             if ms > 20.0 && self.last_frame_instances > 20_000 {
                 self.lod.collapse = (self.lod.collapse * 1.04).min(0.2);
@@ -6648,6 +7301,62 @@ mod tests {
             "sftp-box\nfailed: no route to host"
         );
         assert_eq!(title_text("home  · 1200 …"), "home  · 1200 …");
+    }
+
+    #[test]
+    fn a_server_that_keeps_ending_is_left_after_a_few_starts() {
+        // (one that lives 1.5 s each time: started five times, ever later,
+        // then left - its count is not reset by a start that soon ends)
+        let mut count = 0;
+        let mut waits = Vec::new();
+        loop {
+            let (c, wait) = next_restart(count, Some(Duration::from_millis(1500)));
+            count = c;
+            match wait {
+                Some(w) => waits.push(w.as_secs()),
+                None => break,
+            }
+            assert!(waits.len() <= 10, "never given up");
+        }
+        assert_eq!(waits, [2, 4, 8, 16, 32]);
+        assert_eq!(count, SERVER_RESTARTS + 1);
+        // one that dies at its start (never came up) is counted the same
+        assert_eq!(next_restart(2, None), (3, Some(Duration::from_secs(8))));
+        // one that ran a minute and more: the count starts afresh
+        assert_eq!(
+            next_restart(SERVER_RESTARTS, Some(Duration::from_secs(61))),
+            (1, Some(Duration::from_secs(2)))
+        );
+        assert!(gave_up_server(5).contains("5 times"));
+    }
+
+    #[test]
+    fn the_view_s_flow_is_eased_and_ignores_jumps() {
+        let cam = crate::camera::Camera {
+            pos: vec3(0.0, 100.0, 0.0),
+            ..Default::default()
+        };
+        let still = (cam.pos, cam.yaw, cam.pitch);
+        assert_eq!(view_flow([0.0; 4], None, &cam, 1.0 / 30.0, false), [0.0; 4]);
+        let mut moved = cam.clone();
+        moved.pos.z -= 1.0;
+        let mut f = [0.0; 4];
+        for _ in 0..30 {
+            f = view_flow(f, Some(still), &moved, 1.0 / 30.0, false);
+        }
+        // 30 m/s along -z, eased in
+        assert!((f[2] + 30.0).abs() < 1.0 && f[0].abs() < 1e-3, "{f:?}");
+        let first = view_flow([0.0; 4], Some(still), &moved, 1.0 / 30.0, false);
+        assert!(first[2] > -30.0 * 0.2, "never at once: {first:?}");
+        let mut turned = cam.clone();
+        turned.yaw += 0.05;
+        let t = view_flow([0.0; 4], Some(still), &turned, 1.0 / 30.0, false);
+        assert!(t[3] > 0.0);
+        // a teleport's jump and a cut are no motion
+        let mut jumped = cam.clone();
+        jumped.pos.x += 5000.0;
+        assert_eq!(view_flow(f, Some(still), &jumped, 1.0 / 30.0, false), f);
+        assert_eq!(view_flow(f, Some(still), &moved, 1.0 / 30.0, true), f);
     }
 
     #[test]

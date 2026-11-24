@@ -32,6 +32,12 @@ pub struct BenchOptions {
     pub flat: bool,
     /// Smooth edges (four samples a pixel), as the window draws by default.
     pub msaa: bool,
+    /// The bloom passes, and the flash guard's measuring (as the window
+    /// draws them; off: what they cost).
+    pub bloom: bool,
+    pub guard: bool,
+    /// The sky and its rain.
+    pub sky: bool,
     pub preference: Preference,
     /// How the camera goes: "spiral" (the default: in from aside and above
     /// to low over the middle), "fly" (low and straight across), "orbit"
@@ -49,6 +55,9 @@ impl Default for BenchOptions {
             all: false,
             flat: false,
             msaa: true,
+            bloom: true,
+            guard: true,
+            sky: true,
             preference: Preference::Auto,
             path: "spiral".into(),
         }
@@ -104,6 +113,12 @@ pub struct BenchReport {
     pub flat: bool,
     /// Samples a pixel (4: smooth edges).
     pub samples: u32,
+    /// The variant run: the camera's path, the bloom and the guard's
+    /// measuring on or off.
+    pub path: String,
+    pub bloom: bool,
+    pub guard: bool,
+    pub sky: bool,
     /// The most boxes a frame may draw (the level of detail's budget).
     pub budget: usize,
     /// Boxes per frame (buildings, blocks, floors, islands).
@@ -117,6 +132,9 @@ pub struct BenchReport {
     pub cpu_ms: Spread,
     /// The whole frame, CPU and GPU, waited for (milliseconds).
     pub frame_ms: Spread,
+    /// The GPU's own time for a frame (timestamp queries; None where the
+    /// backend has none).
+    pub gpu_ms: Option<Spread>,
     pub fps_median: f64,
     /// Where the CPU side's time goes (milliseconds a frame): choosing
     /// what is drawn (level of detail), handing the instances over,
@@ -164,6 +182,15 @@ impl BenchReport {
             }
         ));
         s.push_str(&format!(
+            "variant: path {}, every district open: {}, bloom {}, flash guard measuring {}, sky {}, {} samples a pixel\n",
+            self.path,
+            if self.level_of_detail { "no" } else { "yes" },
+            if self.bloom { "on" } else { "off" },
+            if self.guard { "on" } else { "off" },
+            if self.sky { "on" } else { "off" },
+            self.samples
+        ));
+        s.push_str(&format!(
             "adapter: {} ({}, {})\n",
             self.adapter, self.backend, self.device_type
         ));
@@ -208,6 +235,18 @@ impl BenchReport {
             "frame (CPU and GPU, waited for): median {:.2} ms, p95 {:.2} ms, p99 {:.2} ms - {:.0} frames a second\n",
             self.frame_ms.median, self.frame_ms.p95, self.frame_ms.p99, self.fps_median
         ));
+        match &self.gpu_ms {
+            Some(g) => s.push_str(&format!(
+                "GPU time (timestamp queries): median {:.2} ms, p95 {:.2} ms, p99 {:.2} ms\n",
+                g.median, g.p95, g.p99
+            )),
+            None => s.push_str(
+                "GPU time: not available on this backend (no timestamp queries); the frame above is CPU and GPU together\n",
+            ),
+        }
+        s.push_str(
+            "(offscreen into a texture: no window, no swap, no vsync - each frame is waited for with a fence)\n",
+        );
         if self.peak_mib > 0 {
             s.push_str(&format!("memory at its peak: {} MiB\n", self.peak_mib));
         }
@@ -309,13 +348,44 @@ pub fn run(opts: &BenchOptions) -> Result<BenchReport, String> {
         name.as_deref(),
         power.as_deref(),
     )
-    .map_err(|e| format!("no GPU adapter ({e})"))?;
+    .map_err(|e| gpu::no_adapter(&e))?;
     let info = adapter.get_info();
+    // (the GPU's own time where the backend can measure it)
+    let stamps = adapter.features().contains(
+        wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS,
+    );
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("afm benchmark"),
+        required_features: if stamps {
+            wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
+        } else {
+            wgpu::Features::empty()
+        },
         ..Default::default()
     }))
     .map_err(|e| format!("the GPU device could not be made: {e}"))?;
+    let timer = stamps.then(|| {
+        let set = device.create_query_set(&wgpu::QuerySetDescriptor {
+            label: Some("afm benchmark time"),
+            ty: wgpu::QueryType::Timestamp,
+            count: 2,
+        });
+        let resolve = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("afm benchmark time resolve"),
+            size: 16,
+            usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let read = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("afm benchmark time read"),
+            size: 16,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        (set, resolve, read)
+    });
+    let period = queue.get_timestamp_period() as f64;
+    let mut gpu_t: Vec<f64> = Vec::new();
     // the city
     let t = Instant::now();
     let tree = if opts.flat {
@@ -427,7 +497,7 @@ pub fn run(opts: &BenchOptions) -> Result<BenchReport, String> {
                 fog: v4(theme.fog, 0.00055),
                 sky_top: v4(theme.sky_top, theme.rain_amount),
                 sky_horizon: v4(theme.sky_horizon, theme.scanlines),
-                rain: v4(theme.rain, theme.bloom),
+                rain: v4(theme.rain, if opts.bloom { theme.bloom } else { 0.0 }),
                 edge: v4(theme.edge, 1.0),
                 grid: v4(theme.grid, 1.0),
                 highlight: v4(theme.highlight, 0.0),
@@ -439,16 +509,27 @@ pub fn run(opts: &BenchOptions) -> Result<BenchReport, String> {
             instances: instances.clone(),
             opaque,
             version: k as u64,
-            guard: true,
+            guard: opts.guard,
             dt: 1.0 / 60.0,
             msaa: opts.msaa,
             cut: false,
+            moving: true,
+            bloom: opts.bloom,
+            sky: opts.sky,
         };
         let t_hand = Instant::now();
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("afm benchmark"),
         });
+        if let Some((set, _, _)) = &timer {
+            enc.write_timestamp(set, 0);
+        }
         renderer.bench_frame(&device, &queue, &mut enc, &data, (w, h), &view);
+        if let Some((set, resolve, read)) = &timer {
+            enc.write_timestamp(set, 1);
+            enc.resolve_query_set(set, 0..2, resolve, 0);
+            enc.copy_buffer_to_buffer(resolve, 0, read, 0, 16);
+        }
         let cmd = enc.finish();
         let t1 = Instant::now();
         queue.submit([cmd]);
@@ -457,6 +538,21 @@ pub fn run(opts: &BenchOptions) -> Result<BenchReport, String> {
             timeout: None,
         });
         let t2 = Instant::now();
+        if let Some((_, _, read)) = &timer {
+            read.map_async(wgpu::MapMode::Read, .., |_| {});
+            let _ = device.poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: None,
+            });
+            if let Ok(view) = read.get_mapped_range(..) {
+                let a = u64::from_le_bytes(view[0..8].try_into().unwrap_or([0; 8]));
+                let b = u64::from_le_bytes(view[8..16].try_into().unwrap_or([0; 8]));
+                if k >= warm && b > a {
+                    gpu_t.push((b - a) as f64 * period / 1e6);
+                }
+            }
+            read.unmap();
+        }
         drop(data);
         buffer = Some(instances);
         if k >= warm {
@@ -494,6 +590,11 @@ pub fn run(opts: &BenchOptions) -> Result<BenchReport, String> {
         level_of_detail: !opts.all,
         flat: opts.flat,
         samples,
+        path: opts.path.clone(),
+        bloom: opts.bloom,
+        guard: opts.guard,
+        sky: opts.sky,
+        gpu_ms: (!gpu_t.is_empty()).then(|| Spread::of(&mut gpu_t)),
         budget: if opts.all { 0 } else { budget },
         instances: counts(&mut inst),
         buildings_drawn: counts(&mut blds),

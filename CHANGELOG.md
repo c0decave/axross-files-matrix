@@ -64,7 +64,9 @@ The first release: the MVP of the spec.
   and remote islands only when a setting says so), so the city stands at
   once on the next start while the new walk runs - and stays, marked, when
   its folder cannot be read any more.
-- **Flight**: free flight (WASD, Q/E, mouse look on the right button or
+- **Flight**: free flight (WASD; Q / E turn left and right, eased, faster
+  with Shift - in orbit round the point; Space / C up and down, Page Up /
+  Page Down and Ctrl alone too; mouse look on the right button or
   captured with M, Shift faster, the wheel a speed factor), orbit and map
   (drag, pan, zoom, click a district to fly there), flights along paths
   that keep above every roof, walls you slide along. The speed grows with
@@ -99,7 +101,12 @@ The first release: the MVP of the spec.
   "being connected already"); a late success is closed again when it comes.
   A server that ends is noticed: the window says so, keeps the systems'
   last list marked as old, and starts the server again by itself (after 2,
-  4, 8 ... up to 60 seconds, five times; Sources' *try again* any time). When axross's server holds as
+  4, 8 ... up to 60 seconds); every island takes the new server's
+  connection, the systems that were open open again on their islands, and
+  one that failed with the server opens with a teleport (no *close* first).
+  A server that keeps ending within a minute of its start is started five
+  times and then left, said in Sources (*try again* any time). The list of
+  saved connections is read in pages (tens of thousands fit). When axross's server holds as
   many systems as it may (8), the window says which are open and offers
   to close the one visited longest ago. The Teleport menu costs well under
   2 ms a frame with thousands of systems and half a million hits: its
@@ -202,7 +209,9 @@ The first release: the MVP of the spec.
   a list of plain values), the file as it was is kept as
   `settings.json.bak` (an earlier copy never written over) and the window
   says so, naming a few; a byte order mark reads; a list is salvaged to
-  its first 64 items (a huge broken file costs no time); Settings measures
+  its first 64 items (a huge broken file costs no time), and keys the
+  settings do not have are left out without a trial (thousands cost no
+  time); Settings measures
   the walk cache when it opens; the file only the user can read (0600 in a
   0700 folder).
 - **First start and empty states**: a one-line key hint until the first
@@ -222,24 +231,41 @@ The first release: the MVP of the spec.
   picked, highlighted and labelled as drawn (one function, shared by the
   shader and the window, with a test over raised towers at 200 000 and 2
   million files); a slim far tower is raised at most twelve of its widths.
+  The pointer on a far tower's light names it: where the ray meets nothing,
+  what stands within two points of it is named (a tower two pixels wide,
+  its glow a pixel beside it); the raise reckons in pixels on a HiDPI
+  screen too. A test reads the rendered silhouette itself.
 - **The camera is never shut in**: an eye inside a building is lifted out
-  over its roof (on a switch of mode, a zoom into a roof); the orbit's
+  over its roof (on a switch of mode, a zoom into a roof, every frame of a
+  flight whose path grazes a roof, a teleport); the orbit's zoom stops
+  before the first building on its way in, however far a notch of the
+  wheel goes (never out through the far side of a tower); the orbit's
   pivot is always on the ground; keys that move nothing say why.
-- **Open, closer**: a folder that is a program (a macOS bundle, a Linux
+- **Open, closer**: a folder that is a program (a macOS bundle of any type
+  - `.slideSaver`, `.component`, `.vst`, `.audiounit`, `.framework` ... -
+  or any folder with `Contents/Info.plist` or `Contents/MacOS`, a Linux
   AppDir, a Windows shortcut folder) always asks; a web page or Java Web
   Start file under a name the desktop opens by content (`LICENSE`, `x.lst`,
   XHTML in `.xml`), PostScript in a `.pdf`, and types that run (`xlsb`,
   `pyc`, `ahk`, `rdp`, ...) always ask, never "trusted for good"; the file
   is looked at again right before it is opened and not opened if it was
   swapped (another file or a link in its place); a check that hangs on a
-  dead disk is said after a second and a half.
+  dead disk is said after a second and a half. The question says what
+  Enter does (shows the file in the file manager, opens nothing).
 - **Keyboard and windows**: T puts the keyboard in the Teleport filter (a
-  count of what matches beside it); Esc closes the menu, then Help,
+  count of what matches beside it; what it held is selected, so typing
+  replaces it); Down and Up (or Tab and Shift+Tab) go through the menu's
+  rows, Enter takes the row - or the first one, from the filter - and the
+  arrow keys never fly the camera while the menu is open; Space never
+  presses a button that has the keyboard's focus (it moves up); the keys
+  are in one table (the hint, Help and the README say the same); Esc closes the menu, then Help,
   Settings and Sources; Settings and Sources stay in the 3D view's area,
   off the inspect panel; the wheel's speed is said in the view for a
   moment; the first-start hint goes for a mouse user too.
-- **Sources**: folders are made whole (`~`, links, `..`) and compared so:
-  one island a folder, none inside another; a file is no island; added
+- **Sources**: folders are made whole (`~`, links, `..`) and compared so -
+  the islands' folders too (a link to an island's folder is that island):
+  one island a folder, none inside another; a file or a missing folder is
+  no island; several local folders are framed together in the first view; added
   folders are islands at every start until removed; removing an island
   keeps the choice on another; thousands of systems cost no more than a
   few (only the rows in sight). A chain of folders thousands deep is read
@@ -250,34 +276,70 @@ The first release: the MVP of the spec.
   (level of detail, instances, encoding and upload), how the city was made
   (walk, layout, picking boxes, instances), the peak memory, and takes
   `--path spiral|fly|orbit|teleport`; `tests/perf.rs` guards the window's
-  work a frame and its parts, allocations, the first city cold and cached,
-  walks and the walk cache (docs/PERFORMANCE.md). The picking boxes'
+  work a frame and its level of detail, allocations, the first city cold
+  and cached, walks and the walk cache - each held to twice its time on
+  the reference machine, scaled to this one by a calibration measured in
+  the same run (docs/PERFORMANCE.md). The picking boxes'
   hierarchy is built in half the time; the level of detail tests a
   district's raised box only when it is needed and none below a district
   wholly in view; picking under a still pointer and view is not cast again.
 - **The Matrix theme**, the theme system ready for more.
 - **A flash guard** as axross-amp's: the picture shown is measured on a
   grid on the GPU (each cell its area's mean, 256 taps) and read back;
-  where a field flashes more than three times a second - by the net share
-  of its cells turning one way: lit things moving across a field brighten
-  as much as they darken and are no flash - it is veiled with soft edges
-  towards its own slow average, dimmed by at most 40 %, never black. While
-  the view moves fast, far window specks, edge glow, the rain and windows a
-  hand's breadth away are toned down, so ordinary flight never needs it:
-  flying, boosting, a street, a next-hit flight, teleports, orbit and Home
-  are held to no veiled frame at 30 and 60 frames a second at 20 000,
-  200 000 and 2 million files, and a strobe is still caught and veiled. The
-  frames are held to an independent meter in the tests.
+  where a field flashes more than three times a second it is veiled with
+  soft edges towards its own slow average, dimmed by at most 40 %, never
+  black. A field flashes when a quarter of it turns one way at the same
+  time (40 ms) whatever the rest does - a checkerboard reversing, two
+  halves in turn, a strobe behind a flight are caught - and, while the
+  view is still, also when over a few frames more of it turns one way
+  than the other by a quarter. While the view moves, each field of the
+  last frame is shifted to line up with this one, and only what the shift
+  does not explain counts: the city streaming past is motion, a flash in
+  it is not.
+  What streams past in a flight is calmed point by point by how fast it
+  crosses the picture (window specks, lit windows, code, beams), while the
+  skyline ahead, the edges and the rain keep their light: flying keeps the
+  look of the city standing still. Flying, boosting, a street, a next-hit
+  flight, teleports, orbit, Home, the wheel a notch a frame and a thrown
+  mouse are held to no veiled frame at 30 and 60 frames a second at
+  20 000, 200 000 and 2 million files (and in a small window); checkerboards
+  of 2 to 24 checks at 4 to 30 Hz, halves, a square, red and flashes behind
+  a flight are held within the rule. The frames are held to an independent
+  meter in the tests.
+- **Calm high up**: a district near the threshold between a block and
+  its buildings keeps its form until it is a tenth past it (no flipping
+  from frame to frame); the adaptive level of detail changes only while
+  the view moves, and the budget of boxes starts from where the last frame
+  ended; the near plane grows with the height (a fiftieth of it, at most
+  40 m), so floors 5 cm apart a kilometre below keep their depth on every
+  GPU and backend (OpenGL may keep less of the depth's precision).
 - **The GPU**: the dedicated one preferred (*Settings › GPU*: automatic,
   high performance, low power), never a software renderer while a GPU is
   there; `WGPU_ADAPTER_NAME`, `WGPU_BACKEND`, `WGPU_POWER_PREF` override
   it. The status line names the API and the adapter, and says calmly when
-  it is a software renderer.
+  it is a software renderer. On a laptop with two GPUs (Optimus, PRIME)
+  the dedicated one is asked for before the graphics start - NVIDIA's own
+  driver through PRIME render offload, a Mesa driver through `DRI_PRIME`
+  (variables the user set stand; a window that cannot be made so is made
+  again without them) - and the help window and `--adapters` say what
+  was found and used, and when OpenGL is used though Vulkan is there or
+  would be with its driver.
 - **`--benchmark [FILES]`**: a synthetic city (200 000 files) flown through
   offscreen with no vsync - the adapter, boxes and draw calls per frame, the
-  CPU side and the whole frame as median, p95 and p99, as text or JSON;
-  `--flat` puts the files in one folder, `--no-msaa` draws without smooth
-  edges.
+  CPU side and the whole frame as median, p95 and p99 (and the GPU's own
+  time where the backend has timestamp queries), the variant it ran, as
+  text or JSON; `--flat` puts the files in one folder, `--no-msaa` draws
+  without smooth edges, `--no-bloom`, `--no-guard`, `--no-sky` and
+  `--no-post` without the bloom, the flash guard's measuring, the sky's
+  rain or all three (what each costs). `--adapters` lists every GPU
+  adapter found, API by API. The whole command line is read: an unknown
+  option or a stray word ends with code 2 and says what was likely meant
+  (`--nomsaa`: did you mean `--no-msaa`?).
+- **Less fixed cost a frame**: the sky and its rain are shaded only where
+  nothing stands (drawn after the city, the depth test turns covered
+  pixels away first); the picture is drawn straight into the window's
+  frame (no texture of its own and no copy); the slow average is kept at
+  half the size; no motion blur.
 - **Headless**: `--version`, `--self-test`, `--dump-city DIR [--json]`
   (names exact in JSON, with their bytes as base64 when they are no UTF-8).
   `--` ends the options: after it every argument is a folder.
