@@ -8,7 +8,7 @@
 //! The chrome's text, muted text and accent are checked against the
 //! surfaces they lie on (WCAG AA: 4.5 : 1) by the tests below.
 
-use crate::tree::FileType;
+use crate::tree::{Access, FileType, Kind, Owner, Perm, Special};
 use egui::{Color32, CornerRadius, Stroke};
 
 #[derive(Clone, Copy, Debug)]
@@ -100,6 +100,84 @@ pub const THEMES: [Theme; 1] = [MATRIX];
 
 pub fn find(key: &str) -> &'static Theme {
     THEMES.iter().find(|t| t.key == key).unwrap_or(&THEMES[0])
+}
+
+/// The access view's colours: the fill says whose (yours green, root's
+/// blue, a system user's teal, another person's violet, not known grey),
+/// its strength what you may (read and write full, read only half, nothing
+/// dim - and an amber edge), amber what runs with another's rights
+/// (set-user-id, set-group-id), pale amber what anyone may change. No red
+/// (the flash rules).
+pub const ACCESS_OWNERS: [(Owner, Color32); 5] = [
+    (Owner::Me, rgb(0x39ff6a)),
+    (Owner::Root, rgb(0x3f8cff)),
+    (Owner::System, rgb(0x45c0e8)),
+    (Owner::Other, rgb(0xb98cff)),
+    (Owner::Unknown, rgb(0x7a8a80)),
+];
+pub const ACCESS_SETID: Color32 = rgb(0xffa526);
+/// The system's own trees' colours (/dev, /proc, /sys).
+pub const SYSTEM_DEVICE: Color32 = rgb(0x3fd6c8);
+pub const SYSTEM_PROCESS: Color32 = rgb(0x9b7bff);
+pub const SYSTEM_FILE: Color32 = rgb(0x6f9fd8);
+pub const SYSTEM_LINK: Color32 = rgb(0x7a8a80);
+pub const ACCESS_WORLD: Color32 = rgb(0xffe08a);
+
+/// How strong the fill is for what you may.
+pub fn access_strength(a: Access) -> f32 {
+    match a {
+        Access::ReadWrite => 1.0,
+        Access::ReadOnly => 0.5,
+        Access::None => 0.26,
+        Access::Unknown => 0.6,
+    }
+}
+
+/// The access view's classes (a far block takes the one that covers most
+/// of it): owner x what you may, then the two specials.
+pub const ACCESS_CLASSES: usize = 5 * 4 + 2;
+
+pub fn access_class(perm: Perm, kind: Kind) -> usize {
+    match perm.special(kind) {
+        Special::SetId => 20,
+        Special::WorldWritable if kind != Kind::Dir => 21,
+        _ => {
+            let a = match perm.access(kind) {
+                Access::Unknown => 0,
+                Access::ReadWrite => 1,
+                Access::ReadOnly => 2,
+                Access::None => 3,
+            };
+            perm.owner() as usize * 4 + a
+        }
+    }
+}
+
+/// The colour of an access class.
+pub fn access_class_color(class: usize) -> Color32 {
+    match class {
+        20 => ACCESS_SETID,
+        21 => ACCESS_WORLD,
+        _ => {
+            let owner = Owner::from_u8((class / 4) as u8);
+            let a = match class % 4 {
+                1 => Access::ReadWrite,
+                2 => Access::ReadOnly,
+                3 => Access::None,
+                _ => Access::Unknown,
+            };
+            let base = ACCESS_OWNERS
+                .iter()
+                .find(|(o, _)| *o == owner)
+                .map_or(ACCESS_OWNERS[4].1, |(_, c)| *c);
+            let k = access_strength(a);
+            Color32::from_rgb(
+                (base.r() as f32 * k) as u8,
+                (base.g() as f32 * k) as u8,
+                (base.b() as f32 * k) as u8,
+            )
+        }
+    }
 }
 
 impl Theme {

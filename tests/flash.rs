@@ -585,7 +585,37 @@ fn turn_right_fast(h: &mut Harness<'static, App>, k: usize, _: f32) {
     }
 }
 
-const SCENARIOS: [(&str, f32, Act, Act); 11] = [
+fn size_switch(h: &mut Harness<'static, App>, k: usize, fps: f32) {
+    // B: the heights grow into true size, and back two seconds later
+    if k == 0 {
+        h.state_mut()
+            .set_size_mode(axross_files_matrix::layout::SizeMode::True);
+    }
+    if k == (2.0 * fps) as usize {
+        h.state_mut()
+            .set_size_mode(axross_files_matrix::layout::SizeMode::Skyline);
+    }
+    h.state_mut().pump(std::time::Duration::from_millis(20));
+}
+
+fn colour_switch(h: &mut Harness<'static, App>, k: usize, fps: f32) {
+    // P pressed twice a second: by access, by type, ...
+    if k.is_multiple_of((fps * 0.5) as usize) {
+        let app = h.state_mut();
+        let next = match app.color_mode() {
+            axross_files_matrix::city::ColorMode::Type => {
+                axross_files_matrix::city::ColorMode::Access
+            }
+            axross_files_matrix::city::ColorMode::Access => {
+                axross_files_matrix::city::ColorMode::Type
+            }
+        };
+        app.set_color_mode(next);
+    }
+    h.state_mut().pump(std::time::Duration::from_millis(20));
+}
+
+const SCENARIOS: [(&str, f32, Act, Act); 13] = [
     ("fly", 4.0, high_over_the_city, fly),
     ("boost", 3.0, high_over_the_city, boost),
     ("street", 4.0, in_a_street, fly),
@@ -597,6 +627,8 @@ const SCENARIOS: [(&str, f32, Act, Act); 11] = [
     ("look-shake", 4.0, over_the_roofs, look_shake),
     ("turn-q", 4.0, over_the_roofs, turn_left),
     ("turn-shift-e", 4.0, in_a_street, turn_right_fast),
+    ("size-switch", 4.0, first_view, size_switch),
+    ("colour-switch", 4.0, first_view, colour_switch),
 ];
 
 fn ordinary_use_is_never_veiled(files: usize, fps: f32) {

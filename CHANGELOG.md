@@ -280,6 +280,49 @@ The first release: the MVP of the spec.
   of tiny files, a corner that changed a moment ago and glows), a few files
   that keep changing, a tour with captions that any key takes over, a DEMO
   badge. The same seed, the same town.
+- **Heights in three modes** (B, the legend, Settings): the skyline (as
+  before), logarithmic (every tenfold a step) and true size (the height
+  linear in the bytes: 10 GB a thousand times as high as 10 MB; the
+  biggest file eight tenths of its island's side, or with Shift+B one
+  scale for the whole city). Files too small for the scale are dashed
+  slivers; the legend says the scale ("100 m = 1.2 GB"), each island's
+  tallest file is labelled with its size; far blocks keep their tallest
+  files standing at their true height; no far roof is raised in these
+  modes (picking, labels and the culling follow); Overview frames the
+  tallest tower. The city grows into the new heights over a second
+  (heights and colours blended, never a jump: the flash rules).
+- **Access view** (P, the legend, Settings): the colours say whose an
+  entry is (yours, root's, a system user's, another person's, unknown) and
+  what you may (read and write, read only, nothing - with an amber edge,
+  also in the type view), amber for set-user-id and set-group-id, pale
+  amber for what anyone may change - from the mode, owner, group and your
+  groups as the walk's `lstat` read them (kept in the walk cache). The
+  inspector says the owner, the group, the mode (`rwsr-xr-x`), "you can:
+  read, run" and what stands out; the search takes `is:unreadable`,
+  `is:world-writable`, `is:setuid`, `is:setgid`, `is:setid`, `is:sticky`,
+  `is:readonly`, `is:writable`, `is:exec`, `is:device`, `owner:me`,
+  `owner:root`, `owner:system`, `owner:other`, alone or with a name (the
+  access legend has buttons for the first three). Linux and macOS by the
+  mode (ACLs not read), Windows by the read-only attribute, remote
+  backends unknown.
+- **The system's own trees** as islands of their own kind beside the
+  machine (on by default, a setting hides them): `/dev` (block devices as
+  large as their disk, tied by beams to the machine's disks, character
+  devices small; nothing opened, not even for a preview), `/proc` by
+  memory (each process one building as large as its resident memory, owned
+  by its user; `self`, a process's `root`, `cwd`, `fd/`, `task/` never
+  followed or walked; read again every ten seconds on a thread; the
+  preview of a process its status and command line, of a `/proc` file at
+  most 16 KB within 0.4 s, a deny list for `kmsg`, `kcore`, `mem`,
+  `environ` and the like) and a shallow `/sys` (three levels, no file
+  read). Open is refused there and a hard guard refuses any write; a
+  device is never opened by any preview anywhere (lstat before the open).
+  macOS shows `/dev` only, Windows none.
+- **`--debug-lod`**: the level of detail's numbers over the view and once
+  a second on stderr - districts and tiles changing form a second, boxes,
+  the eye's height, the near plane and the depth, MSAA, whether the view
+  moves, the height mode, the adapter and its API - to capture a flicker
+  on another GPU (README: Troubleshooting).
 - **Anonymous mode** (`--anonymous[=hide|replace]`, F9, the bar's badge,
   Settings): every name the window shows - files, folders, islands,
   paths, the machine's host and parts' models, saved connections, hosts,
@@ -366,3 +409,30 @@ The first release: the MVP of the spec.
   release binary's `--self-test`,
   tests and builds on Linux, macOS and Windows; releases with an AppImage,
   a DMG and a draft for signing.
+
+### Known
+
+- **Hybrid laptops (Optimus, PRIME)**: the dedicated GPU is asked for
+  through PRIME render offload before the graphics start, found from
+  `/sys/class/drm` - tested on fixture trees of such systems, not yet on
+  such a laptop. With NVIDIA's own driver under Wayland the EGL vendor
+  must be NVIDIA's for OpenGL to reach it (the offload names its vendor
+  file where it is found - else the help says OpenGL may stay on the
+  integrated GPU); where
+  the variables are set already they stand, and where no window comes of
+  them the program starts again without them - on the integrated GPU.
+  OpenGL is used where Vulkan has no driver (`--adapters` says so;
+  Mesa's Vulkan driver or the Vulkan loader missing is the usual cause).
+- **The fixed cost a frame** measured on a real GPU (about 7 ms at
+  1080p on an integrated Intel GPU through OpenGL) was cut (the sky only
+  where nothing stands, no copy of the picture, a smaller slow average,
+  no motion blur); what it is now has not been measured on that GPU yet.
+- **Flicker far below when flying high**, seen on a real GPU, was not
+  reproduced on the software renderer; the level of detail's hysteresis
+  and the near plane that grows with the height address its likely causes
+  - `--debug-lod` shows what happens where it is still seen.
+- **A small window in brisk motion**: at 480 x 300 and 60 frames a second
+  a boosted flight, the wheel and a Q turn make the picture flash by the
+  meter itself (docs/FLASH_SAFETY.md, Not claimed).
+- **Access by mode only**: ACLs (Linux, macOS) and Windows's access lists
+  are not read; such a file is shown by its mode or read-only attribute.

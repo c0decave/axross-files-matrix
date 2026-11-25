@@ -54,6 +54,11 @@ pub struct StartOptions {
     pub frame_stats: bool,
     /// No adaptive level of detail (measurements).
     pub fixed_lod: bool,
+    /// The level of detail's state shown and logged (`--debug-lod`).
+    pub debug_lod: bool,
+    /// The system's own trees (/dev, /proc, /sys) read below this root
+    /// (tests: a fixture); None: `/` when the mounts are shown.
+    pub system_root: Option<PathBuf>,
     /// Where the settings and the cache are (tests: their own).
     pub config_dir: Option<PathBuf>,
     pub cache_dir: Option<PathBuf>,
@@ -106,6 +111,8 @@ impl Default for StartOptions {
             hardware: true,
             frame_stats: false,
             fixed_lod: false,
+            debug_lod: false,
+            system_root: None,
             config_dir: None,
             cache_dir: None,
             use_cache: true,
@@ -910,6 +917,10 @@ pub struct App {
     pub flow: [f32; 4],
     /// The level of detail's knob the budget of boxes ended with last.
     budget_collapse: f32,
+    /// A change of look under way (draw on).
+    morphing: bool,
+    /// `--debug-lod`'s counts.
+    lod_debug: LodDebug,
     /// Ctrl held alone since (the window's clock), and whether another key
     /// went with it while held.
     ctrl_since: Option<f32>,
@@ -1137,6 +1148,8 @@ impl App {
             motion: 0.0,
             flow: [0.0; 4],
             budget_collapse: 0.0,
+            morphing: false,
+            lod_debug: LodDebug::default(),
             ctrl_since: None,
             ctrl_used: false,
             tour: None,
@@ -1237,6 +1250,21 @@ impl App {
         Some(self.opts.cache_dir.clone().unwrap_or_else(cache::dir))
     }
 
+    /// Where the system's own trees are read (None: they are not islands
+    /// this start - folders were given, the demo, a made-up city, the
+    /// setting off).
+    fn system_root(&self) -> Option<PathBuf> {
+        if let Some(r) = &self.opts.system_root {
+            return Some(r.clone());
+        }
+        (self.settings.system_islands
+            && self.opts.mounts
+            && self.opts.paths.is_empty()
+            && self.opts.synthetic.is_none()
+            && !self.opts.demo)
+            .then(|| PathBuf::from("/"))
+    }
+
     /// The islands of this start.
     fn populate(&mut self) {
         // the mounts, the machine, the paths: on a thread of their own - a
@@ -1248,6 +1276,7 @@ impl App {
             show_binds: self.settings.show_bind_mounts,
             hardware: self.opts.hardware && self.settings.hardware_island,
             machine: self.opts.machine.clone(),
+            system_root: self.system_root(),
         };
         let probe: Arc<dyn world::Probe> = self
             .opts
@@ -1517,6 +1546,23 @@ impl App {
             self.islands[i].sensitive = sensitive;
             self.start_walk(i, &local.skip);
         }
+        // the system's own trees: islands of their own kind beside the
+        // machine
+        if let Some(root) = self.system_root() {
+            for kind in found.systems {
+                let i = self.add_island(
+                    IslandSource::System {
+                        kind,
+                        root: root.clone(),
+                    },
+                    kind.title().into(),
+                    Ring::System,
+                );
+                // (never cached: they change, and say who runs what)
+                self.islands[i].sensitive = true;
+                self.start_walk(i, &[]);
+            }
+        }
         // the folders added in Sources before (not with folders given on
         // the command line: those alone, then)
         if self.opts.paths.is_empty() {
@@ -1558,6 +1604,7 @@ impl App {
             return;
         };
         isl.generation += 1;
+        isl.walk_started = Instant::now();
         isl.saved = false;
         isl.requested.clear();
         isl.status = walk::Status::default();
@@ -2596,6 +2643,7 @@ impl App {
         }
         lap.push(("layouts", start.elapsed()));
         // layouts, and instances for islands that moved
+        let now_clock = self.time();
         while let Ok(made) = self.layout.rx.try_recv() {
             match made {
                 world::Made::Layout(done) => {
@@ -2614,13 +2662,24 @@ impl App {
                     // (placed again by place_islands: a placing asked for
                     // the old layout is dropped when it comes)
                     c.shown = isl.city.as_ref().is_some_and(|o| o.shown);
-                    c.set_instances(done.inst);
+                    let mut inst = done.inst;
+                    if let Some(tint) = family_tint(&isl.source) {
+                        Arc::make_mut(&mut inst).ground.color = tint;
+                    }
+                    let morph = std::mem::take(&mut isl.morph_next);
+                    match isl.city.as_ref().filter(|_| morph) {
+                        // (the look changed: from what is shown, over a
+                        // second)
+                        Some(old) => {
+                            c.inst = old.inst.clone();
+                            c.offset = old.offset;
+                            c.morph_to(inst, now_clock);
+                        }
+                        None => c.set_instances(inst),
+                    }
                     // (the old city's memory: given back elsewhere)
                     if let Some(old) = isl.city.take() {
                         world::drop_later(old);
-                    }
-                    if let Some(tint) = family_tint(&isl.source) {
-                        Arc::make_mut(&mut c.inst).ground.color = tint;
                     }
                     isl.city = Some(c);
                     self.world_version += 1;
@@ -2632,18 +2691,23 @@ impl App {
                         .iter()
                         .find(|i| i.id == id)
                         .and_then(|i| family_tint(&i.source));
-                    if let Some(c) = self
-                        .islands
-                        .iter_mut()
-                        .find(|i| i.id == id)
-                        .and_then(|i| i.city.as_mut())
-                        .filter(|c| Arc::ptr_eq(&c.layout, &layout))
+                    if let Some(isl) = self.islands.iter_mut().find(|i| i.id == id).filter(|i| {
+                        i.city
+                            .as_ref()
+                            .is_some_and(|c| Arc::ptr_eq(&c.layout, &layout))
+                    }) && let Some(c) = isl.city.as_mut()
                     {
-                        let old = std::mem::take(&mut c.inst);
-                        c.set_instances(inst);
-                        world::drop_later(old);
+                        let mut inst = inst;
                         if let Some(tint) = tint {
-                            Arc::make_mut(&mut c.inst).ground.color = tint;
+                            Arc::make_mut(&mut inst).ground.color = tint;
+                        }
+                        if std::mem::take(&mut isl.morph_next) {
+                            c.morph_to(inst, now_clock);
+                        } else {
+                            let old = std::mem::take(&mut c.inst);
+                            c.morph = None;
+                            c.set_instances(inst);
+                            world::drop_later(old);
                         }
                         self.world_version += 1;
                         self.beams_dirty = true;
@@ -2651,10 +2715,50 @@ impl App {
                 }
             }
         }
+        // the system's trees read again now and then (/proc: its
+        // processes come and go) - off the window's thread, not while
+        // something of it is chosen or pointed at (a new tree would take
+        // it away)
+        for i in 0..self.islands.len() {
+            let isl = &self.islands[i];
+            let IslandSource::System { kind, .. } = &isl.source else {
+                continue;
+            };
+            let Some(every) = kind.refresh() else {
+                continue;
+            };
+            let busy = self.selected.is_some_and(|(s, _)| s == i)
+                || self.hover.is_some_and(|h| h.island == i);
+            if isl.status.done
+                && isl.fresh.is_none()
+                && isl.deferred.is_empty()
+                && !busy
+                && isl.walk_started.elapsed() >= every
+            {
+                self.start_walk(i, &[]);
+            }
+        }
+        // a change of look under way: a step further
+        let mut morphing = false;
+        for isl in &mut self.islands {
+            if let Some(c) = isl.city.as_mut()
+                && c.step_morph(now_clock)
+            {
+                morphing = true;
+            }
+        }
+        if morphing {
+            self.world_version += 1;
+        }
+        self.morphing = morphing;
+        if self.settings.size_over_city && self.size_mode() != crate::layout::SizeMode::Skyline {
+            self.keep_city_scale();
+        }
         lap.push(("ask", start.elapsed()));
         // ask for layouts (the tree lent, not copied)
         let theme = self.theme;
         let by_alloc = self.settings.size_by_allocated;
+        let look = self.look();
         for isl in &mut self.islands {
             if isl.dirty
                 && !isl.layout_pending
@@ -2672,6 +2776,7 @@ impl App {
                     offset: isl.city.as_ref().map_or([0.0, 0.0], |c| c.offset),
                     theme,
                     by_alloc,
+                    look,
                 });
             }
         }
@@ -2885,8 +2990,10 @@ impl App {
     /// system or a remote backend only when the settings say so.
     fn cacheable(&self, i: usize) -> bool {
         let isl = &self.islands[i];
-        !matches!(isl.source, IslandSource::Hardware)
-            && isl.tree.len() >= 2
+        !matches!(
+            isl.source,
+            IslandSource::Hardware | IslandSource::System { .. }
+        ) && isl.tree.len() >= 2
             && (!isl.sensitive || self.settings.cache_sensitive)
     }
 
@@ -3000,6 +3107,7 @@ impl App {
                 .collect();
             let offsets = city::place(&input);
             let theme = self.theme;
+            let color = self.color_mode();
             for (k, &i) in with_city.iter().enumerate() {
                 let id = self.islands[i].id;
                 let hw = self.islands[i].hw.is_some();
@@ -3028,6 +3136,7 @@ impl App {
                         ring: c.ring,
                         offset: want,
                         theme,
+                        color,
                     });
                 }
             }
@@ -3068,6 +3177,46 @@ impl App {
                     let end = to - dir * (c.side() * 0.5);
                     self.beams
                         .push(city::beam(*from, end, city::pack_color(self.theme.accent)));
+                }
+            }
+            // /dev's disks tied to the machine's: /dev/nvme0n1 to its disk
+            if let Some(m) = &self.machine {
+                for isl in &self.islands {
+                    let (
+                        IslandSource::System {
+                            kind: crate::systree::SysKind::Dev,
+                            ..
+                        },
+                        Some(c),
+                    ) = (
+                        &isl.source,
+                        isl.city.as_ref().filter(|c| c.shown && !isl.stale),
+                    )
+                    else {
+                        continue;
+                    };
+                    for (d, from) in &disk_at {
+                        let Some(disk) = m.disks.get(*d) else {
+                            continue;
+                        };
+                        let node = isl.tree.root().children.iter().copied().find(|&k| {
+                            isl.tree
+                                .get(k)
+                                .is_some_and(|n| n.name.as_encoded_bytes() == disk.name.as_bytes())
+                        });
+                        if let Some(Placed::Building(b)) =
+                            node.and_then(|n| c.layout.placed.get(n as usize))
+                            && let Some(bx) = c.boxes.get(*b as usize)
+                        {
+                            let bc = bx.center();
+                            let to = vec3(bc.x + c.offset[0], 0.0, bc.z + c.offset[1]);
+                            self.beams.push(city::beam(
+                                *from,
+                                to,
+                                city::pack_color(Color32::from_rgb(0x45, 0xc0, 0xe8)),
+                            ));
+                        }
+                    }
                 }
             }
         }
@@ -3371,11 +3520,150 @@ impl App {
     }
 
     /// The far view's knobs for the world as it is ([`render::far_look`]).
+    /// At the true and logarithmic scales no far roof is raised: the
+    /// heights are what they say.
     fn far_look(&self) -> [f32; 4] {
         let (width, top) = self.world_box().map_or((1000.0, 30.0), |b| {
             ((b.max.x - b.min.x).max(b.max.z - b.min.z), b.max.y)
         });
-        render::far_look(width, top)
+        let mut look = render::far_look(width, top);
+        if self.size_mode() != crate::layout::SizeMode::Skyline {
+            look[0] = 0.0;
+        }
+        look
+    }
+
+    /// How high the buildings stand now.
+    pub fn size_mode(&self) -> crate::layout::SizeMode {
+        crate::layout::SizeMode::from_key(&self.settings.size_mode).unwrap_or_default()
+    }
+
+    /// What the colours say now.
+    pub fn color_mode(&self) -> city::ColorMode {
+        city::ColorMode::from_key(&self.settings.color_mode).unwrap_or_default()
+    }
+
+    /// The scale over the whole city, when the setting asks for it: the
+    /// biggest file of all islands [`crate::layout::TALLEST`] of the
+    /// biggest island's side high.
+    pub fn city_scale(&self) -> Option<crate::layout::Scale> {
+        if !self.settings.size_over_city || self.size_mode() == crate::layout::SizeMode::Skyline {
+            return None;
+        }
+        let (mut max, mut side) = (0f64, 0f32);
+        for isl in &self.islands {
+            if let (None, Some(c)) = (&isl.hw, &isl.city) {
+                max = max.max(c.layout.max_bytes);
+                side = side.max(c.layout.side);
+            }
+        }
+        (max > 0.0 && side > 0.0).then_some(crate::layout::Scale {
+            max_bytes: max,
+            height: side * crate::layout::TALLEST,
+        })
+    }
+
+    fn look(&self) -> world::Look {
+        world::Look {
+            size: self.size_mode(),
+            scale: self.city_scale(),
+            color: self.color_mode(),
+        }
+    }
+
+    /// Every city laid out again (the size mode, its scale), morphing
+    /// from what is shown.
+    fn relayout_all(&mut self, morph: bool) {
+        let long_ago = Instant::now()
+            .checked_sub(Duration::from_secs(60))
+            .unwrap_or_else(Instant::now);
+        for isl in &mut self.islands {
+            if isl.hw.is_none() && isl.city.is_some() {
+                isl.dirty = true;
+                isl.morph_next = morph;
+                isl.last_layout = long_ago;
+            }
+        }
+    }
+
+    /// Another size mode: the heights grow or shrink into it.
+    pub fn set_size_mode(&mut self, m: crate::layout::SizeMode) {
+        if m == self.size_mode() {
+            return;
+        }
+        self.settings.size_mode = m.key().into();
+        let _ = settings::save(&self.settings_path, &self.settings);
+        self.relayout_all(true);
+        self.toast(format!("Heights: {}", size_mode_words(m)));
+    }
+
+    /// The true and logarithmic scales over the whole city or per island.
+    pub fn set_size_over_city(&mut self, on: bool) {
+        if on == self.settings.size_over_city {
+            return;
+        }
+        self.settings.size_over_city = on;
+        let _ = settings::save(&self.settings_path, &self.settings);
+        if self.size_mode() != crate::layout::SizeMode::Skyline {
+            self.relayout_all(true);
+        }
+    }
+
+    /// Another colour mode: the colours fade into it.
+    pub fn set_color_mode(&mut self, m: city::ColorMode) {
+        if m == self.color_mode() {
+            return;
+        }
+        self.settings.color_mode = m.key().into();
+        let _ = settings::save(&self.settings_path, &self.settings);
+        let theme = self.theme;
+        for isl in &mut self.islands {
+            let id = isl.id;
+            let Some(c) = isl.city.as_mut() else { continue };
+            if isl.hw.is_some() {
+                continue;
+            }
+            isl.morph_next = true;
+            self.layout.place(world::PlaceJob {
+                id,
+                layout: c.layout.clone(),
+                ring: c.ring,
+                offset: c.offset,
+                theme,
+                color: m,
+            });
+        }
+        self.toast(match m {
+            city::ColorMode::Type => "Colours: by type".into(),
+            city::ColorMode::Access => {
+                "Colours: by access - whose (green yours, blue root's, teal a system user's, violet another's), how strong: what you may; amber: set-id".into()
+            }
+        });
+    }
+
+    /// The city laid out at the city scale it was asked with (a bigger
+    /// file or island came: the scale moved - laid out again).
+    fn keep_city_scale(&mut self) {
+        let scale = self.city_scale();
+        let off = self.islands.iter().any(|isl| {
+            isl.hw.is_none()
+                && isl.city.as_ref().is_some_and(|c| {
+                    c.layout.size_mode == self.size_mode()
+                        && scale.is_some_and(|s| {
+                            c.layout.scale.is_none_or(|l| {
+                                (l.max_bytes - s.max_bytes).abs() > s.max_bytes * 0.01
+                                    || (l.height - s.height).abs() > s.height * 0.01
+                            })
+                        })
+                })
+        });
+        if off {
+            for isl in &mut self.islands {
+                if isl.hw.is_none() && isl.city.is_some() && !isl.layout_pending {
+                    isl.dirty = true;
+                }
+            }
+        }
     }
 
     /// Looks at the whole world from above and aside.
@@ -3384,7 +3672,8 @@ impl App {
         let Some(b) = self.world_box() else { return };
         let c = b.center();
         let size = (b.max.x - b.min.x).max(b.max.z - b.min.z).max(100.0);
-        let pos = vec3(c.x, size * 0.55, c.z + size * 0.75);
+        // (over the tallest tower too: a true-size one may stand km high)
+        let pos = vec3(c.x, (size * 0.55).max(b.max.y * 1.25), c.z + size * 0.75);
         let target = vec3(c.x, 0.0, c.z);
         let (yaw, pitch) = look_angles(pos, target);
         if fly {
@@ -3647,6 +3936,8 @@ impl App {
         let not_open = matches!(isl.source, IslandSource::Mcp { .. }) && isl.walker.is_none();
         let at = match &isl.source {
             IslandSource::Local { root, .. } => Some(Where::Local(isl.tree.local_path(root, node))),
+            // (the system's trees: by the rules of crate::systree)
+            IslandSource::System { .. } => system_path(isl, node).map(Where::Local),
             // (a system not open yet: nothing to ask its server)
             IslandSource::Mcp { .. } if not_open => None,
             IslandSource::Mcp {
@@ -3843,6 +4134,11 @@ impl App {
                     budget,
                     &mut self.frame_set,
                 );
+                if self.opts.debug_lod {
+                    self.lod_debug.changes += self.frame_set.form_changes;
+                    self.lod_debug.selects += 1;
+                    self.lod_debug.knob = ended.collapse;
+                }
                 self.budget_collapse = if ended.collapse.is_finite() {
                     ended.collapse * if moving { 0.97 } else { 1.0 }
                 } else {
@@ -4067,6 +4363,8 @@ impl App {
                 Key::Escape,
                 Key::M,
                 Key::L,
+                Key::B,
+                Key::P,
                 Key::Enter,
                 Key::Num1,
                 Key::Num2,
@@ -4114,6 +4412,21 @@ impl App {
                 Key::Enter if widget_focus.is_some() => {}
                 Key::N | Key::Enter => self.next_hit(mods.shift),
                 Key::L => self.legend_open = !self.legend_open,
+                Key::B if mods.shift => {
+                    let on = !self.settings.size_over_city;
+                    self.set_size_over_city(on);
+                }
+                Key::B => {
+                    let m = self.size_mode().next();
+                    self.set_size_mode(m);
+                }
+                Key::P => {
+                    let m = match self.color_mode() {
+                        city::ColorMode::Type => city::ColorMode::Access,
+                        city::ColorMode::Access => city::ColorMode::Type,
+                    };
+                    self.set_color_mode(m);
+                }
                 Key::O => self.open_selected(if mods.shift {
                     OpenHow::DefaultProgram
                 } else {
@@ -4344,6 +4657,16 @@ impl App {
             IslandSource::Local { root, .. } => Some(isl.tree.local_path(root, node)),
             _ => None,
         };
+        // (the system's trees - and /dev, /proc, /sys given as folders -
+        // are never opened: a device opened can act)
+        if let Some(why) = system_path(isl, node)
+            .or_else(|| local.clone())
+            .as_deref()
+            .and_then(crate::systree::open_refused)
+        {
+            self.toast(format!("Not opened: {why}"));
+            return;
+        }
         if !self.can_open(how) {
             self.toast("This is not a file on a disk: there is nothing to open".into());
             return;
@@ -4443,6 +4766,11 @@ impl App {
     /// (on a thread) and is still what was checked: the same file, not a
     /// link put in its place since.
     fn open_default(&mut self, path: &std::path::Path, id: Option<open::Identity>) {
+        // (the hard guard, whatever asked)
+        if let Some(why) = crate::systree::open_refused(path) {
+            self.toast(format!("Not opened: {why}"));
+            return;
+        }
         let path = path.to_path_buf();
         let tx = self.bg_tx.clone();
         let wake = self.wake.clone();
@@ -4930,8 +5258,26 @@ impl App {
         let t_labels = Instant::now();
         self.labels(ui, rect, aspect);
         self.parts.labels_ms = t_labels.elapsed().as_secs_f32() * 1000.0;
-        if self.legend_open {
-            self.legend(ui, rect);
+        if self.opts.debug_lod {
+            self.lod_overlay(ui, rect);
+        }
+        if self.legend_open
+            && let Some(act) = self.legend(ui, rect)
+        {
+            match act {
+                LegendAct::NextSize => {
+                    let m = self.size_mode().next();
+                    self.set_size_mode(m);
+                }
+                LegendAct::NextColor => {
+                    let m = match self.color_mode() {
+                        city::ColorMode::Type => city::ColorMode::Access,
+                        city::ColorMode::Access => city::ColorMode::Type,
+                    };
+                    self.set_color_mode(m);
+                }
+                LegendAct::Find(q) => self.run_search(q),
+            }
         }
         if self.camera.mode == Mode::Fly {
             // a small crosshair
@@ -5001,6 +5347,7 @@ impl App {
             || self.queued_teleport.is_some()
             || self.queued_target.is_some()
             || veiling
+            || self.morphing
             || self.search.as_ref().is_some_and(|s| !s.done);
         let s = &self.settings;
         match repaint_policy(
@@ -5024,18 +5371,43 @@ impl App {
     }
 
     /// The colour legend, in the view's lower left corner (L hides it).
-    fn legend(&self, ui: &Ui, rect: Rect) {
+    fn legend(&self, ui: &Ui, rect: Rect) -> Option<LegendAct> {
         let t = self.theme;
         let painter = ui.painter_at(rect);
         let font = egui::FontId::proportional(11.5);
         // (the machine's island close by: its own legend - the file types'
         // colours mean nothing there)
         let hardware = self.hardware_in_view();
+        let size = self.size_mode();
+        let access = self.color_mode() == city::ColorMode::Access;
         let rows: Vec<(Color32, &str)> = if hardware {
             HARDWARE_LEGEND
                 .iter()
                 .map(|(f, name)| (t.type_color(*f), *name))
                 .collect()
+        } else if access {
+            let mut r: Vec<(Color32, &str)> = crate::theme::ACCESS_OWNERS
+                .iter()
+                .map(|(o, c)| {
+                    (
+                        *c,
+                        match o {
+                            crate::tree::Owner::Me => "yours",
+                            crate::tree::Owner::Root => "root's",
+                            crate::tree::Owner::System => "a system user's",
+                            crate::tree::Owner::Other => "another person's",
+                            crate::tree::Owner::Unknown => "owner unknown",
+                        },
+                    )
+                })
+                .collect();
+            let half = crate::theme::access_class_color(crate::tree::Owner::Me as usize * 4 + 2);
+            let dim = crate::theme::access_class_color(crate::tree::Owner::Me as usize * 4 + 3);
+            r.push((half, "half bright: read only"));
+            r.push((dim, "dim: you cannot read"));
+            r.push((crate::theme::ACCESS_SETID, "set-user/group-id"));
+            r.push((crate::theme::ACCESS_WORLD, "anyone may change"));
+            r
         } else {
             crate::tree::FILE_TYPES
                 .iter()
@@ -5043,41 +5415,113 @@ impl App {
                 .map(|f| (t.type_color(*f), f.label()))
                 .collect()
         };
-        let extra = if hardware {
-            [
-                (t.accent, "bright: busy (load, use)"),
-                (t.muted, "dim: idle or empty"),
-                (t.strong, "beam: a disk's mountpoint"),
+        let scale_text;
+        let mut extra: Vec<(Color32, &str, Option<LegendAct>)> = if hardware {
+            vec![
+                (t.accent, "bright: busy (load, use)", None),
+                (t.muted, "dim: idle or empty", None),
+                (t.strong, "beam: a disk's mountpoint", None),
+            ]
+        } else if access {
+            vec![
+                (
+                    t.accent,
+                    "find what you cannot read",
+                    Some(LegendAct::Find("is:unreadable")),
+                ),
+                (
+                    crate::theme::ACCESS_WORLD,
+                    "find what anyone may change",
+                    Some(LegendAct::Find("is:world-writable")),
+                ),
+                (
+                    crate::theme::ACCESS_SETID,
+                    "find set-id programs",
+                    Some(LegendAct::Find("is:setid")),
+                ),
             ]
         } else {
-            [
-                (t.accent, "bright: changed lately"),
-                (t.muted, "dashed, dim: not read yet"),
-                (Color32::from_rgb(230, 153, 31), "amber edge: no access"),
+            vec![
+                (t.accent, "bright: changed lately", None),
+                (t.muted, "dashed, dim: not read yet", None),
+                (
+                    Color32::from_rgb(230, 153, 31),
+                    "amber edge: no access",
+                    None,
+                ),
             ]
         };
+        if !hardware && size != crate::layout::SizeMode::Skyline {
+            scale_text = self.scale_words();
+            extra.push((t.strong, scale_text.as_str(), None));
+        }
         let Some((bg, cols)) = legend_geometry(rect) else {
-            return; // (no room)
+            return None; // (no room)
         };
         let per_col = rows.len().div_ceil(cols);
         let (line, col_w) = (LEGEND_LINE, LEGEND_COL);
         let at = bg.min;
         painter.rect_filled(bg, 3.0, t.ground.gamma_multiply(0.85));
         painter.rect_stroke(bg, 3.0, (1.0, t.border), egui::StrokeKind::Inside);
-        painter.text(
-            at + vec2(8.0, 5.0),
-            egui::Align2::LEFT_TOP,
-            if hardware {
-                "this machine · L hides"
-            } else {
-                "height: size · L hides"
-            },
-            font.clone(),
-            t.muted,
-        );
+        let mut act = None;
+        if hardware {
+            painter.text(
+                at + vec2(8.0, 5.0),
+                egui::Align2::LEFT_TOP,
+                "this machine · L hides",
+                font.clone(),
+                t.muted,
+            );
+        } else {
+            // the two switches: click (or B, P)
+            let heights = format!(
+                "height: {} (B)",
+                match size {
+                    crate::layout::SizeMode::Skyline => "skyline",
+                    crate::layout::SizeMode::Log => "logarithmic",
+                    crate::layout::SizeMode::True => "true size",
+                }
+            );
+            let colours = format!(
+                "colour: {} (P) · L hides",
+                if access { "by access" } else { "by type" }
+            );
+            for (k, (text, a)) in [
+                (heights, LegendAct::NextSize),
+                (colours, LegendAct::NextColor),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let r = painter.text(
+                    at + vec2(8.0, 5.0 + k as f32 * line),
+                    egui::Align2::LEFT_TOP,
+                    text,
+                    font.clone(),
+                    t.muted,
+                );
+                let resp = ui.interact(
+                    r.expand(2.0),
+                    ui.scope_id().with(("legend-switch", k)),
+                    egui::Sense::click(),
+                );
+                if resp.hovered() {
+                    painter.rect_stroke(
+                        r.expand(1.0),
+                        2.0,
+                        (1.0, t.accent),
+                        egui::StrokeKind::Outside,
+                    );
+                }
+                if resp.clicked() {
+                    act = Some(a);
+                }
+            }
+        }
+        let top = if hardware { 22.0 } else { 22.0 + line };
         for (k, (c, name)) in rows.iter().enumerate() {
             let (col, row) = (k / per_col, k % per_col);
-            let p = at + vec2(8.0 + col as f32 * col_w, 22.0 + row as f32 * line);
+            let p = at + vec2(8.0 + col as f32 * col_w, top + row as f32 * line);
             painter.rect_filled(
                 Rect::from_min_size(p + vec2(0.0, 2.0), vec2(10.0, 10.0)),
                 1.0,
@@ -5091,21 +5535,189 @@ impl App {
                 t.text,
             );
         }
-        for (k, (c, name)) in extra.iter().enumerate() {
-            let p = at + vec2(8.0, 22.0 + (per_col + k) as f32 * line);
+        for (k, (c, name, a)) in extra.iter().enumerate() {
+            let p = at + vec2(8.0, top + (per_col + k) as f32 * line);
             painter.rect_stroke(
                 Rect::from_min_size(p + vec2(0.0, 2.0), vec2(10.0, 10.0)),
                 1.0,
                 (1.5, *c),
                 egui::StrokeKind::Inside,
             );
-            painter.text(
+            let r = painter.text(
                 p + vec2(15.0, 0.0),
                 egui::Align2::LEFT_TOP,
                 *name,
                 font.clone(),
-                t.text,
+                if a.is_some() { t.accent } else { t.text },
             );
+            if let Some(a) = a {
+                let resp = ui.interact(
+                    r.expand(2.0),
+                    ui.scope_id().with(("legend-find", k)),
+                    egui::Sense::click(),
+                );
+                if resp.hovered() {
+                    painter.rect_stroke(
+                        r.expand(1.0),
+                        2.0,
+                        (1.0, t.accent),
+                        egui::StrokeKind::Outside,
+                    );
+                }
+                if resp.clicked() {
+                    act = Some(*a);
+                }
+            }
+        }
+        act
+    }
+
+    /// `--debug-lod`: what the level of detail does, over the view (top
+    /// right) and once a second on stderr - the numbers a flicker on
+    /// another GPU is made of.
+    fn lod_overlay(&mut self, ui: &Ui, rect: Rect) {
+        let now = Instant::now();
+        let spread = self
+            .world_box()
+            .map_or(0.0, |b| (b.max - b.min).length() + self.camera.pos.y);
+        let moving = self.view_moving();
+        let size_key = self.size_mode().key();
+        let d = &mut self.lod_debug;
+        let since = *d.since.get_or_insert(now);
+        let secs = now.duration_since(since).as_secs_f32();
+        let stats = self
+            .render_stats
+            .as_ref()
+            .and_then(|s| s.lock().ok().map(|s| s.clone()));
+        let adapter = stats
+            .as_ref()
+            .map_or_else(|| "no GPU".to_string(), |s| s.adapter.clone());
+        if secs >= 1.0 {
+            d.per_sec = d.changes as f32 / secs;
+            d.selects_per_sec = d.selects as f32 / secs;
+            d.changes = 0;
+            d.selects = 0;
+            d.since = Some(now);
+            let ms = FrameTimes::mean_ms(&self.times.frames);
+            let near = self.camera.near();
+            let line = format!(
+                "lod: changes/s {:.1} selections/s {:.1} boxes {} districts {} blocks {} knob {:.4} eye_y {:.1} near {:.3} far inf (reversed-z, f32) depth_far_ratio {:.0} msaa {} frame_ms {:.2} moving {} size {} adapter {}",
+                d.per_sec,
+                d.selects_per_sec,
+                self.last_frame_instances,
+                self.frame_set.districts_drawn,
+                self.frame_set.collapsed,
+                d.knob,
+                self.camera.pos.y,
+                near,
+                // (how far the farthest island is, in near planes: the depth's
+                // spread)
+                spread / near.max(1e-3),
+                if self.settings.msaa { "4x" } else { "off" },
+                ms,
+                moving,
+                size_key,
+                adapter
+            );
+            eprintln!("{line}");
+            d.last = line;
+        }
+        let d = &self.lod_debug;
+        let lines = [
+            "level of detail (--debug-lod)".to_string(),
+            format!(
+                "forms changing: {:.1}/s over {:.1} selections/s",
+                d.per_sec, d.selects_per_sec
+            ),
+            format!(
+                "boxes {} · districts {} · blocks {} · knob {:.4}",
+                self.last_frame_instances,
+                self.frame_set.districts_drawn,
+                self.frame_set.collapsed,
+                d.knob
+            ),
+            format!(
+                "eye {:.1} m up · near {:.3} m · far: none (reversed depth)",
+                self.camera.pos.y,
+                self.camera.near()
+            ),
+            format!(
+                "MSAA {} · moving {} · heights {}",
+                if self.settings.msaa { "4x" } else { "off" },
+                if self.view_moving() { "yes" } else { "no" },
+                self.size_mode().key()
+            ),
+            adapter,
+        ];
+        let t = self.theme;
+        let painter = ui.painter_at(rect);
+        let font = egui::FontId::monospace(11.0);
+        let galleys: Vec<_> = lines
+            .iter()
+            .map(|l| painter.layout_no_wrap(l.clone(), font.clone(), t.text))
+            .collect();
+        let w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max) + 12.0;
+        let h = galleys.iter().map(|g| g.size().y).sum::<f32>() + 10.0;
+        let bg = Rect::from_min_size(
+            Pos2::new(rect.right() - w - 10.0, rect.top() + 44.0),
+            vec2(w, h),
+        );
+        painter.rect_filled(bg, 3.0, t.ground.gamma_multiply(0.88));
+        painter.rect_stroke(bg, 3.0, (1.0, t.border), egui::StrokeKind::Inside);
+        let mut y = bg.top() + 5.0;
+        for g in galleys {
+            let gh = g.size().y;
+            painter.galley(Pos2::new(bg.left() + 6.0, y), g, t.text);
+            y += gh;
+        }
+        ui.ctx().request_repaint_after(Duration::from_millis(250));
+    }
+
+    /// `--debug-lod`'s last line (as written to stderr).
+    pub fn lod_debug_line(&self) -> &str {
+        &self.lod_debug.last
+    }
+
+    /// Whether a change of look is still under way.
+    pub fn morphing(&self) -> bool {
+        self.morphing
+    }
+
+    /// The true or logarithmic scale in words: how many bytes a height is,
+    /// the tallest file's size.
+    pub fn scale_words(&self) -> String {
+        let mode = self.size_mode();
+        // (the scale of the island looked at - or the city's)
+        let scale = self.city_scale().or_else(|| {
+            self.islands
+                .iter()
+                .filter(|i| i.hw.is_none())
+                .filter_map(|i| i.city.as_ref())
+                .filter_map(|c| c.layout.scale.map(|s| (c, s)))
+                .min_by(|a, b| {
+                    let d = |c: &IslandCity| (c.center() - self.camera.pos).length();
+                    d(a.0).total_cmp(&d(b.0))
+                })
+                .map(|(_, s)| s)
+        });
+        let Some(s) = scale else {
+            return "the scale comes with the layout".into();
+        };
+        match mode {
+            crate::layout::SizeMode::True => {
+                // (a round height near a tenth of the tallest)
+                let m = nice_metres(s.height * 0.1);
+                format!(
+                    "{} = {} · tallest {}",
+                    fmt_metres(m),
+                    hw::human_bytes(s.bytes_at(m) as u64),
+                    hw::human_bytes(s.max_bytes as u64)
+                )
+            }
+            _ => format!(
+                "every tenfold a step · tallest {}",
+                hw::human_bytes(s.max_bytes as u64)
+            ),
         }
     }
 
@@ -5263,6 +5875,60 @@ impl App {
                 );
                 painter.rect_filled(r, 2.0, Color32::from_rgba_unmultiplied(0, 20, 8, 210));
                 painter.rect_stroke(r, 2.0, (1.0, t.accent), egui::StrokeKind::Outside);
+                painter.galley(r.min + vec2(4.0, 2.0), galley, t.strong);
+                taken.push(r);
+            }
+        }
+        // at the true and logarithmic scales: each island's tallest file,
+        // with its size (what the scale is measured by)
+        if self.size_mode() != crate::layout::SizeMode::Skyline {
+            for isl in &self.islands {
+                let (None, Some(c), false) = (&isl.hw, &isl.city, isl.stale) else {
+                    continue;
+                };
+                let Some(b) = c
+                    .layout
+                    .tallest
+                    .and_then(|k| c.layout.buildings.get(k as usize))
+                else {
+                    continue;
+                };
+                let Some(node) = isl.tree.get(b.node) else {
+                    continue;
+                };
+                let (cx, cz) = b.rect.center();
+                let top = vec3(c.offset[0] + cx, b.base + b.height + 1.0, c.offset[1] + cz);
+                let p = vp.transform([top.x, top.y, top.z, 1.0]);
+                if p[3] <= 0.1 {
+                    continue;
+                }
+                let (x, y) = (p[0] / p[3], p[1] / p[3]);
+                if !(-1.0..=1.0).contains(&x) || !(-1.0..=1.0).contains(&y) {
+                    continue;
+                }
+                let at = Pos2::new(
+                    rect.left() + (x * 0.5 + 0.5) * rect.width(),
+                    rect.top() + (0.5 - y * 0.5) * rect.height(),
+                );
+                let text = format!(
+                    "tallest: {} · {}",
+                    node_name(node, 40),
+                    hw::human_bytes(if self.settings.size_by_allocated {
+                        node.alloc
+                    } else {
+                        node.total
+                    })
+                );
+                let galley = painter.layout_no_wrap(text, egui::FontId::monospace(12.0), t.strong);
+                let r = Rect::from_center_size(
+                    at - vec2(0.0, galley.size().y * 0.5 + 4.0),
+                    galley.size() + vec2(8.0, 4.0),
+                );
+                if taken.iter().any(|o| o.intersects(r)) {
+                    continue;
+                }
+                painter.rect_filled(r, 2.0, Color32::from_rgba_unmultiplied(0, 20, 8, 200));
+                painter.rect_stroke(r, 2.0, (1.0, t.border), egui::StrokeKind::Outside);
                 painter.galley(r.min + vec2(4.0, 2.0), galley, t.strong);
                 taken.push(r);
             }
@@ -5920,6 +6586,20 @@ impl App {
                     ));
                 }
             }
+            // whose it is and what you may (as the walk saw it)
+            let p = n.perm;
+            if p.has_mode() || p.known() {
+                rows.push(("whose".into(), p.owner().label().into()));
+                rows.push(("you can".into(), p.may_words(n.kind)));
+                for w in preview::special_words(p, n.kind) {
+                    rows.push(("note".into(), w.into()));
+                }
+            } else if isl.source.is_remote() {
+                rows.push((
+                    "access".into(),
+                    "unknown (a remote backend tells no Unix owners)".into(),
+                ));
+            }
         }
         let details = self
             .preview
@@ -5948,6 +6628,9 @@ impl App {
             IslandSource::Local { root, .. } => {
                 shown_path(isl.tree.local_path(root, node).as_os_str())
             }
+            IslandSource::System { .. } => system_path(isl, node)
+                .map(|p| shown_path(p.as_os_str()))
+                .unwrap_or_default(),
             IslandSource::Mcp { root, .. } => shown_path(&crate::tree::os_from_bytes(
                 &isl.tree.remote_path_bytes(root, node),
             )),
@@ -5955,6 +6638,7 @@ impl App {
         };
         let raw_path = match &isl.source {
             IslandSource::Local { root, .. } => Some(isl.tree.local_path(root, node)),
+            IslandSource::System { .. } => system_path(isl, node),
             _ => None,
         };
         let can_ax = self.can_open(OpenHow::Axross);
@@ -7083,9 +7767,30 @@ impl App {
                     "The machine's own island - at the next start",
                 );
                 ui.checkbox(
+                    &mut s.system_islands,
+                    "The system's own trees (/dev, /proc, /sys) as islands - at the next start",
+                );
+                ui.checkbox(
                     &mut s.size_by_allocated,
                     "Size buildings by the space on the disk (a sparse file is small)",
                 );
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Heights (B):");
+                    for m in crate::layout::SizeMode::ALL {
+                        ui.radio_value(&mut s.size_mode, m.key().to_string(), m.label())
+                            .on_hover_text(size_mode_words(m));
+                    }
+                });
+                ui.checkbox(
+                    &mut s.size_over_city,
+                    "Logarithmic and true heights on one scale for the whole city (Shift+B; off: each island its own)",
+                );
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Colours (P):");
+                    for m in [city::ColorMode::Type, city::ColorMode::Access] {
+                        ui.radio_value(&mut s.color_mode, m.key().to_string(), m.label());
+                    }
+                });
                 ui.checkbox(&mut s.mcp.enabled, "Look for axross's MCP server");
                 ui.checkbox(
                     &mut s.mcp.allow_uvx_download,
@@ -7210,6 +7915,18 @@ impl App {
         if clear_cache {
             self.prune_cache(true);
         }
+        if self.settings.size_mode != before.size_mode
+            || (self.settings.size_over_city != before.size_over_city
+                && self.size_mode() != crate::layout::SizeMode::Skyline)
+        {
+            self.relayout_all(true);
+        }
+        if self.settings.color_mode != before.color_mode {
+            // (set_color_mode asks for the new colours: from the old mode)
+            let m = self.color_mode();
+            self.settings.color_mode = before.color_mode.clone();
+            self.set_color_mode(m);
+        }
         if self.settings.size_by_allocated != before.size_by_allocated {
             // (every city laid out again, by the other size)
             for isl in &mut self.islands {
@@ -7234,6 +7951,7 @@ impl App {
             self.camera.sensitivity = self.settings.mouse_sensitivity;
             self.camera.invert_y = self.settings.invert_y;
             let theme = theme::find(&self.settings.theme);
+            let color = self.color_mode();
             if !std::ptr::eq(theme, self.theme) {
                 self.theme = theme;
                 // (the instances carry the theme's colours: made again,
@@ -7250,6 +7968,7 @@ impl App {
                             ring: c.ring,
                             offset: c.offset,
                             theme,
+                            color,
                         });
                     }
                 }
@@ -7398,6 +8117,55 @@ const TELEPORT_GAP: f32 = 0.7;
 /// Search hits with a pillar of light over them (the rest: N, teleport).
 const PILLARS: usize = 400;
 
+/// `--debug-lod`'s counts over the last second.
+#[derive(Clone, Debug, Default)]
+struct LodDebug {
+    since: Option<Instant>,
+    changes: usize,
+    selects: usize,
+    per_sec: f32,
+    selects_per_sec: f32,
+    knob: f32,
+    last: String,
+}
+
+/// What a click on the legend asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LegendAct {
+    NextSize,
+    NextColor,
+    Find(&'static str),
+}
+
+/// A round height (1, 2 or 5 times a power of ten) near `m` metres.
+pub fn nice_metres(m: f32) -> f32 {
+    if m.is_nan() || m <= 0.0 || !m.is_finite() {
+        return 1.0;
+    }
+    let p = 10f32.powf(m.log10().floor());
+    let f = m / p;
+    let k = if f < 1.5 {
+        1.0
+    } else if f < 3.5 {
+        2.0
+    } else if f < 7.5 {
+        5.0
+    } else {
+        10.0
+    };
+    k * p
+}
+
+fn fmt_metres(m: f32) -> String {
+    if m >= 1000.0 {
+        format!("{:.0} km", m / 1000.0)
+    } else if m >= 1.0 {
+        format!("{m:.0} m")
+    } else {
+        format!("{m:.2} m")
+    }
+}
+
 const LEGEND_LINE: f32 = 15.0;
 const LEGEND_COL: f32 = 92.0;
 
@@ -7419,7 +8187,8 @@ fn legend_geometry(rect: Rect) -> Option<(Rect, usize)> {
     let types = crate::tree::FILE_TYPES.len() - 1;
     let cols = if rect.height() < 520.0 { 2 } else { 1 };
     let per_col = types.div_ceil(cols);
-    let h = LEGEND_LINE * (per_col + 3) as f32 + 26.0;
+    // (two switch lines on top, up to four lines below the colours)
+    let h = LEGEND_LINE * (per_col + 5) as f32 + 26.0;
     let w = (LEGEND_COL * cols as f32).max(176.0) + 16.0;
     let at = Pos2::new(rect.left() + 10.0, rect.bottom() - h - 10.0);
     if at.y < rect.top() + 40.0 || w > rect.width() * 0.5 {
@@ -7439,9 +8208,30 @@ pub fn machine_scale(biggest: f32, base: f32) -> f32 {
     1.5f32.powf(steps).clamp(1.0, 40.0)
 }
 
-/// The ground colour of a system's island: its family's.
+/// The real path of a node of one of the system's trees (a process's
+/// building is `/proc/PID`); None on other islands.
+pub fn system_path(isl: &Island, node: NodeId) -> Option<PathBuf> {
+    let IslandSource::System { kind, root } = &isl.source else {
+        return None;
+    };
+    let base = root.join(kind.dir());
+    if *kind == crate::systree::SysKind::Proc
+        && node != 0
+        && let Some(n) = isl.tree.get(node)
+        && n.parent == 0
+        && n.kind == Kind::File
+        && let Some(pid) = crate::systree::pid_of(&n.name.to_string_lossy())
+    {
+        return Some(base.join(pid.to_string()));
+    }
+    Some(isl.tree.local_path(&base, node))
+}
+
+/// The ground colour of a system's island: its family's (the system's
+/// own trees: the kernel's indigo).
 fn family_tint(source: &IslandSource) -> Option<u32> {
     match source {
+        IslandSource::System { .. } => Some(city::pack_color(Color32::from_rgb(0x3a, 0x3a, 0x9a))),
         IslandSource::Mcp { backend, .. } => backend.protocol.as_deref().map(|p| {
             let [r, g, b] = crate::systems::Family::of(p).color();
             city::pack_color(Color32::from_rgb(r, g, b))
@@ -7467,6 +8257,17 @@ pub fn find_path(tree: &crate::tree::Tree, path: &[Vec<u8>]) -> (NodeId, usize) 
         }
     }
     (at, 0)
+}
+
+/// A size mode in words (the toast, the legend).
+pub fn size_mode_words(m: crate::layout::SizeMode) -> &'static str {
+    match m {
+        crate::layout::SizeMode::Skyline => {
+            "skyline - grows with the size, not in proportion (a city to fly through)"
+        }
+        crate::layout::SizeMode::Log => "logarithmic - every tenfold the same step up",
+        crate::layout::SizeMode::True => "true size - the height in proportion to the bytes",
+    }
 }
 
 /// When the next frame is drawn.

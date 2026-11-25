@@ -30,6 +30,7 @@ pub mod render;
 pub mod search;
 pub mod settings;
 pub mod systems;
+pub mod systree;
 #[doc(hidden)]
 pub mod testdir;
 pub mod theme;

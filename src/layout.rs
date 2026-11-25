@@ -9,7 +9,7 @@
 //! The level of detail walks this order and skips whole subtrees - a far
 //! district is drawn as one block ([`District::block_height`]).
 
-use crate::tree::{FileType, Kind, Listing, NONE, NodeId, Tree};
+use crate::tree::{FileType, Kind, Listing, NONE, NodeId, Perm, Tree};
 use crate::treemap::{Rect, squarify};
 
 /// What the layout needs of a node (a compact copy of [`crate::tree::Node`]).
@@ -25,6 +25,104 @@ pub struct LayoutNode {
     pub alloc: u64,
     pub count: u32,
     pub newest: i64,
+    pub perm: Perm,
+}
+
+/// How high the buildings stand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SizeMode {
+    /// A skyline: the height grows with the square root of the size, with
+    /// some variety by name and kind, at most three tenths of the island -
+    /// a city to fly through; the proportions are not true.
+    #[default]
+    Skyline,
+    /// The height grows with the logarithm of the size: every tenfold the
+    /// same step up (a kilobyte at the ground, the biggest file at the
+    /// top).
+    Log,
+    /// The height is linear in the size: a file of 10 GB stands a
+    /// thousand times as high as one of 10 MB. Files too small to see at
+    /// that scale are slivers, drawn dashed.
+    True,
+}
+
+impl SizeMode {
+    pub const ALL: [SizeMode; 3] = [SizeMode::Skyline, SizeMode::Log, SizeMode::True];
+    pub fn key(self) -> &'static str {
+        match self {
+            SizeMode::Skyline => "skyline",
+            SizeMode::Log => "log",
+            SizeMode::True => "true",
+        }
+    }
+    pub fn from_key(k: &str) -> Option<SizeMode> {
+        SizeMode::ALL.into_iter().find(|m| m.key() == k)
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            SizeMode::Skyline => "Skyline",
+            SizeMode::Log => "Logarithmic",
+            SizeMode::True => "True size",
+        }
+    }
+    /// The next one (the key cycles through them).
+    pub fn next(self) -> SizeMode {
+        match self {
+            SizeMode::Skyline => SizeMode::Log,
+            SizeMode::Log => SizeMode::True,
+            SizeMode::True => SizeMode::Skyline,
+        }
+    }
+}
+
+/// The height the biggest file gets in the true and logarithmic modes,
+/// as a share of its island's side (each island alone) - the biggest
+/// island's side over the whole city.
+pub const TALLEST: f32 = 0.8;
+/// A file shorter than this at the true scale is drawn this high, dashed:
+/// a sliver that says it is smaller than drawn.
+pub const SLIVER: f32 = 0.15;
+
+/// The true scale: bytes per metre of height.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scale {
+    /// The biggest file's bytes (the island's, or the whole city's).
+    pub max_bytes: f64,
+    /// Its height (m).
+    pub height: f32,
+}
+
+impl Scale {
+    /// The height of `bytes` in `mode` (and whether it is a sliver).
+    pub fn height(&self, mode: SizeMode, bytes: f64) -> (f32, bool) {
+        let max = self.max_bytes.max(1.0);
+        match mode {
+            SizeMode::True => {
+                let h = (bytes / max) as f32 * self.height;
+                if h < SLIVER {
+                    (SLIVER, true)
+                } else {
+                    (h, false)
+                }
+            }
+            SizeMode::Log => {
+                // (from a kilobyte: smaller files are slivers too)
+                let k = 1024.0;
+                let h =
+                    ((1.0 + bytes / k).ln() / (1.0 + max / k).ln().max(1e-6)) as f32 * self.height;
+                if h < SLIVER {
+                    (SLIVER, true)
+                } else {
+                    (h, false)
+                }
+            }
+            SizeMode::Skyline => (0.0, false),
+        }
+    }
+    /// The bytes a height of `metres` stands for (true mode).
+    pub fn bytes_at(&self, metres: f32) -> f64 {
+        self.max_bytes * (metres / self.height.max(1e-6)) as f64
+    }
 }
 
 /// The compact copy of a tree (made on the window's thread: a copy, no
@@ -42,6 +140,7 @@ pub fn snapshot(tree: &Tree) -> Vec<LayoutNode> {
             alloc: n.alloc,
             count: n.count,
             newest: n.newest,
+            perm: n.perm,
         })
         .collect()
 }
@@ -83,6 +182,10 @@ pub struct Building {
     pub ftype: FileType,
     pub glow: f32,
     pub hash: u32,
+    pub kind: Kind,
+    pub perm: Perm,
+    /// Smaller than drawn (a sliver at the true scale): drawn dashed.
+    pub sliver: bool,
 }
 
 /// One island's city.
@@ -106,6 +209,14 @@ pub struct CityLayout {
     pub tile_of: Vec<u32>,
     /// The towers of the districts and tiles ([`District::tall`]).
     pub tall: Vec<u32>,
+    /// How high it stands ([`SizeMode`]) and, in the true and logarithmic
+    /// modes, at what scale.
+    pub size_mode: SizeMode,
+    pub scale: Option<Scale>,
+    /// Its biggest file's bytes (the whole city's scale is made of them).
+    pub max_bytes: f64,
+    /// Its tallest building (labelled at the true and logarithmic scales).
+    pub tallest: Option<u32>,
 }
 
 impl CityLayout {
@@ -179,6 +290,11 @@ pub struct Params {
     pub by_alloc: bool,
     /// Seconds since 1970 now (the glow's reference).
     pub now: i64,
+    /// How high the buildings stand.
+    pub size: SizeMode,
+    /// The scale over the whole city (None: the island's own - its
+    /// biggest file [`TALLEST`] of its side high).
+    pub true_scale: Option<Scale>,
 }
 
 impl Default for Params {
@@ -191,6 +307,8 @@ impl Default for Params {
             gap: 0.12,
             by_alloc: true,
             now: now_secs(),
+            size: SizeMode::Skyline,
+            true_scale: None,
         }
     }
 }
@@ -280,6 +398,11 @@ pub fn layout(nodes: &[LayoutNode], p: &Params) -> CityLayout {
         .filter(|x| x.kind != Kind::Dir)
         .map(|x| bytes(x) as f64)
         .sum();
+    let max_bytes = nodes
+        .iter()
+        .filter(|x| x.kind != Kind::Dir)
+        .map(|x| bytes(x) as f64)
+        .fold(0.0, f64::max);
     let avg = file_bytes / root.count.max(1) as f64;
     let floor = (avg * p.floor_share).max(1.0);
     let mut weight = vec![0f64; n];
@@ -302,6 +425,15 @@ pub fn layout(nodes: &[LayoutNode], p: &Params) -> CityLayout {
     let side = p.scale * ((root.count as f32 + n as f32 * 0.25) + 40.0).sqrt();
     out.side = side;
     let cap = side * 0.3;
+    out.size_mode = p.size;
+    out.max_bytes = max_bytes;
+    let scale = (p.size != SizeMode::Skyline).then(|| {
+        p.true_scale.unwrap_or(Scale {
+            max_bytes: max_bytes.max(1.0),
+            height: side * TALLEST,
+        })
+    });
+    out.scale = scale;
     // depth-first; a stack of (node, rect, depth, parent district)
     struct Job {
         node: u32,
@@ -369,7 +501,10 @@ pub fn layout(nodes: &[LayoutNode], p: &Params) -> CityLayout {
                 continue;
             }
             let lot = r.area().sqrt();
-            let height = building_height(lot, child.ftype, child.hash, cap);
+            let (height, sliver) = match scale {
+                Some(sc) => sc.height(p.size, bytes(child) as f64),
+                None => (building_height(lot, child.ftype, child.hash, cap), false),
+            };
             out.placed[c] = Placed::Building(out.buildings.len() as u32);
             out.buildings.push(Building {
                 node: c as u32,
@@ -379,6 +514,9 @@ pub fn layout(nodes: &[LayoutNode], p: &Params) -> CityLayout {
                 ftype: child.ftype,
                 glow: glow(child.newest, p.now),
                 hash: child.hash,
+                kind: child.kind,
+                perm: child.perm,
+                sliver,
             });
         }
         let own_end = out.buildings.len() as u32;
@@ -395,6 +533,12 @@ pub fn layout(nodes: &[LayoutNode], p: &Params) -> CityLayout {
     while let Some(d) = open.pop() {
         close(&mut out, d);
     }
+    out.tallest = out
+        .buildings
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.height.total_cmp(&b.1.height))
+        .map(|(k, _)| k as u32);
     finish(&mut out);
     make_tiles(&mut out);
     out
@@ -968,5 +1112,166 @@ mod tests {
         }
         t.recount();
         t
+    }
+
+    /// A tree of files of these sizes in one folder.
+    fn sized(sizes: &[u64]) -> Tree {
+        let mut t = Tree::new(OsStr::new("/"), 0);
+        for (k, &size) in sizes.iter().enumerate() {
+            t.push(Entry {
+                parent: 0,
+                name: OsStr::new(&format!("f{k}.bin")).into(),
+                kind: Kind::File,
+                size,
+                alloc: size,
+                mtime: 1_000,
+            })
+            .unwrap();
+        }
+        t.nodes[0].listing = Listing::Listed;
+        t
+    }
+
+    fn height_of(l: &CityLayout, node: NodeId) -> (f32, bool) {
+        let Placed::Building(b) = l.placed[node as usize] else {
+            panic!("no building")
+        };
+        let b = &l.buildings[b as usize];
+        (b.height, b.sliver)
+    }
+
+    #[test]
+    fn at_true_size_ten_gigabytes_stand_a_thousand_times_as_high_as_ten_megabytes() {
+        let gb10 = 10_000_000_000u64;
+        let mb10 = 10_000_000u64;
+        let t = sized(&[gb10, mb10, 1000, 0]);
+        // (a city of many islands: the biggest file 10 km high)
+        let p = Params {
+            size: SizeMode::True,
+            true_scale: Some(Scale {
+                max_bytes: gb10 as f64,
+                height: 10_000.0,
+            }),
+            ..Params::default()
+        };
+        let l = layout(&snapshot(&t), &p);
+        let (big, s1) = height_of(&l, 1);
+        let (small, s2) = height_of(&l, 2);
+        assert!(!s1 && !s2, "{big} {small}");
+        let ratio = big / small;
+        assert!((ratio - 1000.0).abs() < 1.0, "{ratio}");
+        // the island alone: its biggest TALLEST of its side high
+        let alone = layout(
+            &snapshot(&t),
+            &Params {
+                size: SizeMode::True,
+                ..Params::default()
+            },
+        );
+        assert!((height_of(&alone, 1).0 - alone.side * TALLEST).abs() < 1e-3);
+        let sc = l.scale.unwrap();
+        assert!((sc.bytes_at(big) - gb10 as f64).abs() / (gb10 as f64) < 1e-6);
+        // a kilobyte and nothing: slivers, drawn dashed (smaller than shown)
+        assert_eq!(height_of(&l, 3), (SLIVER, true));
+        assert_eq!(height_of(&l, 4), (SLIVER, true));
+        // the tallest is known (it is labelled with its size)
+        let tallest = l.tallest.map(|b| l.buildings[b as usize].node);
+        assert_eq!(tallest, Some(1));
+    }
+
+    #[test]
+    fn the_logarithmic_heights_step_evenly_by_tenfold() {
+        let t = sized(&[1 << 30, 1 << 20, 1 << 10, 1]);
+        let p = Params {
+            size: SizeMode::Log,
+            ..Params::default()
+        };
+        let l = layout(&snapshot(&t), &p);
+        let h: Vec<f32> = (1..=3).map(|n| height_of(&l, n).0).collect();
+        assert!(h[0] > h[1] && h[1] > h[2], "{h:?}");
+        // GiB - MiB about as far as MiB - KiB (each 1024 times)
+        let a = h[0] - h[1];
+        let b = h[1] - h[2];
+        assert!((a / b - 1.0).abs() < 0.15, "{a} {b}");
+        assert!(height_of(&l, 4).1, "a byte is a sliver");
+    }
+
+    #[test]
+    fn one_scale_for_the_whole_city_is_kept() {
+        let t = sized(&[1_000_000, 500_000]);
+        let city = Scale {
+            max_bytes: 100_000_000.0,
+            height: 1000.0,
+        };
+        let p = Params {
+            size: SizeMode::True,
+            true_scale: Some(city),
+            ..Params::default()
+        };
+        let l = layout(&snapshot(&t), &p);
+        // (a megabyte of a hundred: a hundredth of 1000 m)
+        assert!((height_of(&l, 1).0 - 10.0).abs() < 1e-3);
+        assert!((height_of(&l, 2).0 - 5.0).abs() < 1e-3);
+        assert_eq!(l.scale, Some(city));
+    }
+
+    #[test]
+    fn a_far_block_at_true_size_keeps_its_tallest_as_a_tower() {
+        // a folder of many small files and one huge one: from afar a flat
+        // block (most of its files) with the huge one standing on it
+        let mut sizes = vec![2000u64; 300];
+        sizes.push(50_000_000_000);
+        let mut t = Tree::new(OsStr::new("/"), 0);
+        let d = t
+            .push(Entry {
+                parent: 0,
+                name: OsStr::new("d").into(),
+                kind: Kind::Dir,
+                size: 0,
+                alloc: 0,
+                mtime: 0,
+            })
+            .unwrap();
+        for (k, &size) in sizes.iter().enumerate() {
+            t.push(Entry {
+                parent: d,
+                name: OsStr::new(&format!("f{k}")).into(),
+                kind: Kind::File,
+                size,
+                alloc: size,
+                mtime: 0,
+            })
+            .unwrap();
+        }
+        for n in &mut t.nodes {
+            n.listing = Listing::Listed;
+        }
+        let l = layout(
+            &snapshot(&t),
+            &Params {
+                size: SizeMode::True,
+                ..Params::default()
+            },
+        );
+        let Placed::District(di) = l.placed[d as usize] else {
+            panic!()
+        };
+        let dist = &l.districts[di as usize];
+        assert!(dist.block_height <= SLIVER * 2.0, "{}", dist.block_height);
+        let towers = &l.tall[dist.tall.0 as usize..dist.tall.1 as usize];
+        let top = towers
+            .iter()
+            .map(|&b| l.buildings[b as usize].height)
+            .fold(0.0, f32::max);
+        assert!((top - l.side * TALLEST).abs() < 1e-3, "{top}");
+    }
+
+    #[test]
+    fn the_skyline_is_as_it_was() {
+        let t = tree();
+        let a = layout(&snapshot(&t), &Params::default());
+        assert_eq!(a.size_mode, SizeMode::Skyline);
+        assert!(a.scale.is_none());
+        assert!(a.buildings.iter().all(|b| !b.sliver));
     }
 }

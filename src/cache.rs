@@ -3,10 +3,10 @@
 //! Windows `%LOCALAPPDATA%`) so that the city stands at once on the next
 //! start while the new walk runs.
 //!
-//! A file: `AFMWALK2`, a JSON header's length and the header (what was
+//! A file: `AFMWALK3`, a JSON header's length and the header (what was
 //! walked, when, how many nodes), the nodes (parent, kind, listing, size,
-//! bytes on the disk, time, name - variable-length integers), and the
-//! SHA-256 of all that.
+//! bytes on the disk, time, permissions, name - variable-length integers),
+//! and the SHA-256 of all that.
 //!
 //! Private: the folder is made 0700 and every file 0600 (the names of
 //! private folders, removable media and remote backends are in them).
@@ -17,11 +17,11 @@
 //! folder, sizes in bounds, the checksum): a file that is cut, corrupt or
 //! from another version is ignored - the walk simply starts from nothing.
 
-use crate::tree::{Entry, Kind, Listing, Tree, os_from_bytes, os_to_bytes};
+use crate::tree::{Entry, Kind, Listing, Perm, Tree, os_from_bytes, os_to_bytes};
 use ring::digest::{SHA256, digest};
 use std::path::{Path, PathBuf};
 
-const MAGIC: &[u8; 8] = b"AFMWALK2";
+const MAGIC: &[u8; 8] = b"AFMWALK3";
 /// No cache file is read beyond this many nodes.
 pub const MAX_NODES: usize = 8_000_000;
 const MAX_NAME: usize = 4096;
@@ -129,6 +129,9 @@ pub fn encode(tree: &Tree, source: &str, saved: i64) -> Vec<u8> {
         put_varint(&mut out, n.size);
         put_varint(&mut out, n.alloc);
         put_varint(&mut out, zigzag(n.mtime));
+        put_varint(&mut out, n.perm.mode as u64);
+        out.push(n.perm.owner);
+        out.push(n.perm.may);
         let name = os_to_bytes(&n.name);
         let name = &name[..name.len().min(MAX_NAME)];
         put_varint(&mut out, name.len() as u64);
@@ -166,6 +169,15 @@ pub fn decode(bytes: &[u8]) -> Option<(Header, Tree)> {
         let size = r.varint()?;
         let alloc = r.varint()?;
         let mtime = unzigzag(r.varint()?);
+        let mode = r.varint()?;
+        if mode > 0o7777 {
+            return None;
+        }
+        let perm = Perm {
+            mode: mode as u16,
+            owner: r.byte()?,
+            may: r.byte()?,
+        };
         let len = r.varint()? as usize;
         if len > MAX_NAME {
             return None;
@@ -182,14 +194,17 @@ pub fn decode(bytes: &[u8]) -> Option<(Header, Tree)> {
             if parent as usize >= i {
                 return None;
             }
-            t.push(Entry {
-                parent,
-                name: name.into_boxed_os_str(),
-                kind,
-                size,
-                alloc,
-                mtime,
-            })?;
+            t.push_with(
+                Entry {
+                    parent,
+                    name: name.into_boxed_os_str(),
+                    kind,
+                    size,
+                    alloc,
+                    mtime,
+                },
+                perm,
+            )?;
         }
         if kind == Kind::Dir {
             listings.push((i as u32, listing));
@@ -390,6 +405,12 @@ mod tests {
         });
         t.nodes[0].listing = Listing::Listed;
         t.nodes[a as usize].listing = Listing::Denied;
+        // (the permissions as the walk saw them)
+        t.nodes[2].perm = Perm {
+            mode: 0o4755,
+            owner: crate::tree::Owner::Root as u8,
+            may: Perm::KNOWN | Perm::MODE | Perm::READ | Perm::EXEC,
+        };
         t
     }
 
@@ -408,7 +429,9 @@ mod tests {
                 (y.parent, y.kind, y.listing, y.size, y.mtime)
             );
             assert_eq!((x.total, x.count, x.newest), (y.total, y.count, y.newest));
+            assert_eq!(x.perm, y.perm);
         }
+        assert!(back.nodes[2].perm.setuid());
     }
 
     #[test]

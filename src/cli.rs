@@ -82,6 +82,9 @@ pub struct Window {
     pub demo: bool,
     /// The demo's size (`--demo-scale`, 1: a few hundred thousand entries).
     pub demo_scale: f32,
+    /// The level of detail's state over the view and on stderr
+    /// (`--debug-lod`: what a flicker on another GPU is made of).
+    pub debug_lod: bool,
 }
 
 impl Default for Window {
@@ -98,6 +101,7 @@ impl Default for Window {
             anonymous: None,
             demo: false,
             demo_scale: 1.0,
+            debug_lod: false,
         }
     }
 }
@@ -139,6 +143,7 @@ const WINDOW: &[(&str, bool)] = &[
     ("--anonymous", false),
     ("--demo", false),
     ("--demo-scale", true),
+    ("--debug-lod", false),
 ];
 const MODES: &[&str] = &[
     "--help",
@@ -422,6 +427,7 @@ fn window(raw: &[OsString], args: &[String], rest: &[OsString]) -> Result<Window
             "--fixed-lod" => w.fixed_lod = true,
             "--foreground" | "-F" | "--after-update" => w.foreground = true,
             "--demo" => w.demo = true,
+            "--debug-lod" => w.debug_lod = true,
             "--demo-scale" => {
                 w.demo_scale = number::<f32>(args, k)?.clamp(0.01, 20.0);
                 w.demo = true;
@@ -501,6 +507,12 @@ mod tests {
         assert_eq!(w.paths, vec![PathBuf::from("/data")]);
         let e = p("--no-mpc").unwrap_err().0;
         assert!(e.contains("did you mean --no-mcp?"), "{e}");
+        let Ok(Command::Window(w)) = p("--debug-lod") else {
+            panic!()
+        };
+        assert!(w.debug_lod);
+        let e = p("--debuglod").unwrap_err().0;
+        assert!(e.contains("did you mean --debug-lod?"), "{e}");
         assert!(p("--frobnicate").is_err());
         assert!(p("--all").unwrap_err().0.contains("--benchmark"));
         // after `--`: folders, whatever they look like

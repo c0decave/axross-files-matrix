@@ -3,9 +3,9 @@
 //! layout thread; the placement of all of them.
 
 use crate::cache;
-use crate::city::{IslandCity, IslandInstances, Ring, boxes_of, make_instances};
+use crate::city::{ColorMode, IslandCity, IslandInstances, Ring, boxes_of, make_instances_as};
 use crate::hw::HwIsland;
-use crate::layout::{CityLayout, Params, layout, snapshot};
+use crate::layout::{CityLayout, Params, Scale, SizeMode, layout, snapshot};
 use crate::math::Aabb;
 use crate::mcp::{Backend, Client};
 use crate::mounts::{Mount, MountKind};
@@ -39,6 +39,12 @@ pub enum IslandSource {
     },
     /// The machine itself.
     Hardware,
+    /// One of the system's own trees (/dev, /proc, /sys) below `root`
+    /// (`/`; a test's fixture).
+    System {
+        kind: crate::systree::SysKind,
+        root: PathBuf,
+    },
 }
 
 impl IslandSource {
@@ -62,6 +68,9 @@ impl IslandSource {
             IslandSource::Synthetic { files, seed } => format!("synthetic:{files}:{seed}"),
             IslandSource::Demo { place, seed, scale } => format!("demo:{place:?}:{seed}:{scale}"),
             IslandSource::Hardware => "hardware".into(),
+            IslandSource::System { kind, root } => {
+                format!("system:{}:{}", kind.dir(), root.to_string_lossy())
+            }
         }
     }
 
@@ -120,6 +129,12 @@ pub struct Island {
     /// this tree's): drawn, but not picked or labelled until the new
     /// layout comes.
     pub stale: bool,
+    /// The look was changed (the size or colour mode): the next layout or
+    /// instances morph from what is shown.
+    pub morph_next: bool,
+    /// When its walk last began (the system's trees are read again now
+    /// and then).
+    pub walk_started: Instant,
 }
 
 impl Island {
@@ -137,6 +152,7 @@ impl Island {
             IslandSource::Synthetic { .. } => "synthetic".into(),
             IslandSource::Demo { place, .. } => place.name().into(),
             IslandSource::Hardware => "This machine".into(),
+            IslandSource::System { kind, root } => root.join(kind.dir()).as_os_str().to_os_string(),
         };
         Island {
             id,
@@ -162,6 +178,8 @@ impl Island {
             saved: false,
             epoch: 0,
             stale: false,
+            morph_next: false,
+            walk_started: Instant::now(),
         }
     }
 
@@ -199,6 +217,10 @@ impl Island {
                 scale: *scale,
             }),
             IslandSource::Hardware => None,
+            IslandSource::System { kind, root } => Some(Source::System {
+                kind: *kind,
+                root: root.clone(),
+            }),
         }
     }
 
@@ -270,6 +292,15 @@ impl Island {
     }
 }
 
+/// How the city is to look: how high it stands (and at what scale over
+/// the whole city), what its colours say.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Look {
+    pub size: SizeMode,
+    pub scale: Option<Scale>,
+    pub color: ColorMode,
+}
+
 /// A layout asked of the layout thread: the tree itself (lent; the
 /// thread makes its compact copy), where the island stands and how it
 /// looks - the instances come back with the layout.
@@ -281,15 +312,18 @@ pub struct Job {
     pub offset: [f32; 2],
     pub theme: &'static crate::theme::Theme,
     pub by_alloc: bool,
+    pub look: Look,
 }
 
-/// Instances for a layout at a new place (another island grew).
+/// Instances for a layout at a new place (another island grew), or in
+/// another colour mode.
 pub struct PlaceJob {
     pub id: u64,
     pub layout: Arc<CityLayout>,
     pub ring: Ring,
     pub offset: [f32; 2],
     pub theme: &'static crate::theme::Theme,
+    pub color: ColorMode,
 }
 
 enum Work {
@@ -350,7 +384,9 @@ impl LayoutWorker {
                         take(w);
                     }
                     for (_, p) in places {
-                        let inst = Arc::new(make_instances(&p.layout, p.ring, p.offset, p.theme));
+                        let inst = Arc::new(make_instances_as(
+                            &p.layout, p.ring, p.offset, p.theme, p.color,
+                        ));
                         if done_tx
                             .send(Made::Placed {
                                 id: p.id,
@@ -372,13 +408,21 @@ impl LayoutWorker {
                         drop(job.tree);
                         let params = Params {
                             by_alloc: job.by_alloc,
+                            size: job.look.size,
+                            true_scale: job.look.scale,
                             ..Params::default()
                         };
                         let l = Arc::new(layout(&nodes, &params));
                         drop(nodes);
                         let boxes = boxes_of(&l);
                         let bvh = Bvh::build(&boxes);
-                        let inst = Arc::new(make_instances(&l, job.ring, job.offset, job.theme));
+                        let inst = Arc::new(make_instances_as(
+                            &l,
+                            job.ring,
+                            job.offset,
+                            job.theme,
+                            job.look.color,
+                        ));
                         let done = Done {
                             id: job.id,
                             generation: job.generation,
@@ -537,6 +581,8 @@ pub struct Startup {
     pub locals: Vec<LocalIsland>,
     pub machine: Option<crate::hw::Machine>,
     pub hw: Option<HwIsland>,
+    /// The system's own trees present (islands of their own kind).
+    pub systems: Vec<crate::systree::SysKind>,
 }
 
 /// What to look at at the start.
@@ -548,6 +594,9 @@ pub struct StartupWants {
     pub show_binds: bool,
     pub hardware: bool,
     pub machine: Option<crate::hw::Machine>,
+    /// The system's own trees below this root (`/`): those present become
+    /// islands (None: none).
+    pub system_root: Option<PathBuf>,
 }
 
 /// The start's work: the mounts (pseudo ones, bind mounts of a file system
@@ -566,6 +615,11 @@ pub fn startup(probe: &dyn Probe, w: &StartupWants) -> Startup {
         Vec::new()
     };
     let mut locals = Vec::new();
+    let systems = w
+        .system_root
+        .as_ref()
+        .map(|r| crate::systree::SysKind::present(r))
+        .unwrap_or_default();
     if !w.paths.is_empty() {
         for p in &w.paths {
             locals.push(LocalIsland {
@@ -587,6 +641,12 @@ pub fn startup(probe: &dyn Probe, w: &StartupWants) -> Startup {
             // (a file bind-mounted into place - /etc/hosts in a container
             // - is no island)
             if !probe.is_dir(&m.mount_point) {
+                continue;
+            }
+            // (/dev, /proc and /sys are islands of their own kind)
+            if w.system_root.as_deref() == Some(std::path::Path::new("/"))
+                && crate::systree::tree_of(&m.mount_point).is_some()
+            {
                 continue;
             }
             let disks = match &machine {
@@ -613,5 +673,6 @@ pub fn startup(probe: &dyn Probe, w: &StartupWants) -> Startup {
         locals,
         machine,
         hw,
+        systems,
     }
 }

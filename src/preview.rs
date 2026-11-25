@@ -249,23 +249,87 @@ pub fn other_text(b: &[u8]) -> Option<String> {
     candidate.filter(|t| reads(t))
 }
 
-/// `rwxr-x---` and the like.
+/// `rwxr-x---` and the like, with the type's letter first (`d` a folder,
+/// `l` a link, `b` and `c` devices, `p` a pipe, `s` a socket) and the
+/// special bits where they are (`s`/`S` set-user-id and set-group-id,
+/// `t`/`T` sticky).
 pub fn mode_string(mode: u32, dir: bool, link: bool) -> String {
     let mut s = String::with_capacity(10);
+    let fmt = mode & 0o170000;
     s.push(if link {
         'l'
     } else if dir {
         'd'
     } else {
-        '-'
+        match fmt {
+            0o060000 => 'b',
+            0o020000 => 'c',
+            0o010000 => 'p',
+            0o140000 => 's',
+            _ => '-',
+        }
     });
-    for shift in [6, 3, 0] {
-        let bits = (mode >> shift) & 7;
-        s.push(if bits & 4 != 0 { 'r' } else { '-' });
-        s.push(if bits & 2 != 0 { 'w' } else { '-' });
-        s.push(if bits & 1 != 0 { 'x' } else { '-' });
-    }
+    let perm = crate::tree::Perm {
+        mode: (mode & 0o7777) as u16,
+        owner: 0,
+        may: crate::tree::Perm::MODE,
+    };
+    s.push_str(&perm.mode_string());
     s
+}
+
+/// A group's name from a group text (`/etc/group`), by its id.
+pub fn group_name(group: &str, gid: u32) -> Option<String> {
+    group.lines().find_map(|l| {
+        let mut f = l.split(':');
+        let name = f.next()?;
+        let _ = f.next();
+        let id: u32 = f.next()?.parse().ok()?;
+        (id == gid).then(|| name.to_string())
+    })
+}
+
+/// A device number's major and minor parts (Linux's encoding; macOS's
+/// and the BSDs' eight and twenty-four bits).
+pub fn dev_numbers(rdev: u64) -> (u64, u64) {
+    if cfg!(any(target_os = "macos", target_os = "freebsd")) {
+        ((rdev >> 24) & 0xff, rdev & 0xff_ffff)
+    } else {
+        (
+            ((rdev >> 8) & 0xfff) | ((rdev >> 32) & !0xfff),
+            (rdev & 0xff) | ((rdev >> 12) & !0xff),
+        )
+    }
+}
+
+/// What stands out about an entry's permissions, in words.
+pub fn special_words(perm: crate::tree::Perm, kind: crate::tree::Kind) -> Vec<&'static str> {
+    let mut w = Vec::new();
+    if kind == crate::tree::Kind::Link || !perm.has_mode() {
+        return w;
+    }
+    if kind != crate::tree::Kind::Dir && perm.setuid() {
+        w.push("set-user-id: runs with its owner's rights");
+    }
+    if perm.setgid() {
+        w.push(if kind == crate::tree::Kind::Dir {
+            "set-group-id: what is made in it takes its group"
+        } else {
+            "set-group-id: runs with its group's rights"
+        });
+    }
+    if perm.world_writable() {
+        w.push(if kind == crate::tree::Kind::Dir && perm.sticky() {
+            "anyone may add to it; sticky: only an owner removes theirs"
+        } else if kind == crate::tree::Kind::Dir {
+            "anyone may add, remove and swap what is in it"
+        } else {
+            "anyone may change it"
+        });
+    } else if kind == crate::tree::Kind::Dir && perm.sticky() {
+        w.push("sticky: only an owner removes theirs");
+    }
+    w
 }
 
 /// A user's name from a passwd text (`/etc/passwd`), by its id.
@@ -400,14 +464,53 @@ pub fn local_details(path: &Path) -> Details {
                     ),
                 ));
                 let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+                let groups = std::fs::read_to_string("/etc/group").unwrap_or_default();
                 let owner = user_name(&passwd, m.uid()).unwrap_or_else(|| m.uid().to_string());
-                rows.push((
-                    "owner".into(),
-                    format!("{owner} (uid {}, gid {})", m.uid(), m.gid()),
-                ));
+                let group = group_name(&groups, m.gid()).unwrap_or_else(|| m.gid().to_string());
+                rows.push(("owner".into(), format!("{owner} (uid {})", m.uid())));
+                rows.push(("group".into(), format!("{group} (gid {})", m.gid())));
+                let kind = if ft.is_symlink() {
+                    crate::tree::Kind::Link
+                } else if ft.is_dir() {
+                    crate::tree::Kind::Dir
+                } else if ft.is_file() {
+                    crate::tree::Kind::File
+                } else {
+                    crate::tree::Kind::Other
+                };
+                let perm = crate::walk::perm_of(&m, kind);
+                rows.push(("you can".into(), perm.may_words(kind)));
+                for w in special_words(perm, kind) {
+                    rows.push(("note".into(), w.into()));
+                }
+                use std::os::unix::fs::FileTypeExt;
+                if ft.is_block_device() || ft.is_char_device() {
+                    let (major, minor) = dev_numbers(m.rdev());
+                    rows.push((
+                        "device".into(),
+                        format!(
+                            "{} device {major}:{minor}",
+                            if ft.is_block_device() {
+                                "block"
+                            } else {
+                                "character"
+                            }
+                        ),
+                    ));
+                }
             }
             #[cfg(not(unix))]
-            rows.push(("read-only".into(), m.permissions().readonly().to_string()));
+            {
+                rows.push(("read-only".into(), m.permissions().readonly().to_string()));
+                rows.push((
+                    "you can".into(),
+                    if m.permissions().readonly() {
+                        "read (the read-only attribute; the access lists are not read)".into()
+                    } else {
+                        "read, write (the access lists are not read)".into()
+                    },
+                ));
+            }
         }
     }
     Details { rows }
@@ -418,6 +521,11 @@ pub fn local_details(path: &Path) -> Details {
 /// (a FIFO opens at once), then checked on the handle itself: what is read
 /// is what was checked.
 pub fn read_regular(path: &Path, cap: u64) -> std::io::Result<Vec<u8>> {
+    // (lstat first: a device, a pipe or a socket is never opened at all -
+    // opening one can act: a watchdog armed, a tape rewound)
+    if !std::fs::symlink_metadata(path)?.file_type().is_file() {
+        return Ok(Vec::new());
+    }
     let mut o = std::fs::OpenOptions::new();
     o.read(true);
     #[cfg(unix)]
@@ -440,11 +548,36 @@ pub fn read_regular(path: &Path, cap: u64) -> std::io::Result<Vec<u8>> {
     Ok(b)
 }
 
+/// `/proc/PID` (a process's folder: its summary is shown).
+fn is_process_dir(path: &Path) -> bool {
+    let mut c = path.components();
+    c.next() == Some(std::path::Component::RootDir)
+        && c.next() == Some(std::path::Component::Normal("proc".as_ref()))
+        && matches!(c.next(), Some(std::path::Component::Normal(p)) if p.to_str().is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())))
+        && c.next().is_none()
+}
+
 /// Reads a preview of `at` (named `name`, `size` bytes as the walk saw it).
 pub fn load(at: &Where, name: &str, size: u64, is_dir: bool) -> Preview {
     match at {
         Where::Local(path) => {
             let details = local_details(path);
+            // (the system's own trees: crate::systree's rules)
+            let rule = crate::systree::preview_rule(path);
+            if let crate::systree::PreviewRule::Off(why) = rule {
+                return Preview {
+                    content: Content::Error(why.into()),
+                    truncated: false,
+                    details,
+                };
+            }
+            if rule != crate::systree::PreviewRule::Normal && is_process_dir(path) {
+                return Preview {
+                    content: Content::Text(crate::systree::process_summary(path)),
+                    truncated: false,
+                    details,
+                };
+            }
             if is_dir {
                 return Preview {
                     content: Content::Empty,
@@ -458,7 +591,12 @@ pub fn load(at: &Where, name: &str, size: u64, is_dir: bool) -> Preview {
             } else {
                 TEXT_BYTES as u64
             };
-            let read = read_regular(path, cap);
+            let read = match rule {
+                crate::systree::PreviewRule::Bounded { cap: c, time } => {
+                    crate::systree::read_bounded(path, c.min(cap), time)
+                }
+                _ => read_regular(path, cap),
+            };
             let (content, truncated) = match read {
                 Ok(b) => classify(&b, name, size),
                 Err(e) => (Content::Error(e.to_string()), false),

@@ -10,7 +10,7 @@
 //! ([`Walker::list`]): when the camera comes near.
 
 use crate::mcp::{Client, PathArg, RemoteEntry};
-use crate::tree::{Batch, Entry, Kind, Listing, ListingUpdate, NodeId};
+use crate::tree::{Batch, Entry, Kind, Listing, ListingUpdate, Me, NodeId, Perm};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -47,6 +47,12 @@ pub enum Source {
         place: crate::demo::Place,
         seed: u64,
         scale: f32,
+    },
+    /// One of the system's own trees ([`crate::systree`]) below `root`
+    /// (`/`; a test's fixture).
+    System {
+        kind: crate::systree::SysKind,
+        root: PathBuf,
     },
 }
 
@@ -172,6 +178,9 @@ impl Walker {
                         .map_or(0, |d| d.as_secs() as i64);
                     emit(crate::demo::entries(place, seed, scale, now), out)
                 }
+                Source::System { kind, root } => {
+                    emit_system(crate::systree::read(kind, &root), out)
+                }
             });
         Walker {
             requests: req_tx,
@@ -279,10 +288,16 @@ const FLUSH_EVERY: Duration = Duration::from_millis(40);
 
 impl Out {
     fn push(&mut self, e: Entry) -> NodeId {
+        self.push_with(e, Perm::default())
+    }
+    /// An entry with its permissions (the batch's `perms` keep in step
+    /// with its entries).
+    fn push_with(&mut self, e: Entry, perm: Perm) -> NodeId {
         let id = self.next_id;
         self.next_id += 1;
         self.entries += 1;
         self.batch.entries.push(e);
+        self.batch.perms.push(perm);
         id
     }
     fn listing(&mut self, dir: NodeId, listing: Listing) {
@@ -296,6 +311,7 @@ impl Out {
                 first_id: self.next_id,
                 entries: Vec::with_capacity(256),
                 listings: Vec::new(),
+                perms: Vec::new(),
             };
             let batch = std::mem::replace(&mut self.batch, next);
             if self
@@ -369,6 +385,22 @@ struct Found {
     mtime: i64,
     /// A folder on another device (a mountpoint).
     foreign: bool,
+    perm: Perm,
+}
+
+/// The permissions in `m` (lstat's) for the user running the program.
+#[cfg(unix)]
+pub fn perm_of(m: &std::fs::Metadata, kind: Kind) -> Perm {
+    use std::os::unix::fs::MetadataExt;
+    Perm::unix(m.mode(), m.uid(), m.gid(), kind, Me::current())
+}
+#[cfg(not(unix))]
+pub fn perm_of(m: &std::fs::Metadata, kind: Kind) -> Perm {
+    // (Windows: the read-only attribute; an ACL that denies shows as a
+    // folder that cannot be read, or metadata that cannot be had)
+    let _ = Me::current();
+    let _ = kind;
+    Perm::plain(true, m.permissions().readonly())
 }
 
 #[cfg(unix)]
@@ -422,14 +454,17 @@ fn read_local(
             Some(_) => Kind::Other,
             None => Kind::Other,
         };
-        let (size, alloc, mtime, foreign) = match &meta {
+        let (size, alloc, mtime, foreign, perm) = match &meta {
             Ok(m) => (
                 if kind == Kind::Dir { 0 } else { m.len() },
                 if kind == Kind::Dir { 0 } else { alloc_of(m) },
                 mtime_of(m),
                 kind == Kind::Dir && device.is_some_and(|d| d != device_of(m)),
+                perm_of(m, kind),
             ),
-            Err(_) => (0, 0, 0, false),
+            // (its metadata denied: nothing can be said - on Windows an
+            // ACL that denies)
+            Err(_) => (0, 0, 0, false, Perm::plain(false, true)),
         };
         out.push(Found {
             name,
@@ -438,6 +473,7 @@ fn read_local(
             alloc,
             mtime,
             foreign,
+            perm,
         });
         if out.len() >= PIECE && !piece(std::mem::take(&mut out), true) {
             return Ok(true);
@@ -618,6 +654,18 @@ mod deep {
             };
             #[allow(clippy::unnecessary_cast)]
             let foreign = ok && kind == Kind::Dir && device.is_some_and(|d| d != st.st_dev as u64);
+            #[allow(clippy::unnecessary_cast)]
+            let perm = if ok {
+                crate::tree::Perm::unix(
+                    st.st_mode as u32,
+                    st.st_uid as u32,
+                    st.st_gid as u32,
+                    kind,
+                    crate::tree::Me::current(),
+                )
+            } else {
+                crate::tree::Perm::default()
+            };
             out.push(Found {
                 name: OsString::from_vec(bytes.to_vec()),
                 kind,
@@ -625,6 +673,7 @@ mod deep {
                 alloc,
                 mtime,
                 foreign,
+                perm,
             });
             if out.len() >= super::PIECE && !piece(std::mem::take(&mut out), true) {
                 return Ok(true);
@@ -827,14 +876,17 @@ fn walk_local(
             }
             let child_path = path.join(&f.name);
             let is_dir = f.kind == Kind::Dir;
-            let id = out.push(Entry {
-                parent: done.dir,
-                name: f.name.into_boxed_os_str(),
-                kind: f.kind,
-                size: f.size,
-                alloc: f.alloc,
-                mtime: f.mtime,
-            });
+            let id = out.push_with(
+                Entry {
+                    parent: done.dir,
+                    name: f.name.into_boxed_os_str(),
+                    kind: f.kind,
+                    size: f.size,
+                    alloc: f.alloc,
+                    mtime: f.mtime,
+                },
+                f.perm,
+            );
             if !is_dir {
                 continue;
             }
@@ -1280,6 +1332,39 @@ fn emit(entries: Vec<Entry>, mut out: Out) {
     out.status(0, true, None, true);
 }
 
+/// One of the system's trees, as read, sent as a walk sends it.
+fn emit_system(r: crate::systree::Reading, mut out: Out) {
+    // (ids: the root 0, the k-th found k + 1 - parents come first)
+    for f in &r.found {
+        if out.cancelled() {
+            return;
+        }
+        out.push_with(
+            Entry {
+                parent: f.parent as NodeId,
+                name: f.name.clone().into_boxed_os_str(),
+                kind: f.kind,
+                size: f.size,
+                alloc: f.size,
+                mtime: f.mtime,
+            },
+            f.perm,
+        );
+        if out.batch.entries.len() >= BATCH && !out.flush(true) {
+            return;
+        }
+    }
+    out.listing(0, r.root_listing.unwrap_or(Listing::Listed));
+    for (k, f) in r.found.iter().enumerate() {
+        if let Some(l) = f.listing {
+            out.listing(k as NodeId + 1, l);
+        }
+    }
+    out.note = r.note;
+    out.flush(true);
+    out.status(0, true, None, true);
+}
+
 /// Walks `source` to the end on this thread (the headless modes): the
 /// tree, and the status at the end.
 pub fn walk_blocking(
@@ -1418,6 +1503,40 @@ mod tests {
         if !running_as_root() {
             assert_eq!(l.listing, Listing::Denied);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_walk_keeps_each_entry_s_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Scratch::new("perms");
+        let p = dir.path();
+        let set = |name: &str, mode: u32| {
+            std::fs::write(p.join(name), b"x").unwrap();
+            std::fs::set_permissions(p.join(name), std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set("private", 0o000);
+        set("suid", 0o4755);
+        set("everyone", 0o666);
+        std::fs::create_dir(p.join("shared")).unwrap();
+        std::fs::set_permissions(p.join("shared"), std::fs::Permissions::from_mode(0o1777))
+            .unwrap();
+        std::os::unix::fs::symlink("/", p.join("up")).unwrap();
+        let (t, _) = walk_blocking(local(p), Limits::default(), OsStr::new("r"));
+        let perm = |n: &str| find(&t, n).unwrap().perm;
+        use crate::tree::{Access, Owner, Special};
+        assert_eq!(perm("private").owner(), Owner::Me);
+        assert_eq!(perm("suid").special(Kind::File), Special::SetId);
+        assert_eq!(perm("everyone").special(Kind::File), Special::WorldWritable);
+        assert_eq!(perm("shared").special(Kind::Dir), Special::Sticky);
+        // (a link: never followed - what it points to is not asked)
+        assert_eq!(perm("up").access(Kind::Link), Access::Unknown);
+        if !running_as_root() {
+            assert_eq!(perm("private").access(Kind::File), Access::None);
+        }
+        std::fs::set_permissions(p.join("private"), std::fs::Permissions::from_mode(0o644))
+            .unwrap();
+        std::fs::set_permissions(p.join("shared"), std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     #[cfg(unix)]

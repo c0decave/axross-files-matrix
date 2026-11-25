@@ -8,7 +8,13 @@ with real file access. Written in Rust (wgpu and egui), a companion of
 
 - **Every mountpoint is an island** - the local disks, every mount the
   system shows (pseudo file systems hidden), and, when axross is installed,
-  every remote backend of its MCP server (SFTP, S3, WebDAV, ...)
+  every remote backend of its MCP server (SFTP, S3, WebDAV, ...); `/dev`,
+  `/proc` (its processes by memory) and a shallow `/sys` are islands of
+  their own kind beside the machine - listed, never opened
+- **True size and access at a key** - B: skyline, logarithmic or true
+  size (a 10 GB file a thousand times as high as one of 10 MB); P: the
+  colours by access (whose it is, what you may, set-id and world-writable
+  in amber), with search words like `is:setuid`
 - **Folders are districts, files are buildings** - a squarified treemap by
   bytes with streets between the districts; a building's footprint and
   height by its size, its colour by its type, its glow by how recently it
@@ -118,6 +124,24 @@ again (after 2, 4, 8 ... seconds); the systems that were open open again
 with it, on their islands. One that keeps ending within a minute of its
 start is left after five tries, said in Sources (*try again*).
 
+## Troubleshooting
+
+- **No window, or a slow one**: `axross-files-matrix --adapters` lists
+  every GPU adapter and API found and the one used; paste it into a bug
+  report (see [GPU](#gpu)).
+- **Things flicker** (far below when flying high, at a district's edge):
+  start with `--debug-lod`. A box over the view (and a line on stderr once
+  a second) says how many districts and tiles change form a second (a
+  block or its buildings), how many boxes are drawn, the eye's height, the
+  near plane (the depth is reversed, with no far plane), MSAA, whether the
+  view counts as moving, the height mode and the adapter with its API.
+  Districts changing form many times a second while the view rests point
+  at the level of detail; none while things flicker point at the depth,
+  the anti-aliasing or the driver - say which in the report, with the
+  lines.
+- **The picture dims for a moment**: the flash guard veiled a part of the
+  picture that was about to flash ([docs/FLASH_SAFETY.md](docs/FLASH_SAFETY.md)).
+
 ## GPU
 
 The city is drawn by [wgpu](https://wgpu.rs) - Vulkan, Metal, DirectX 12
@@ -194,7 +218,7 @@ it found stays) and read again (*walk again*).
 | F | free flight / orbit and map |
 | drag, Shift+drag | orbit: turn, pan |
 | click | choose (orbit: and fly there); double-click: fly there |
-| / or Ctrl+F | search (text, or a glob like `*.iso`) |
+| / or Ctrl+F | search (text, a glob like `*.iso`, or by access: `is:setuid`, `is:unreadable`, `is:world-writable`, `owner:root` ... - see [Colours](#colours-by-type-or-by-access)) |
 | N / Enter | fly to the next hit (Shift: teleport) |
 | T | teleport menu (typing filters it): other systems, islands, districts, spots, hits; Down/Up (or Tab) go through its rows, Enter takes one - from the filter, the first |
 | 1 - 9, Ctrl+1 - 9 | jump to a saved spot, save one |
@@ -203,6 +227,8 @@ it found stays) and read again (*walk again*).
 | Overview | the map: the whole world from above (the bar's button) |
 | O / Shift+O | open in axross / with the default program |
 | L | the colour legend |
+| B | heights: skyline / logarithmic / true size (Shift+B: one scale for the whole city) |
+| P | colours: by type / by access (whose, what you may, set-id) |
 | H / F1 | help |
 | F9 | anonymous mode: every name made up or hidden (also `--anonymous[=hide\|replace]`, the bar's badge, Settings) |
 
@@ -259,6 +285,98 @@ to ask again (Settings › Opening undoes it).
 - **Sizes**: by the space a file takes on the disk (a sparse 4 GB file is
   small), every file with a least footprint; a setting sizes by length.
 
+### Heights: skyline, logarithmic, true size
+
+**B** (or the legend's first line, or *Settings › Heights*) changes how
+high the buildings stand; the city grows into the new heights over a
+second.
+
+- **Skyline** (the default): the height grows with the square root of
+  the size, with some variety, at most three tenths of the island - a city
+  to fly through; the proportions are not true.
+- **Logarithmic**: every tenfold the same step up, from a kilobyte at the
+  ground to the biggest file at the top.
+- **True size**: the height is linear in the bytes - a file of 10 GB
+  stands a thousand times as high as one of 10 MB; the footprint stays the
+  treemap's (by size). The biggest file stands eight tenths of its
+  island's side high - of each island alone, or (**Shift+B**, *one scale
+  for the whole city*) the biggest file of all islands eight tenths of the
+  biggest island's side. Files too small to see at that scale are slivers,
+  drawn dashed (smaller than shown). The legend says the scale
+  ("100 m = 1.2 GB · tallest 12 GB") and each island's tallest file is
+  labelled with its size. A far block is as high as nine in ten of its
+  files with its tallest standing on it as towers at their true height:
+  the biggest is never lost. Nothing is raised from afar in these modes
+  (the skyline's far roofs are; picking follows what is drawn).
+
+### Colours: by type or by access
+
+**P** (or the legend's second line, or *Settings › Colours*) colours the
+buildings by **access** instead of type, as the user running the program
+sees it - worked out from each entry's mode, owner, group and the user's
+groups as the walk read them (`lstat`, never through a link; no file is
+opened for it):
+
+- the colour says **whose**: yours green, root's blue, a system user's
+  (a daemon, `nobody`) teal, another person's violet, not known grey (a
+  remote backend, which tells no Unix owners);
+- its strength says **what you may**: read and write full, read only half
+  as bright, nothing dim - and an amber edge, which what you cannot read
+  has in the type colours too;
+- **amber**: set-user-id or set-group-id (runs with another's rights);
+  **pale amber**: anyone may change it (a folder: add, remove and swap in
+  it - a sticky one like `/tmp`, where only owners remove theirs, is not
+  marked so).
+
+A far block takes the class that covers most of it. The inspector says
+the owner and the group, the mode (`rwsr-xr-x`), "you can: read, run" and
+what stands out ("set-user-id: runs with its owner's rights"). The search
+takes words for it, alone or with a name; the legend in the access view
+has the first three as buttons:
+
+| Word | Finds |
+|---|---|
+| `is:unreadable` | what you cannot read (a folder: list and enter) |
+| `is:world-writable` | what anyone may change |
+| `is:setuid`, `is:setgid`, `is:setid` | what runs with its owner's or group's rights |
+| `is:sticky` | shared folders where only owners remove theirs |
+| `is:readonly`, `is:writable`, `is:exec`, `is:device` | what you may read only, change, run; devices, pipes, sockets |
+| `owner:me`, `owner:root`, `owner:system`, `owner:other`, `owner:unknown` | whose it is |
+
+Covered: Linux and macOS (the mode's bits; ACLs are not read - a file an
+ACL opens or closes beyond its mode is shown by its mode), Windows (the
+read-only attribute; a folder an ACL denies shows as one that could not be
+read; owners unknown), remote backends (unknown).
+
+### The system's own trees
+
+`/dev`, `/proc` and `/sys` are islands of their own kind (indigo ground,
+in a ring right beside the machine's island), shown by default
+(*Settings*: off from the next start):
+
+- **/dev**: the devices four levels deep - block devices as large as the
+  disk (from `/sys/class/block`), character devices small and even, pipes
+  and sockets listed. Each disk of the machine is tied by a beam to its
+  `/dev` entry. Nothing in `/dev` is ever opened, not even for a preview
+  (opening `/dev/watchdog` arms the watchdog): it is listed and `lstat`ed.
+- **/proc** (*by memory*): each process is one building, `name (pid)`, as
+  big as its resident memory, owned by its user (the access view shows
+  root's processes blue); `/proc`'s own files and folders are listed, the
+  folders not entered; `self` and every process's `root`, `cwd`, `exe`,
+  `fd/`, `task/` are never followed or walked. It is read again every ten
+  seconds on a thread (not while something of it is chosen). The preview
+  of a process is its status and command line; a `/proc` file is read at
+  most 16 KB within 0.4 s, and never `kmsg`, `kcore`, `mem`, `pagemap`,
+  `environ` and the like (they block, are huge, act when read or hold
+  secrets).
+- **/sys**: a shallow view - three levels, its many links listed and not
+  followed, none of its files read (some act when read), no preview.
+
+Open is refused for all three, and nothing is ever written there (a hard
+guard, whatever a write mode to come allows). macOS shows `/dev` (it has
+no `/proc` or `/sys`); Windows none - nothing is made up. Anonymous mode
+covers process names (and the preview, with its command lines, is off).
+
 ### Names in every script
 
 egui's own fonts draw Latin, Greek and Cyrillic. For Chinese, Japanese,
@@ -314,7 +432,9 @@ is its own.
 In the configuration folder (`~/.config/axross-files-matrix/settings.json`
 on Linux): read-only (the only mode in this release), the question before
 the flight, pseudo file systems and bind mounts, the machine's island,
-sizes on the disk or by length, axross's server and its command, the walk
+the system's own trees, sizes on the disk or by length, the heights
+(skyline, logarithmic, true size; one scale for the whole city), the
+colours (by type, by access), axross's server and its command, the walk
 cache (its size and age, whether removable, network and remote islands are
 kept, a button that clears it), the look (labels, rain, bloom, scanlines,
 smooth edges, frames a second while idle, reduce motion), the mouse,

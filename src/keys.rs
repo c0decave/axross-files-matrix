@@ -104,7 +104,10 @@ pub const HELP: &[(&str, &str)] = &[
         "click",
         "choose (orbit: and fly there); double-click: fly there",
     ),
-    ("/ or Ctrl+F", "search (text, or a glob like *.iso)"),
+    (
+        "/ or Ctrl+F",
+        "search (text, a glob like *.iso, or by access: is:setuid, is:unreadable, is:world-writable, owner:root ...)",
+    ),
     ("N / Enter", "fly to the next hit (Shift: teleport)"),
     (
         "T",
@@ -123,6 +126,14 @@ pub const HELP: &[(&str, &str)] = &[
         "open in axross / with the default program (asks first for programs)",
     ),
     ("L", "the colour legend"),
+    (
+        "B",
+        "heights: skyline / logarithmic / true size (Shift+B: one scale for the whole city)",
+    ),
+    (
+        "P",
+        "colours: by type / by access (whose, what you may, set-id)",
+    ),
     (
         "Esc",
         "let the mouse go, close the menu and windows, give a connect up, then clear the choice",
@@ -162,6 +173,8 @@ mod tests {
             Key::Escape,
             Key::M,
             Key::L,
+            Key::B,
+            Key::P,
             Key::Enter,
             Key::F9,
         ] {

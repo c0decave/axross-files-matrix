@@ -84,7 +84,9 @@ guard must stay out of ordinary use: flying (also boosted and along a
 wall in a street), a next-hit flight, teleports, an orbit drag of 90° a
 second, Home, the wheel a notch a frame in and out, and the mouse thrown
 about (120° a second, turning back every 0.3 s, with a nod), a steady
-turn with Q and with Shift+E (80° and 140° a second), at 30 frames a
+turn with Q and with Shift+E (80° and 140° a second), the heights grown
+into true size and back and the colours switched by access and by type
+twice a second (each change blended over 1.2 s, never a jump), at 30 frames a
 second with 20 000 and 200 000 files in a window of 1280 x 800 and at 60
 in one of 480 x 300 (60 frames a second at 1280 x 800 and 2 million
 files: `AFM_BIG=1`, slower, not part of every run) - no frame veiled,

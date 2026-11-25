@@ -532,6 +532,9 @@ impl Builder {
             ftype,
             glow,
             hash: crate::math::hash32(name.as_bytes()),
+            kind: Kind::File,
+            perm: crate::tree::Perm::default(),
+            sliver: false,
         });
         self.parts.insert(id, part);
         if let Some((d, _)) = self.current {

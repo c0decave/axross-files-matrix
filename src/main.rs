@@ -31,6 +31,10 @@ a name that starts with a dash.
                     second (it makes no frames itself: an idle window
                     reports nothing until something moves)
   --fixed-lod       no adaptive level of detail (measurements)
+  --debug-lod       the level of detail's state over the view and once a
+                    second on stderr: districts changing form a second,
+                    boxes, the eye's height, the near plane and the depth,
+                    MSAA, the adapter and its API - to capture a flicker
   --demo            the demo: a made-up town (a home folder, a NAS, a phone,
                     a cloud bucket, a web server) and computer - nothing of
                     this machine's is read, no MCP server started;
@@ -179,6 +183,7 @@ fn main() -> eframe::Result {
         use_cache: w.cache,
         frame_stats: w.frame_stats,
         fixed_lod: w.fixed_lod,
+        debug_lod: w.debug_lod,
         ..app::StartOptions::default()
     };
     // (from a terminal: to the background)

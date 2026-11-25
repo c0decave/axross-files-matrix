@@ -92,6 +92,8 @@ impl Instance {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ring {
     Hardware,
+    /// The system's own trees (/dev, /proc, /sys): next to the machine.
+    System,
     Local,
     Remote,
 }
@@ -117,18 +119,133 @@ fn ring_flags(ring: Ring) -> u32 {
     match ring {
         Ring::Hardware => flags::HARDWARE,
         Ring::Remote => flags::REMOTE,
-        Ring::Local => 0,
+        Ring::Local | Ring::System => 0,
     }
 }
 
-/// The instances of a layout placed at `offset`.
+/// What the buildings' colour says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ColorMode {
+    /// The file's type (by its name).
+    #[default]
+    Type,
+    /// Whose it is and what you may do with it ([`crate::theme::access_class`]).
+    Access,
+}
+
+impl ColorMode {
+    pub fn key(self) -> &'static str {
+        match self {
+            ColorMode::Type => "type",
+            ColorMode::Access => "access",
+        }
+    }
+    pub fn from_key(k: &str) -> Option<ColorMode> {
+        [ColorMode::Type, ColorMode::Access]
+            .into_iter()
+            .find(|m| m.key() == k)
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            ColorMode::Type => "by type",
+            ColorMode::Access => "by access",
+        }
+    }
+}
+
+/// The instances of a layout placed at `offset`, coloured by type.
 pub fn make_instances(
     l: &CityLayout,
     ring: Ring,
     offset: [f32; 2],
     theme: &Theme,
 ) -> IslandInstances {
+    make_instances_as(l, ring, offset, theme, ColorMode::Type)
+}
+
+/// Per district and tile: the access class covering most of it (by area).
+fn access_majority(l: &CityLayout) -> (Vec<usize>, Vec<usize>) {
+    use crate::theme::{ACCESS_CLASSES, access_class};
+    let class = |b: &crate::layout::Building| access_class(b.perm, b.kind);
+    let best = |a: &[f32; ACCESS_CLASSES]| {
+        a.iter()
+            .enumerate()
+            .max_by(|x, y| x.1.total_cmp(y.1))
+            .filter(|(_, v)| **v > 0.0)
+            .map_or(0, |(k, _)| k)
+    };
+    let n = l.districts.len();
+    let mut sums = vec![[0f32; ACCESS_CLASSES]; n];
+    // (bottom-up: a district's own buildings, then its direct children's
+    // sums - the depth-first order backwards)
+    for i in (0..n).rev() {
+        let d = &l.districts[i];
+        let mut acc = [0f32; ACCESS_CLASSES];
+        for b in &l.buildings[d.first as usize..d.own_end as usize] {
+            acc[class(b)] += b.rect.area();
+        }
+        let mut c = i + 1;
+        while c < d.end as usize {
+            for (a, s) in acc.iter_mut().zip(&sums[c]) {
+                *a += s;
+            }
+            c = l.districts[c].end as usize;
+        }
+        sums[i] = acc;
+    }
+    let districts = sums.iter().map(best).collect();
+    let tiles = l
+        .tiles
+        .iter()
+        .map(|t| {
+            let mut acc = [0f32; ACCESS_CLASSES];
+            for &b in &l.tile_items[t.first as usize..t.end as usize] {
+                let b = &l.buildings[b as usize];
+                acc[class(b)] += b.rect.area();
+            }
+            best(&acc)
+        })
+        .collect();
+    (districts, tiles)
+}
+
+/// [`make_instances`] in a colour mode.
+pub fn make_instances_as(
+    l: &CityLayout,
+    ring: Ring,
+    offset: [f32; 2],
+    theme: &Theme,
+    color: ColorMode,
+) -> IslandInstances {
     let [ox, oz] = offset;
+    let access = color == ColorMode::Access;
+    let (district_class, tile_class) = if access {
+        access_majority(l)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    // (what you cannot read has an amber edge in every view; slivers -
+    // smaller than drawn - are dashed)
+    let building_flags = |b: &crate::layout::Building| {
+        let none = b.perm.access(b.kind) == crate::tree::Access::None;
+        (if none { flags::DENIED } else { 0 }) | if b.sliver { flags::UNREAD } else { 0 }
+    };
+    let building_color = |b: &crate::layout::Building| {
+        if access {
+            crate::theme::access_class_color(crate::theme::access_class(b.perm, b.kind))
+        } else if ring == Ring::System {
+            // the system's own trees: their own colours - devices teal,
+            // processes violet, the kernel's files steel blue, links grey
+            match b.kind {
+                crate::tree::Kind::Other => crate::theme::SYSTEM_DEVICE,
+                crate::tree::Kind::Link => crate::theme::SYSTEM_LINK,
+                _ if b.perm.has_mode() && b.perm.mode & 0o111 != 0 => crate::theme::SYSTEM_PROCESS,
+                _ => crate::theme::SYSTEM_FILE,
+            }
+        } else {
+            theme.type_color(b.ftype)
+        }
+    };
     let ring_flags = ring_flags(ring);
     let listing_flags = |listing: Listing| {
         let unread = matches!(listing, Listing::Unlisted | Listing::Pending);
@@ -143,22 +260,27 @@ pub fn make_instances(
                 Shape::Building,
                 vec3(ox + b.rect.x0, b.base, oz + b.rect.z0),
                 vec3(b.rect.w().max(0.0), b.height, b.rect.h().max(0.0)),
-                pack_color(theme.type_color(b.ftype)),
+                pack_color(building_color(b)),
                 b.glow,
-                ring_flags,
+                ring_flags | building_flags(b),
             )
         })
         .collect();
     let blocks = l
         .districts
         .iter()
-        .map(|d| {
+        .enumerate()
+        .map(|(i, d)| {
             let r = d.rect.shrunk(0.06);
+            let c = match district_class.get(i) {
+                Some(&k) => crate::theme::access_class_color(k),
+                None => theme.type_color(d.ftype),
+            };
             Instance::new(
                 Shape::Block,
                 vec3(ox + r.x0, d.floor, oz + r.z0),
                 vec3(r.w().max(0.0), d.block_height, r.h().max(0.0)),
-                pack_color(theme.type_color(d.ftype)),
+                pack_color(c),
                 d.glow,
                 listing_flags(d.listing),
             )
@@ -182,12 +304,17 @@ pub fn make_instances(
     let tiles = l
         .tiles
         .iter()
-        .map(|t| {
+        .enumerate()
+        .map(|(i, t)| {
+            let c = match tile_class.get(i) {
+                Some(&k) => crate::theme::access_class_color(k),
+                None => theme.type_color(t.ftype),
+            };
             Instance::new(
                 Shape::Block,
                 vec3(ox + t.rect.x0, t.base, oz + t.rect.z0),
                 vec3(t.rect.w().max(0.0), t.height, t.rect.h().max(0.0)),
-                pack_color(theme.type_color(t.ftype)),
+                pack_color(c),
                 t.glow,
                 ring_flags,
             )
@@ -216,6 +343,74 @@ pub fn make_instances(
         towers,
         ground,
     }
+}
+
+/// A change of how the city looks (the size mode, the colour mode) shown
+/// over [`MORPH_SECONDS`]: the heights grow or shrink and the colours fade
+/// into the new ones - never a jump of the whole picture (the flash rules).
+#[derive(Clone, Debug)]
+pub struct Morph {
+    pub from: Arc<IslandInstances>,
+    pub to: Arc<IslandInstances>,
+    /// When it began (the window's clock).
+    pub start: f32,
+}
+
+pub const MORPH_SECONDS: f32 = 1.2;
+
+impl Morph {
+    /// From `from` to `to`, if they are the same boxes (the same layout's
+    /// footprints - else nothing to morph: the new ones at once).
+    pub fn new(from: Arc<IslandInstances>, to: Arc<IslandInstances>, start: f32) -> Option<Morph> {
+        // (the towers over far blocks may be others at the new heights:
+        // those are taken as they come)
+        let same = from.buildings.len() == to.buildings.len()
+            && from.blocks.len() == to.blocks.len()
+            && from.tiles.len() == to.tiles.len()
+            && from.offset == to.offset;
+        same.then_some(Morph { from, to, start })
+    }
+    /// How far it is at `now` (0..1, eased in and out).
+    pub fn at(&self, now: f32) -> f32 {
+        let t = ((now - self.start) / MORPH_SECONDS).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+    pub fn done(&self, now: f32) -> bool {
+        now - self.start >= MORPH_SECONDS
+    }
+    /// The instances `t` of the way.
+    pub fn blend(&self, t: f32) -> IslandInstances {
+        let mix = |a: &[Instance], b: &[Instance]| -> Vec<Instance> {
+            a.iter().zip(b).map(|(a, b)| blend_one(a, b, t)).collect()
+        };
+        IslandInstances {
+            offset: self.to.offset,
+            buildings: mix(&self.from.buildings, &self.to.buildings),
+            blocks: mix(&self.from.blocks, &self.to.blocks),
+            plates: self.to.plates.clone(),
+            tiles: mix(&self.from.tiles, &self.to.tiles),
+            towers: if self.from.towers.len() == self.to.towers.len() {
+                mix(&self.from.towers, &self.to.towers)
+            } else {
+                self.to.towers.clone()
+            },
+            ground: self.to.ground,
+        }
+    }
+}
+
+/// One box `t` of the way from `a` to `b`: its height and its colour.
+pub fn blend_one(a: &Instance, b: &Instance, t: f32) -> Instance {
+    let mut o = *b;
+    o.size[1] = a.size[1] + (b.size[1] - a.size[1]) * t;
+    o.pos[1] = a.pos[1] + (b.pos[1] - a.pos[1]) * t;
+    let (ca, cb) = (a.color.to_le_bytes(), b.color.to_le_bytes());
+    let mut c = [0u8; 4];
+    for ((v, x), y) in c.iter_mut().zip(ca).zip(cb) {
+        *v = (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    }
+    o.color = u32::from_le_bytes(c);
+    o
 }
 
 /// An island's world data: its layout, instances and picking.
@@ -250,6 +445,8 @@ pub struct IslandCity {
     /// Its ground's state ([`flags::UNREAD`]: connecting - its outline
     /// pulses; [`flags::DENIED`]: failed - amber hatching).
     pub state: u32,
+    /// A change of look under way (`inst` is its blend meanwhile).
+    pub morph: Option<Morph>,
 }
 
 /// The building boxes of a layout (island coordinates).
@@ -287,7 +484,43 @@ impl IslandCity {
             target: None,
             shown: true,
             state: 0,
+            morph: None,
         }
+    }
+
+    /// Takes instances `to`, morphing from what is shown now when they are
+    /// the same boxes.
+    pub fn morph_to(&mut self, to: Arc<IslandInstances>, now: f32) {
+        let from = self.inst.clone();
+        match Morph::new(from, to.clone(), now) {
+            Some(m) => {
+                self.morph = Some(m);
+                self.set_instances(to);
+                // (shown: the start of the way)
+                let first = self.morph.as_ref().map(|m| m.blend(0.0));
+                if let Some(first) = first {
+                    self.inst = Arc::new(first);
+                }
+            }
+            None => {
+                self.morph = None;
+                self.set_instances(to);
+            }
+        }
+    }
+
+    /// Moves a morph on (true while it runs: draw again).
+    pub fn step_morph(&mut self, now: f32) -> bool {
+        let Some(m) = &self.morph else {
+            return false;
+        };
+        if m.done(now) {
+            self.inst = m.to.clone();
+            self.morph = None;
+            return true;
+        }
+        self.inst = Arc::new(m.blend(m.at(now)));
+        true
     }
 
     pub fn side(&self) -> f32 {
@@ -381,6 +614,9 @@ pub struct FrameSet {
     pub want: Vec<(usize, NodeId)>,
     pub districts_drawn: usize,
     pub collapsed: usize,
+    /// Districts and tiles whose form (one block, or its buildings)
+    /// changed since the last frame (`--debug-lod`).
+    pub form_changes: usize,
 }
 
 /// The level of detail's knobs.
@@ -727,6 +963,38 @@ pub fn select_within(
     budget: usize,
     out: &mut FrameSet,
 ) -> Lod {
+    let l = select_within_budget(islands, eye, frustum, lod, budget, out);
+    // (how many changed form since the last frame: the last frame's forms
+    // are still in `was_collapsed` and `was_tile`)
+    let mut changes = 0;
+    for island in islands.iter() {
+        let now = island.collapsed.len() + island.collapsed_tiles.len();
+        let kept = island
+            .collapsed
+            .iter()
+            .filter(|&&d| island.was_collapsed.get(d as usize) == Some(&true))
+            .count()
+            + island
+                .collapsed_tiles
+                .iter()
+                .filter(|&&t| island.was_tile.get(t as usize) == Some(&true))
+                .count();
+        let before = island.was_collapsed.iter().filter(|w| **w).count()
+            + island.was_tile.iter().filter(|w| **w).count();
+        changes += (now - kept) + before.saturating_sub(kept);
+    }
+    out.form_changes = changes;
+    l
+}
+
+fn select_within_budget(
+    islands: &mut [&mut IslandCity],
+    eye: Vec3,
+    frustum: &Frustum,
+    lod: &Lod,
+    budget: usize,
+    out: &mut FrameSet,
+) -> Lod {
     let mut l = *lod;
     select_again(islands, eye, frustum, &l, out, true);
     for _ in 0..4 {
@@ -1026,7 +1294,7 @@ pub fn place(sides: &[(Ring, f32)]) -> Vec<[f32; 2]> {
         out[i] = [-s * 0.5, -s * 0.5];
         inner = inner.max(s * 0.5);
     }
-    for ring in [Ring::Local, Ring::Remote] {
+    for ring in [Ring::System, Ring::Local, Ring::Remote] {
         let members: Vec<usize> = (0..sides.len()).filter(|&i| sides[i].0 == ring).collect();
         if members.is_empty() {
             continue;
@@ -1417,5 +1685,107 @@ mod tests {
             alloc: 0,
             mtime: 0,
         };
+    }
+
+    #[test]
+    fn a_change_of_look_morphs_heights_and_colours_never_jumps() {
+        let (t, mut c) = island_of(3000);
+        let true_size = Arc::new(layout(
+            &snapshot(&t),
+            &Params {
+                size: crate::layout::SizeMode::True,
+                ..Params::default()
+            },
+        ));
+        let to = Arc::new(make_instances_as(
+            &true_size,
+            Ring::Local,
+            c.offset,
+            &crate::theme::MATRIX,
+            ColorMode::Access,
+        ));
+        let from = c.inst.clone();
+        c.morph_to(to.clone(), 10.0);
+        // at its start: what was shown
+        assert_eq!(c.inst.buildings[5].size[1], from.buildings[5].size[1]);
+        // half way: between, for heights and colours
+        assert!(c.step_morph(10.0 + MORPH_SECONDS * 0.5));
+        let changed = (0..from.buildings.len())
+            .find(|&k| (from.buildings[k].size[1] - to.buildings[k].size[1]).abs() > 1.0)
+            .expect("a height that changes");
+        let (a, b, m) = (
+            from.buildings[changed].size[1],
+            to.buildings[changed].size[1],
+            c.inst.buildings[changed].size[1],
+        );
+        assert!((m - a) * (b - m) > 0.0, "{a} {m} {b}");
+        // and the frame after the end: the new look itself
+        assert!(c.step_morph(10.0 + MORPH_SECONDS + 0.01));
+        assert!(c.morph.is_none());
+        assert!(Arc::ptr_eq(&c.inst, &to));
+        assert!(!c.step_morph(20.0));
+        // other boxes (another layout): no morph, the new ones at once
+        let (_, other) = island_of(500);
+        c.morph_to(other.inst.clone(), 30.0);
+        assert!(c.morph.is_none());
+    }
+
+    #[test]
+    fn the_access_view_colours_whose_it_is_and_what_you_may() {
+        use crate::tree::{Me, Perm};
+        let me = Me::current();
+        let mut t = Tree::new(OsStr::new("/"), 0);
+        for (name, mode, uid) in [
+            ("mine", 0o100644u32, me.uid),
+            ("roots-private", 0o100600, 0),
+            ("setuid", 0o104755, 0),
+        ] {
+            t.push_with(
+                Entry {
+                    parent: 0,
+                    name: OsStr::new(name).into(),
+                    kind: Kind::File,
+                    size: 1000,
+                    alloc: 1000,
+                    mtime: 0,
+                },
+                Perm::unix(mode, uid, 0, Kind::File, me),
+            );
+        }
+        t.nodes[0].listing = Listing::Listed;
+        let l = layout(&snapshot(&t), &Params::default());
+        let by = |mode| make_instances_as(&l, Ring::Local, [0.0, 0.0], &crate::theme::MATRIX, mode);
+        let (typed, access) = (by(ColorMode::Type), by(ColorMode::Access));
+        let at = |name: &str| {
+            let id = t
+                .nodes
+                .iter()
+                .position(|n| &*n.name == OsStr::new(name))
+                .unwrap();
+            let Placed::Building(b) = l.placed[id] else {
+                panic!()
+            };
+            b as usize
+        };
+        let color = |i: &IslandInstances, name| i.buildings[at(name)].color;
+        assert_eq!(
+            color(&access, "setuid"),
+            pack_color(crate::theme::ACCESS_SETID)
+        );
+        if me.uid != 0 {
+            // (root reads everything: nothing is dim for root)
+            let mine = color(&access, "mine");
+            let private = color(&access, "roots-private");
+            assert_ne!(mine, private);
+            // what you cannot read: an amber edge in every view
+            assert!(typed.buildings[at("roots-private")].info & flags::DENIED != 0);
+            assert!(access.buildings[at("roots-private")].info & flags::DENIED != 0);
+            assert!(typed.buildings[at("mine")].info & flags::DENIED == 0);
+        }
+        // the type view keeps the types' colours
+        assert_eq!(
+            color(&typed, "mine"),
+            pack_color(crate::theme::MATRIX.type_color(crate::tree::FileType::Other))
+        );
     }
 }

@@ -142,6 +142,16 @@ pub struct Settings {
     pub anonymous_seed: Option<u64>,
     /// The demo offered once (the first start).
     pub demo_offered: bool,
+    /// How high the buildings stand: "skyline", "log" or "true"
+    /// ([`crate::layout::SizeMode`]).
+    pub size_mode: String,
+    /// The true and logarithmic scales over the whole city (off: each
+    /// island its own - its biggest file the tallest there).
+    pub size_over_city: bool,
+    /// What the colours say: "type" or "access" ([`crate::city::ColorMode`]).
+    pub color_mode: String,
+    /// The system's own trees (/dev, /proc, /sys) as islands of their own.
+    pub system_islands: bool,
 }
 
 impl Default for Settings {
@@ -184,6 +194,10 @@ impl Default for Settings {
             anonymous_at_start: false,
             anonymous_seed: None,
             demo_offered: false,
+            size_mode: "skyline".into(),
+            size_over_city: false,
+            color_mode: "type".into(),
+            system_islands: true,
         }
     }
 }
@@ -225,6 +239,12 @@ impl Settings {
                 s.system = None;
                 s.path_b64 = None;
             }
+        }
+        if crate::layout::SizeMode::from_key(&self.size_mode).is_none() {
+            self.size_mode = d.size_mode.clone();
+        }
+        if crate::city::ColorMode::from_key(&self.color_mode).is_none() {
+            self.color_mode = d.color_mode.clone();
         }
         if !["auto", "high", "low"].contains(&self.gpu.as_str()) {
             self.gpu = d.gpu.clone();
