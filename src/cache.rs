@@ -215,7 +215,7 @@ pub fn decode(bytes: &[u8]) -> Option<(Header, Tree)> {
     }
     let mut tree = tree?;
     for (id, l) in listings {
-        tree.nodes[id as usize].listing = l;
+        tree.set_listing(id, l);
     }
     Some((header, tree))
 }
@@ -404,7 +404,7 @@ mod tests {
             mtime: 0,
         });
         t.nodes[0].listing = Listing::Listed;
-        t.nodes[a as usize].listing = Listing::Denied;
+        t.set_listing(a, Listing::Denied);
         // (the permissions as the walk saw them)
         t.nodes[2].perm = Perm {
             mode: 0o4755,

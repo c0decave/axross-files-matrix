@@ -145,9 +145,10 @@ pub struct Settings {
     /// How high the buildings stand: "skyline", "log" or "true"
     /// ([`crate::layout::SizeMode`]).
     pub size_mode: String,
-    /// The true and logarithmic scales over the whole city (off: each
-    /// island its own - its biggest file the tallest there).
-    pub size_over_city: bool,
+    /// The true and logarithmic heights each island on its own scale
+    /// (off, the default: one scale over the whole city - a file twice
+    /// as big stands twice as high on any island).
+    pub size_per_island: bool,
     /// What the colours say: "type" or "access" ([`crate::city::ColorMode`]).
     pub color_mode: String,
     /// The system's own trees (/dev, /proc, /sys) as islands of their own.
@@ -195,7 +196,7 @@ impl Default for Settings {
             anonymous_seed: None,
             demo_offered: false,
             size_mode: "skyline".into(),
-            size_over_city: false,
+            size_per_island: false,
             color_mode: "type".into(),
             system_islands: true,
         }

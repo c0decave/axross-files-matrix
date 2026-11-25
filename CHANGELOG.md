@@ -282,10 +282,12 @@ The first release: the MVP of the spec.
   badge. The same seed, the same town.
 - **Heights in three modes** (B, the legend, Settings): the skyline (as
   before), logarithmic (every tenfold a step) and true size (the height
-  linear in the bytes: 10 GB a thousand times as high as 10 MB; the
-  biggest file eight tenths of its island's side, or with Shift+B one
-  scale for the whole city). Files too small for the scale are dashed
-  slivers; the legend says the scale ("100 m = 1.2 GB"), each island's
+  linear in the bytes: 10 GB a thousand times as high as 10 MB; one scale
+  over the whole city - the biggest file eight tenths of the biggest
+  island's side - or with Shift+B each island its own; the system's trees
+  always their own). Files too small for the scale are dashed slivers;
+  the legend says which scale and what it is ("one scale for the city:
+  100 m = 1.2 GB"), each island's
   tallest file is labelled with its size; far blocks keep their tallest
   files standing at their true height; no far roof is raised in these
   modes (picking, labels and the culling follow); Overview frames the
@@ -296,7 +298,12 @@ The first release: the MVP of the spec.
   what you may (read and write, read only, nothing - with an amber edge,
   also in the type view), amber for set-user-id and set-group-id, pale
   amber for what anyone may change - from the mode, owner, group and your
-  groups as the walk's `lstat` read them (kept in the walk cache). The
+  groups as the walk's `lstat` read them (kept in the walk cache); root
+  is who has the capabilities to pass a file's mode (`CAP_DAC_OVERRIDE`,
+  `CAP_DAC_READ_SEARCH`), a root without them sees by the mode, and a
+  folder the walk could not list is no access whatever its mode says.
+  What is yours to read and change is lit as a lived-in building (the
+  exceptions stand out by their dimmer tones). The
   inspector says the owner, the group, the mode (`rwsr-xr-x`), "you can:
   read, run" and what stands out; the search takes `is:unreadable`,
   `is:world-writable`, `is:setuid`, `is:setgid`, `is:setid`, `is:sticky`,
@@ -327,12 +334,30 @@ The first release: the MVP of the spec.
   a video's length and size, ZIP, TAR and gzipped TAR listings, SQLite
   tables with their first rows, hex for the rest. The kind is decided by
   the content, the same for local and remote (a test: every kind x local
-  and remote, misnamed files too); decoders bounded against bombs and
-  damaged files (a test cuts and flips them); sound and video are not
-  played and PDFs not drawn (no such parts in the program: axross's
-  viewers are offered). A new view at most twice a second, faded in (the
-  flash meter holds the window's picture, the panel included). Off in
-  anonymous mode; the demo's server serves made-up content of each kind.
+  and remote, misnamed files too; a UTF-16 text with its byte order mark
+  is text, an MP3 needs two frame headers in a row). Every reader holds
+  budgets - 20 s of work, 256 MB kept, compressed streams stopped at 16 MB
+  each and 64 MB a file, PDF pages, characters and objects counted, nested
+  objects to a depth - and looks at them and the cancel in every loop; a
+  panic is an error shown. On Linux the readers run in a process of their
+  own, limited in memory and processor time (`--viewer-child`): a reader
+  that would take more ends that process, never the window. A hostile
+  corpus (2^64 size fields, PDFs of overlapping strings, streams without
+  end, object streams of duplicates, decompression bombs, a million-entry
+  archive) and a fuzzer hold every reader to its budget in the tests. The
+  panel lays out only what is in sight. Local files are opened without
+  following a link or blocking and checked by their open handle (a fifo
+  or device swapped in is never read; nothing asked of the disk on the
+  window's thread); remote reads stop at a cancel between calls and give
+  up on a server that hands out too little at a time; an axross that
+  ignores the offset is named. Sound and video are not played and PDFs
+  not drawn (no such parts in the program: axross's viewers are offered).
+  The panel is opaque and stands beside its building, never over it; the
+  inspector then points to it instead of its own preview. A new view at
+  most twice a second, faded in (the flash meter holds the window's
+  picture, the panel included). Off in anonymous mode (F9 closes an open
+  one); the demo's server serves made-up content of each kind, its sizes
+  included (its archives open).
 - **`--debug-lod`**: the level of detail's numbers over the view and once
   a second on stderr - districts and tiles changing form a second, boxes,
   the eye's height, the near plane and the depth, MSAA, whether the view
@@ -341,11 +366,15 @@ The first release: the MVP of the spec.
 - **Anonymous mode** (`--anonymous[=hide|replace]`, F9, the bar's badge,
   Settings): every name the window shows - files, folders, islands,
   paths, the machine's host and parts' models, saved connections, hosts,
-  users, spots, messages - made up (stable for the session, from a random
-  key, keeping a file's kind) or hidden; search, preview and Open off while
-  it is on; `--dump-city --anonymous` too. A test fills a tree, a machine
-  and saved connections with a canary word, opens every window and panel
-  and looks for the word in every text the window shows.
+  users, spots, messages, the GPU's model, the server's command - made up
+  (stable for the session, from a random key, keeping a file's kind) or
+  hidden; a server's or system's error only as the kind of trouble; search,
+  preview, the viewer and Open off while it is on (switching it on closes
+  an open viewer); `--dump-city --anonymous` too. A test fills a tree, a
+  machine, saved connections, the server's errors, the configured command,
+  the GPU's name and a file open in the viewer with a canary word, opens
+  every window and panel and looks for the word in every text the window
+  shows.
 - **Performance, measured**: `--benchmark` says where the CPU's time goes
   (level of detail, instances, encoding and upload), how the city was made
   (walk, layout, picking boxes, instances), the peak memory, and takes
@@ -381,8 +410,11 @@ The first release: the MVP of the spec.
   a flight are held within the rule. The frames are held to an independent
   meter in the tests.
 - **Calm high up**: a district near the threshold between a block and
-  its buildings keeps its form until it is a tenth past it (no flipping
-  from frame to frame); the adaptive level of detail changes only while
+  its buildings keeps its form until it is a tenth past it - a quarter
+  from 2 km up (no flipping from frame to frame); a district that changes
+  form does so over a third of a second, its block sinking as its
+  buildings rise from the block's top in its colour and light (nothing
+  pops in or out); the adaptive level of detail changes only while
   the view moves, and the budget of boxes starts from where the last frame
   ended; the near plane grows with the height (a fiftieth of it, at most
   40 m), so floors 5 cm apart a kilometre below keep their depth on every
@@ -435,7 +467,10 @@ The first release: the MVP of the spec.
   file where it is found - else the help says OpenGL may stay on the
   integrated GPU); where
   the variables are set already they stand, and where no window comes of
-  them the program starts again without them - on the integrated GPU.
+  them the program starts again without them - on the integrated GPU
+  (the copy that goes to the background knows the variables as the
+  program's by a mark of its own and keeps that way back). A desktop
+  whose discrete card draws the screen asks for nothing.
   OpenGL is used where Vulkan has no driver (`--adapters` says so;
   Mesa's Vulkan driver or the Vulkan loader missing is the usual cause).
 - **The fixed cost a frame** measured on a real GPU (about 7 ms at
@@ -443,9 +478,16 @@ The first release: the MVP of the spec.
   where nothing stands, no copy of the picture, a smaller slow average,
   no motion blur); what it is now has not been measured on that GPU yet.
 - **Flicker far below when flying high**, seen on a real GPU, was not
-  reproduced on the software renderer; the level of detail's hysteresis
-  and the near plane that grows with the height address its likely causes
-  - `--debug-lod` shows what happens where it is still seen.
+  reproduced as a flicker on the software renderer. Districts now grow
+  and sink instead of popping, with a wider band high up, and the near
+  plane grows with the height. Measured (`tests/flicker.rs`, 1256 m over
+  200 000 files): in a level flight at 150 m/s few districts cross the
+  threshold (most "form changes" are districts coming into view and
+  leaving it), and even with the threshold swept through eighteen
+  districts a frame the popping changes about a tenth of a per cent of
+  the view below - the 3 % of strongly changing pixels in such a flight
+  are the city's motion. `--debug-lod` shows what happens where it is
+  still seen (send 10 s of its output).
 - **A small window in brisk motion**: at 480 x 300 and 60 frames a second
   a boosted flight, the wheel and a Q turn make the picture flash by the
   meter itself (docs/FLASH_SAFETY.md, Not claimed).

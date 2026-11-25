@@ -138,7 +138,11 @@ start is left after five tries, said in Sources (*try again*).
   Districts changing form many times a second while the view rests point
   at the level of detail; none while things flicker point at the depth,
   the anti-aliasing or the driver - say which in the report, with the
-  lines.
+  lines. (A district that changes form grows into its buildings or sinks
+  into its block over a third of a second - its block sinking as they
+  rise - and high up a district must be a quarter past its threshold
+  before it changes: in flight the changes are gradual.) If you still see
+  flicker, run with `--debug-lod` and send 10 s of its output.
 - **The picture dims for a moment**: the flash guard veiled a part of the
   picture that was about to flash ([docs/FLASH_SAFETY.md](docs/FLASH_SAFETY.md)).
 
@@ -227,7 +231,7 @@ it found stays) and read again (*walk again*).
 | Overview | the map: the whole world from above (the bar's button) |
 | O / Shift+O | open in axross / with the default program |
 | L | the colour legend |
-| B | heights: skyline / logarithmic / true size (Shift+B: one scale for the whole city) |
+| B | heights: skyline / logarithmic / true size (Shift+B: each island its own scale) |
 | P | colours: by type / by access (whose, what you may, set-id) |
 | V | view the chosen file here: pictures, text, PDF pages, sounds, archives, SQLite (Esc closes; arrows scroll, Left/Right turn pages) |
 | H / F1 | help |
@@ -299,13 +303,17 @@ second.
   ground to the biggest file at the top.
 - **True size**: the height is linear in the bytes - a file of 10 GB
   stands a thousand times as high as one of 10 MB; the footprint stays the
-  treemap's (by size). The biggest file stands eight tenths of its
-  island's side high - of each island alone, or (**Shift+B**, *one scale
-  for the whole city*) the biggest file of all islands eight tenths of the
-  biggest island's side. Files too small to see at that scale are slivers,
-  drawn dashed (smaller than shown). The legend says the scale
-  ("100 m = 1.2 GB · tallest 12 GB") and each island's tallest file is
-  labelled with its size. A far block is as high as nine in ten of its
+  treemap's (by size). One scale holds over the whole city: the biggest
+  file of all islands stands eight tenths of the biggest island's side
+  high, and a file twice as big stands twice as high on any island
+  (**Shift+B**: each island on its own scale instead - its biggest file
+  eight tenths of its side; its tallest's label then says its scale).
+  `/dev`, `/proc` and `/sys` always have their own (a disk in `/dev`
+  would make every file a sliver). Files too small to see at that scale
+  are slivers, drawn dashed (smaller than shown). The legend says which
+  scale it is and what it is ("one scale for the city: 100 m = 1.2 GB ·
+  tallest 12 GB"), and each island's tallest file is labelled with its
+  size. A far block is as high as nine in ten of its
   files with its tallest standing on it as towers at their true height:
   the biggest is never lost. Nothing is raised from afar in these modes
   (the skyline's far roofs are; picking follows what is drawn).
@@ -316,7 +324,11 @@ second.
 buildings by **access** instead of type, as the user running the program
 sees it - worked out from each entry's mode, owner, group and the user's
 groups as the walk read them (`lstat`, never through a link; no file is
-opened for it):
+opened for it). Root is who may: a process with the capabilities to pass
+any file's mode (`CAP_DAC_OVERRIDE`, `CAP_DAC_READ_SEARCH` in
+`/proc/self/status`) reads and writes all, a root without them (a
+container) only what the mode lets it; a folder the walk could not list
+shows as no access, whatever its mode says:
 
 - the colour says **whose**: yours green, root's blue, a system user's
   (a daemon, `nobody`) teal, another person's violet, not known grey (a
@@ -409,13 +421,39 @@ remote file:
 Esc closes it, the arrows and Page Up/Down scroll, Left and Right turn a
 PDF's pages and a database's tables; *Open in axross* opens the file in
 axross's own viewer (its image viewer, Markdown viewer, SQLite browser,
-media player). Every decoder takes the bytes as untrusted (sizes checked
-before anything is allocated, a compressed stream stopped at 64 MB,
-every loop bounded); nothing is ever run, nothing written. A new file is
-shown at most twice a second and fades in: opening pictures one after
-another as fast as the keys go is no flashing picture (a test holds the
-whole window's picture, the panel included, to the flash meter).
-Anonymous mode turns it off; the demo's files show made-up content.
+media player). The panel is opaque and stands beside the building, on
+the side with more room - the building, its label and its screen stay in
+view; the inspector then says the file is shown in the viewer instead of
+its own preview.
+
+Every decoder takes the bytes as untrusted. Each reading has budgets: 20
+seconds of work, 256 MB kept, a compressed stream stopped at 16 MB (64 MB
+for all of a file's), at most 500 PDF pages with 200 000 characters each
+and 2 million in all, 200 000 PDF objects, a recursion depth for nested
+objects, sizes checked before anything is allocated - and every loop
+looks at the budget and the cancel. A panic in a reader is an error
+shown, not the end of the window. On Linux the readers run in a process
+of their own (the program started again as `--viewer-child`) with a
+limit on its address space (1.5 GB) and its processor time (30 s): a reader that
+would take more ends its own process, the window says so. The panel lays
+out only what is in sight (a PDF page at a time, a database's rows as
+they scroll). A local file is taken by a handle that follows no link
+and opens nothing (`O_PATH | O_NOFOLLOW`), checked by that handle to be
+a regular file, and only then opened for reading through it (Linux;
+non-blocking elsewhere): a pipe or a device swapped in after the walk is
+never read, and nothing is asked of the disk on the window's thread. A remote read stops at a cancel between any two
+calls, and gives up on a server that hands out less than a quarter of
+what was asked several times in a row; an axross that ignores the offset
+(older than 0.15.177) is named, not shown the file's start again.
+Nothing is ever run, nothing written. A hostile corpus (size fields of
+2^64, PDFs of overlapping strings and objects without end, decompression
+bombs, archives of million-entry names) and a fuzzer hold every reader
+to these budgets in the tests. A new file is shown at most twice a
+second and fades in: opening pictures one after another as fast as the
+keys go is no flashing picture (a test holds the whole window's picture,
+the panel included, to the flash meter). Anonymous mode turns it off
+(switching it on closes an open viewer); the demo's files show made-up
+content.
 
 ### Names in every script
 
@@ -458,11 +496,15 @@ its length, and are made with a key drawn at random each start (or kept
 in the settings: *the same made-up names at every start*) - they cannot be
 worked back from the name. It covers the names on the buildings and
 districts, the islands' titles (mountpoints, devices), the tooltips, the
-inspector (the path, the machine's model and serial strings, its host;
-sizes and dates stay), the Teleport menu (saved connections, hosts,
-users, spots), Sources, the status line, the messages, and
-`--dump-city --anonymous`. The search, the preview and Open are off while
-it is on (they would find, show or open the real names). It is a way of
+inspector (the path, the machine's model and serial strings, its host,
+the GPU's model; sizes and dates stay), the Teleport menu (saved
+connections, hosts, users, spots), Sources (the server's command is
+hidden), the status line, the messages - a server's or a system's error
+is shown only as the kind of trouble ("the connection was refused"), its
+words may name a host or a user - and `--dump-city --anonymous`. The
+search, the preview, the viewer and Open are off while it is on (they
+would find, show or open the real names); switching it on closes an open
+viewer. It is a way of
 showing, not encryption: the walk cache and the settings on the disk keep
 the real names; what a program you start shows (axross, a file manager)
 is its own.

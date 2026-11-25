@@ -95,7 +95,7 @@ fn summary(b: &Body) -> String {
         Body::Pdf { pages } => format!(
             "pdf {} {:?}",
             pages.len(),
-            pages.first().map(|p| p.lines().next())
+            pages.first().and_then(|p| p.first())
         ),
         Body::Audio { wave } => format!("audio {}", wave.len()),
         Body::Video => "video".into(),
@@ -107,7 +107,7 @@ fn summary(b: &Body) -> String {
                 .map(|t| (t.name.clone(), t.columns.clone(), t.rows.clone()))
                 .collect::<Vec<_>>()
         ),
-        Body::Hex(h) => format!("hex {}", h.lines().count()),
+        Body::Hex(h) => format!("hex {}", h.len()),
         Body::Empty => "empty".into(),
     }
 }
@@ -127,13 +127,13 @@ fn every_kind_opens_the_same_local_and_remote() {
         let path = s.0.join(name);
         std::fs::write(&path, bytes).unwrap();
         let local = LocalFile::new(path).unwrap();
-        let remote = RemoteFile {
-            client: client.clone(),
-            backend: "sftp-1".into(),
-            path: PathArg::Text(format!("/srv/{name}")),
-            size: Some(bytes.len() as u64),
-            label: "sftp-1".into(),
-        };
+        let remote = RemoteFile::new(
+            client.clone(),
+            "sftp-1".into(),
+            PathArg::Text(format!("/srv/{name}")),
+            Some(bytes.len() as u64),
+            "sftp-1".into(),
+        );
         let p = Progress::default();
         let a = viewer::open(&local, name, &p).unwrap_or_else(|e| panic!("{name} local: {e}"));
         let b = viewer::open(&remote, name, &p).unwrap_or_else(|e| panic!("{name} remote: {e}"));
@@ -180,8 +180,8 @@ fn what_each_viewer_shows() {
         panic!()
     };
     assert_eq!(pages.len(), 2);
-    assert!(pages[0].contains("Hello PDF world"), "{pages:?}");
-    assert!(pages[1].contains("Page two"));
+    assert!(pages[0].join("\n").contains("Hello PDF world"), "{pages:?}");
+    assert!(pages[1].join("\n").contains("Page two"));
     assert_eq!(info(&v, "title"), "Quarterly (report)");
     assert!(v.note.as_deref().unwrap_or("").contains("axross"));
     // a sound: its length and its waveform
@@ -306,13 +306,13 @@ fn hostile_files_are_read_to_a_bound() {
 fn a_dead_server_is_said_never_waited_for() {
     // a remote read that fails (no such file): an error, not a hang
     let client = axross_files_matrix::memserve::serve(Vec::new()).unwrap();
-    let remote = RemoteFile {
-        client: Arc::clone(&client),
-        backend: "sftp-1".into(),
-        path: PathArg::Text("/gone".into()),
-        size: Some(10),
-        label: "sftp-1".into(),
-    };
+    let remote = RemoteFile::new(
+        Arc::clone(&client),
+        "sftp-1".into(),
+        PathArg::Text("/gone".into()),
+        Some(10),
+        "sftp-1".into(),
+    );
     let e = viewer::open(&remote, "gone.txt", &Progress::default());
     assert!(e.is_err());
     // cancelled: stops between windows
@@ -352,4 +352,145 @@ fn a_file_given_is_opened() {
         "{}",
         summary(&v.body).chars().take(3000).collect::<String>()
     );
+}
+
+#[test]
+fn a_server_that_hands_out_a_byte_at_a_time_is_given_up_on() {
+    // a server that answers every read with one byte, saying there is
+    // more: the reading gives up after a few such answers (no million
+    // round trips), and a cancel is heard between any two of them
+    use axross_files_matrix::memserve::{Mode, serve_as};
+    let text = b"line\n".repeat(20_000);
+    let client = serve_as(vec![("/slow.txt".into(), text.clone())], Mode::OneByte).unwrap();
+    let remote = RemoteFile::new(
+        Arc::clone(&client),
+        "sftp-1".into(),
+        PathArg::Text("/slow.txt".into()),
+        Some(text.len() as u64),
+        "sftp-1".into(),
+    );
+    let t = std::time::Instant::now();
+    let e = remote.read_at(0, 64 << 10).unwrap_err();
+    assert!(e.contains("too little"), "{e}");
+    assert!(t.elapsed() < std::time::Duration::from_secs(10));
+    let e = viewer::open(&remote, "slow.txt", &Progress::default()).unwrap_err();
+    assert!(e.contains("too little"), "{e}");
+    // cancelled while it reads: stops at once
+    let remote = RemoteFile::new(
+        Arc::clone(&client),
+        "sftp-1".into(),
+        PathArg::Text("/slow.txt".into()),
+        Some(text.len() as u64),
+        "sftp-1".into(),
+    );
+    remote
+        .cancel
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(remote.read_at(0, 100).unwrap_err(), "cancelled");
+}
+
+#[test]
+fn an_axross_that_ignores_the_offset_is_named() {
+    // axross before 0.15.177 reads from the start whatever the offset: the
+    // second window would be the first again - said, not shown as content
+    use axross_files_matrix::memserve::{Mode, serve_as};
+    let mut text = Vec::new();
+    for i in 0..60_000 {
+        text.extend_from_slice(format!("line {i}\n").as_bytes());
+    }
+    let client = serve_as(vec![("/old.txt".into(), text.clone())], Mode::IgnoreOffset).unwrap();
+    let remote = RemoteFile::new(
+        Arc::clone(&client),
+        "sftp-1".into(),
+        PathArg::Text("/old.txt".into()),
+        Some(text.len() as u64),
+        "sftp-1".into(),
+    );
+    // (the first window: as it is)
+    assert_eq!(remote.read_at(0, 100).unwrap(), text[..100].to_vec());
+    let e = remote.read_at(1000, 100).unwrap_err();
+    assert!(e.contains("update axross"), "{e}");
+    // a normal server: the same window read right
+    let client =
+        axross_files_matrix::memserve::serve(vec![("/old.txt".into(), text.clone())]).unwrap();
+    let remote = RemoteFile::new(
+        client,
+        "sftp-1".into(),
+        PathArg::Text("/old.txt".into()),
+        Some(text.len() as u64),
+        "sftp-1".into(),
+    );
+    assert_eq!(
+        remote.read_at(1000, 100).unwrap(),
+        text[1000..1100].to_vec()
+    );
+}
+
+#[test]
+fn a_fifo_or_a_device_is_never_opened_and_the_size_is_not_asked_on_the_ui_thread() {
+    // the check and the open are one (O_NOFOLLOW | O_NONBLOCK, then
+    // fstat): a fifo swapped in after the walk never blocks the reading;
+    // LocalFile::at asks nothing of the disk
+    #[cfg(unix)]
+    {
+        let s = Scratch::new("viewer-fifo");
+        let fifo = s.0.join("pipe.txt");
+        let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a valid C string; mkfifo only creates the node
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let t = std::time::Instant::now();
+        assert!(axross_files_matrix::preview::open_regular(&fifo).is_err());
+        let f = LocalFile::at(fifo.clone(), Some(10)).unwrap();
+        assert!(f.read_at(0, 10).is_err());
+        assert!(viewer::open(&f, "pipe.txt", &Progress::default()).is_err());
+        assert!(LocalFile::new(fifo.clone()).is_err());
+        assert!(
+            axross_files_matrix::preview::open_regular(std::path::Path::new("/dev/null")).is_err()
+        );
+        // a link is not followed
+        let real = s.0.join("real.txt");
+        std::fs::write(&real, "x").unwrap();
+        let link = s.0.join("link.txt");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(axross_files_matrix::preview::open_regular(&link).is_err());
+        assert!(axross_files_matrix::preview::open_regular(&real).is_ok());
+        assert!(t.elapsed() < std::time::Duration::from_secs(2));
+        // (a path that is not there: no IO until it is read)
+        let gone = LocalFile::at(s.0.join("not-there"), Some(5)).unwrap();
+        assert_eq!(gone.size(), Some(5));
+        assert!(gone.read_at(0, 5).is_err());
+    }
+}
+
+#[test]
+fn the_demos_archives_open() {
+    // the demo's files come from its own server, their sizes not known
+    // from a walk: asked of it, and the ZIP's end found (they said "its
+    // size is not known")
+    let client = axross_files_matrix::demo_mcp::start(7, 0.1, 1_790_000_000).unwrap();
+    for name in [
+        "photos.zip",
+        "backup.tar.gz",
+        "notes.pdf",
+        "library.sqlite",
+        "song.mp3",
+    ] {
+        let remote = RemoteFile::new(
+            Arc::clone(&client),
+            "profile:web-01".into(),
+            PathArg::Text(format!("/home/demo/{name}")),
+            None,
+            "web-01".into(),
+        );
+        let v = viewer::open(&remote, name, &Progress::default())
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(
+            v.note.is_none() || !v.note.as_ref().unwrap().contains("not known"),
+            "{name}"
+        );
+        eprintln!("demo {name}: {:?}", v.kind);
+        if name.ends_with(".zip") || name.ends_with(".tar.gz") {
+            assert_eq!(v.kind, ViewKind::Archive, "{name}");
+        }
+    }
 }

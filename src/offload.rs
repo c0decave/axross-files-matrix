@@ -132,23 +132,49 @@ const OURS: [&str; 5] = [
     "DRI_PRIME",
 ];
 
+/// Set beside the offload variables by the program itself: a process
+/// started from it (the copy that goes to the background, a start again)
+/// knows they are the program's, not the user's - and keeps its way back
+/// to the integrated GPU.
+pub const MARK: &str = "AXROSS_FILES_MATRIX_OFFLOAD";
+
 /// The decision: `dedicated` whether the setting prefers the dedicated GPU,
 /// `env(name)` the environment.
 pub fn decide(sys: &System, dedicated: bool, env: &dyn Fn(&str) -> Option<String>) -> Decision {
-    let integrated = sys
-        .gpus
-        .iter()
-        .find(|g| g.boot_vga && g.vendor == 0x8086)
-        .or_else(|| sys.gpus.iter().find(|g| g.boot_vga));
+    // (the boot GPU draws the screen: offload only away from an
+    // integrated one - an Intel GPU, or an AMD APU beside an NVIDIA card;
+    // a discrete card drawing the screen with the processor's GPU still
+    // on is left alone)
+    let Some(boot) = sys.gpus.iter().find(|g| g.boot_vga) else {
+        return Decision::default();
+    };
     let other = sys
         .gpus
         .iter()
-        .find(|g| Some(*g) != integrated && matches!(g.vendor, 0x10de | 0x1002 | 0x8086));
-    let (Some(igpu), Some(dgpu)) = (integrated, other) else {
+        .find(|g| *g != boot && matches!(g.vendor, 0x10de | 0x1002 | 0x8086));
+    let Some(dgpu) = other else {
         // (one GPU, a virtual one, or none told: nothing to choose)
         return Decision::default();
     };
-    let user_set: Vec<&str> = OURS.iter().copied().filter(|n| env(n).is_some()).collect();
+    let igpu = boot;
+    let boot_integrated = boot.vendor == 0x8086 || (boot.vendor == 0x1002 && dgpu.vendor == 0x10de);
+    if !boot_integrated {
+        return Decision {
+            set: Vec::new(),
+            note: Some(format!(
+                "Two GPUs: {} draws the screen already - nothing to ask for",
+                boot.vendor_name()
+            )),
+        };
+    }
+    // (the program's own, from the process it was started by: not the
+    // user's)
+    let ours = env(MARK).is_some();
+    let user_set: Vec<&str> = OURS
+        .iter()
+        .copied()
+        .filter(|n| !ours && env(n).is_some())
+        .collect();
     if !user_set.is_empty() {
         return Decision {
             set: Vec::new(),
@@ -173,6 +199,7 @@ pub fn decide(sys: &System, dedicated: bool, env: &dyn Fn(&str) -> Option<String
         || dgpu.vendor == 0x10de && sys.nvidia_driver
     {
         let mut set = vec![
+            (MARK, "1".to_string()),
             ("__NV_PRIME_RENDER_OFFLOAD", "1".to_string()),
             ("__GLX_VENDOR_LIBRARY_NAME", "nvidia".to_string()),
             ("__VK_LAYER_NV_optimus", "NVIDIA_only".to_string()),
@@ -205,7 +232,7 @@ pub fn decide(sys: &System, dedicated: bool, env: &dyn Fn(&str) -> Option<String
     }
     // a Mesa driver for the dedicated GPU (nouveau, amdgpu, radeon): DRI_PRIME
     Decision {
-        set: vec![("DRI_PRIME", "1".to_string())],
+        set: vec![(MARK, "1".to_string()), ("DRI_PRIME", "1".to_string())],
         note: Some(format!(
             "Dedicated GPU found ({}, driver {}): asked for through DRI_PRIME",
             dgpu.vendor_name(),
@@ -252,6 +279,7 @@ mod tests {
         assert_eq!(
             names,
             [
+                MARK,
                 "__NV_PRIME_RENDER_OFFLOAD",
                 "__GLX_VENDOR_LIBRARY_NAME",
                 "__VK_LAYER_NV_optimus",
@@ -270,14 +298,24 @@ mod tests {
         sys.nvidia_driver = false;
         assert_eq!(
             decide(&sys, true, &none).set,
-            vec![("DRI_PRIME", "1".to_string())]
+            vec![(MARK, "1".to_string()), ("DRI_PRIME", "1".to_string())]
         );
-        // AMD + AMD (an APU and a dedicated card)
-        sys.gpus = vec![gpu(0x1002, "amdgpu", true), gpu(0x1002, "amdgpu", false)];
-        assert_eq!(
-            decide(&sys, true, &none).set,
-            vec![("DRI_PRIME", "1".to_string())]
-        );
+        // a desktop: a discrete card draws the screen, the processor's GPU
+        // still on - nothing is asked for (DRI_PRIME would choose the
+        // integrated one)
+        for (boot, other) in [
+            (gpu(0x1002, "amdgpu", true), gpu(0x8086, "i915", false)),
+            (gpu(0x10de, "nvidia", true), gpu(0x8086, "i915", false)),
+            (gpu(0x1002, "amdgpu", true), gpu(0x1002, "amdgpu", false)),
+        ] {
+            sys.gpus = vec![other, boot];
+            let d = decide(&sys, true, &none);
+            assert!(d.set.is_empty(), "{d:?}");
+            assert!(d.note.unwrap().contains("draws the screen already"));
+        }
+        // an AMD APU beside an NVIDIA card (a laptop): offloaded
+        sys.gpus = vec![gpu(0x1002, "amdgpu", true), gpu(0x10de, "nouveau", false)];
+        assert!(!decide(&sys, true, &none).set.is_empty());
         // one GPU, a virtual machine's: nothing
         sys.gpus = vec![gpu(0x8086, "i915", true)];
         assert_eq!(decide(&sys, true, &none), Decision::default());
@@ -312,5 +350,35 @@ mod tests {
         #[cfg(unix)]
         assert_eq!(sys.gpus[1].driver, "nvidia");
         assert!(sys.nvidia_driver && sys.nvidia_egl.is_none() && !sys.vulkan_loader);
+    }
+
+    #[test]
+    fn the_copy_in_the_background_keeps_its_way_back() {
+        // the owner's laptop: an Iris Xe draws the screen, NVIDIA's own
+        // driver for the dedicated GPU, its EGL vendor file, no Vulkan
+        let sys = System {
+            gpus: vec![gpu(0x8086, "i915", true), gpu(0x10de, "nvidia", false)],
+            nvidia_driver: true,
+            nvidia_egl: Some(PathBuf::from(
+                "/usr/share/glvnd/egl_vendor.d/10_nvidia.json",
+            )),
+            vulkan_loader: false,
+            wayland: false,
+        };
+        // the program started from a terminal sets the variables ...
+        let parent = decide(&sys, true, &|_| None);
+        assert!(!parent.set.is_empty());
+        let env: std::collections::HashMap<&str, String> = parent.set.iter().cloned().collect();
+        // ... the copy that goes to the background inherits them, and
+        // knows them as the program's: it sets them as its own again, so
+        // a window that cannot be made on the NVIDIA GPU is made again on
+        // the Intel one
+        let child = decide(&sys, true, &|n| env.get(n).cloned());
+        assert_eq!(child.set, parent.set, "{:?}", child.note);
+        // a user's own variable (no mark) still stands
+        let user = decide(&sys, true, &|n| {
+            (n == "__NV_PRIME_RENDER_OFFLOAD").then(|| "1".to_string())
+        });
+        assert!(user.set.is_empty());
     }
 }

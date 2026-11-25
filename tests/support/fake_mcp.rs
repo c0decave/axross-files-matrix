@@ -112,7 +112,16 @@ fn error(text: &str) -> Value {
 
 fn answer(name: &str, args: &Value, seen: &Mutex<Seen>) -> Value {
     let backend = args["backend"].as_str().unwrap_or("");
-    let system = backend.strip_prefix("profile:").unwrap_or("");
+    let word = seen.lock().unwrap().canary;
+    // (with a canary every name carries it: the odd systems known by the
+    // rest, their errors naming them with it)
+    let plain = |n: &str| -> String {
+        word.and_then(|w| n.strip_prefix(&format!("{w}-")))
+            .unwrap_or(n)
+            .to_string()
+    };
+    let system = plain(backend.strip_prefix("profile:").unwrap_or(""));
+    let system = system.as_str();
     match name {
         "list_remote_profiles" => {
             // (in pages of a thousand, as axross 0.15.186 sends them)
@@ -127,6 +136,13 @@ fn answer(name: &str, args: &Value, seen: &Mutex<Seen>) -> Value {
                     p["name"] = json!(n);
                     p["host"] = json!(format!("{word}.example.test"));
                     p["username"] = json!(format!("{word}-user"));
+                    if p["reason"].as_str().is_some_and(|r| !r.is_empty()) {
+                        let why = format!(
+                            "{} (for {word}-user at {word}.example.test)",
+                            p["reason"].as_str().unwrap_or("")
+                        );
+                        p["reason"] = json!(why);
+                    }
                 }
             }
             let offset = args["offset"].as_u64().unwrap_or(0) as usize;
@@ -159,13 +175,13 @@ fn answer(name: &str, args: &Value, seen: &Mutex<Seen>) -> Value {
                     ));
                 }
             }
-            match p.as_str() {
-                "locked" => error(
-                    "profile 'locked' needs a password that is not stored in the keyring; store it once from the axross GUI (connection dialog: Store password) - the MCP server never prompts",
-                ),
-                "broken" => error(
-                    "cannot open profile 'broken': ConnectionRefusedError: [Errno 111] Connection refused",
-                ),
+            match plain(&p).as_str() {
+                "locked" => error(&format!(
+                    "profile '{p}' needs a password that is not stored in the keyring; store it once from the axross GUI (connection dialog: Store password) - the MCP server never prompts",
+                )),
+                "broken" => error(&format!(
+                    "cannot open profile '{p}': ConnectionRefusedError: [Errno 111] Connection refused",
+                )),
                 "late" => {
                     std::thread::sleep(Duration::from_millis(3500));
                     wrap(json!({"backend": "profile:late", "profile": "late", "protocol": "sftp"}))
@@ -232,7 +248,10 @@ fn answer(name: &str, args: &Value, seen: &Mutex<Seen>) -> Value {
         }
         "walk_tree" | "list_directory" => {
             if system == "erroring" {
-                return error("the server closed the connection");
+                return error(&match word {
+                    Some(w) => format!("the server closed the connection to {w}.example.test"),
+                    None => "the server closed the connection".into(),
+                });
             }
             let path = args["path"]
                 .as_str()

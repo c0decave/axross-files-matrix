@@ -516,33 +516,103 @@ pub fn local_details(path: &Path) -> Details {
     Details { rows }
 }
 
-/// Up to `cap` bytes of a regular file - nothing of a pipe, a device, a
-/// socket or a link. Opened without following a link and without waiting
-/// (a FIFO opens at once), then checked on the handle itself: what is read
-/// is what was checked.
-pub fn read_regular(path: &Path, cap: u64) -> std::io::Result<Vec<u8>> {
-    // (lstat first: a device, a pipe or a socket is never opened at all -
-    // opening one can act: a watchdog armed, a tape rewound)
-    if !std::fs::symlink_metadata(path)?.file_type().is_file() {
-        return Ok(Vec::new());
-    }
-    let mut o = std::fs::OpenOptions::new();
-    o.read(true);
-    #[cfg(unix)]
+/// A regular file opened to be read - its type checked before anything
+/// opens it for reading, so a device, a pipe or a socket is never opened
+/// (opening one can act: a watchdog armed, a tape rewound), whatever
+/// swapped a folder above it meanwhile. On Linux: opened as a bare
+/// reference first (`O_PATH`, which runs no driver), its type read from
+/// that, then opened again through it - the same inode, checked again.
+/// Elsewhere: `lstat`, then opened without following a link or waiting,
+/// then the handle compared with what `lstat` saw.
+pub fn open_regular(path: &Path) -> std::io::Result<std::fs::File> {
+    let not_regular = || {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file: not opened",
+        )
+    };
+    #[cfg(target_os = "linux")]
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_NOCTTY);
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        use std::os::unix::io::FromRawFd;
+        let c = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "a NUL in the path")
+        })?;
+        // SAFETY: a NUL-ended path; the descriptor is owned by the File
+        let fd = unsafe {
+            libc::open(
+                c.as_ptr(),
+                libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let reference = unsafe { std::fs::File::from_raw_fd(fd) };
+        let m = reference.metadata()?;
+        if !m.file_type().is_file() {
+            return Err(not_regular());
+        }
+        let f = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC)
+            .open(format!("/proc/self/fd/{fd}"))
+            .or_else(|_| {
+                // (no /proc: opened by its path, the handle compared below)
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_NOCTTY)
+                    .open(path)
+            })?;
+        let n = f.metadata()?;
+        if !n.file_type().is_file() || n.dev() != m.dev() || n.ino() != m.ino() {
+            return Err(not_regular());
+        }
+        Ok(f)
     }
-    let f = match o.open(path) {
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        let m = std::fs::symlink_metadata(path)?;
+        if !m.file_type().is_file() {
+            return Err(not_regular());
+        }
+        let f = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_NOCTTY)
+            .open(path)?;
+        let n = f.metadata()?;
+        if !n.file_type().is_file() || n.dev() != m.dev() || n.ino() != m.ino() {
+            return Err(not_regular());
+        }
+        Ok(f)
+    }
+    #[cfg(not(unix))]
+    {
+        let m = std::fs::symlink_metadata(path)?;
+        if !m.file_type().is_file() {
+            return Err(not_regular());
+        }
+        let f = std::fs::File::open(path)?;
+        if !f.metadata()?.is_file() {
+            return Err(not_regular());
+        }
+        Ok(f)
+    }
+}
+
+/// Up to `cap` bytes of a regular file - nothing of a pipe, a device, a
+/// socket or a link ([`open_regular`]: none of them is opened).
+pub fn read_regular(path: &Path, cap: u64) -> std::io::Result<Vec<u8>> {
+    let f = match open_regular(path) {
         Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => return Ok(Vec::new()),
         // (a link: O_NOFOLLOW refuses it - nothing to show)
         #[cfg(unix)]
         Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Ok(Vec::new()),
         Err(e) => return Err(e),
     };
-    if !f.metadata()?.is_file() {
-        return Ok(Vec::new());
-    }
     let mut b = Vec::new();
     f.take(cap).read_to_end(&mut b)?;
     Ok(b)

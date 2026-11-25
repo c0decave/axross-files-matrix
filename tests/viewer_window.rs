@@ -121,6 +121,27 @@ fn local_files_open_in_the_city_and_close_with_esc() {
             "{name}: no {says:?} in the panel"
         );
     }
+    // the panel stands beside the building, never over it; the
+    // inspector does not show the same file again
+    view(&mut h, "harbour.png");
+    h.run_steps(3);
+    let (panel, building) = h
+        .state_mut()
+        .viewer
+        .as_ref()
+        .and_then(|v| v.drawn)
+        .expect("the panel drawn");
+    if let Some(b) = building.filter(|b| b.is_positive() && b.width() < 1280.0 - 400.0) {
+        assert!(
+            !panel.intersects(b),
+            "the panel {panel:?} over the building {b:?}"
+        );
+    }
+    assert!(
+        h.query_all_by_label_contains("shown in the viewer")
+            .next()
+            .is_some()
+    );
     // the PDF's pages turn with the arrow keys
     view(&mut h, "report.pdf");
     h.run_steps(2);
@@ -138,7 +159,7 @@ fn local_files_open_in_the_city_and_close_with_esc() {
         },
         _ => panic!(),
     };
-    assert!(pages[1].contains("Page 2"));
+    assert!(pages[1].join("\n").contains("Page 2"));
     // Esc closes it (before anything else)
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
@@ -198,6 +219,31 @@ fn the_demo_s_remote_files_open_through_its_server() {
     );
     let md = pick(&mut h, ".md");
     assert_eq!(view(&mut h, &md), ViewKind::Markdown);
+    // every kind the demo has opens (its ZIPs said "its size is not
+    // known": the size is asked of its server)
+    let mut opened = 0;
+    for ext in [
+        ".zip", ".tar.gz", ".pdf", ".sqlite", ".db", ".mp4", ".mp3", ".png", ".csv",
+    ] {
+        let name = {
+            let app = h.state_mut();
+            app.islands
+                .iter()
+                .flat_map(|i| i.tree.nodes.iter())
+                .find(|n| {
+                    n.kind == axross_files_matrix::tree::Kind::File
+                        && n.name.to_string_lossy().ends_with(ext)
+                })
+                .map(|n| n.name.to_string_lossy().into_owned())
+        };
+        let Some(name) = name else { continue };
+        let kind = view(&mut h, &name);
+        if ext == ".zip" || ext == ".tar.gz" {
+            assert_eq!(kind, ViewKind::Archive, "{name}");
+        }
+        opened += 1;
+    }
+    assert!(opened >= 4, "{opened} kinds of the demo opened");
 }
 
 /// The pictures of the viewer (AFM_SHOTS=DIR): an image, a text, a PDF
@@ -327,4 +373,63 @@ fn opening_pictures_fast_is_no_flashing() {
     let r = meter.reading();
     eprintln!("pictures opened every frame: meter {r:?}");
     assert!(!r.fails(), "{r:?}");
+}
+
+/// A file that is big to show never holds the window: a PDF page of four
+/// million characters in one string (70 KB compressed), a long text and
+/// a database of many rows - every frame while it fades in, after it, and
+/// while it scrolls, quick (it was 3 to 5 s a frame while the PDF faded
+/// in, then half a second a frame).
+#[test]
+fn a_page_of_millions_of_characters_never_holds_the_window() {
+    let s = Scratch::new("viewer-heavy");
+    let root = s.0.join("heavy");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("wall.pdf"),
+        samples::pdf("Wall", &[vec!["A".repeat(4_000_000)]]),
+    )
+    .unwrap();
+    let mut text = String::new();
+    for k in 0..40_000 {
+        text.push_str(&format!("line {k}: {}\n", "word ".repeat(30)));
+    }
+    std::fs::write(root.join("long.txt"), text).unwrap();
+    let rows: Vec<(String, i64)> = (0..150).map(|k| (format!("row-{k}"), k as i64)).collect();
+    let rows: Vec<(&str, i64)> = rows.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+    std::fs::write(root.join("many.sqlite"), samples::sqlite("t", &rows)).unwrap();
+    let mut o = options(&s);
+    o.paths = vec![root];
+    let mut h = Harness::builder()
+        .allow_missing_glyphs()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_max_steps(16)
+        .build_eframe(move |cc| App::new(cc, o));
+    assert!(h.state_mut().settle(Duration::from_secs(60)));
+    for name in ["wall.pdf", "long.txt", "many.sqlite"] {
+        view(&mut h, name);
+        let mut times = Vec::new();
+        for k in 0..40 {
+            if k >= 20 && k % 2 == 0 {
+                h.key_press(egui::Key::PageDown);
+            }
+            let t = Instant::now();
+            h.step();
+            times.push(t.elapsed());
+        }
+        times.sort();
+        let most = *times.last().unwrap();
+        let median = times[times.len() / 2];
+        eprintln!("{name}: frames median {median:?}, at most {most:?}");
+        assert!(
+            most < Duration::from_millis(400),
+            "{name}: a frame took {most:?}"
+        );
+        assert!(
+            median < Duration::from_millis(80),
+            "{name}: median {median:?}"
+        );
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+    }
 }

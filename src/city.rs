@@ -246,6 +246,19 @@ pub fn make_instances_as(
             theme.type_color(b.ftype)
         }
     };
+    // (the access view: what is yours to read and change - most of a home
+    // folder - lit as a lived-in building, the exceptions keep their
+    // dimmer tones and stand out)
+    let building_glow = |b: &crate::layout::Building| {
+        if access
+            && b.perm.owner() == crate::tree::Owner::Me
+            && b.perm.access(b.kind) == crate::tree::Access::ReadWrite
+        {
+            b.glow.max(0.3)
+        } else {
+            b.glow
+        }
+    };
     let ring_flags = ring_flags(ring);
     let listing_flags = |listing: Listing| {
         let unread = matches!(listing, Listing::Unlisted | Listing::Pending);
@@ -261,7 +274,7 @@ pub fn make_instances_as(
                 vec3(ox + b.rect.x0, b.base, oz + b.rect.z0),
                 vec3(b.rect.w().max(0.0), b.height, b.rect.h().max(0.0)),
                 pack_color(building_color(b)),
-                b.glow,
+                building_glow(b),
                 ring_flags | building_flags(b),
             )
         })
@@ -427,6 +440,11 @@ pub struct IslandCity {
     /// index; their building ranges are hidden) and tiles.
     pub collapsed: Vec<u32>,
     pub collapsed_tiles: Vec<u32>,
+    /// The districts and tiles chosen to be blocks this frame (the
+    /// drawn ones are `collapsed`: a district whose buildings are still
+    /// sinking is chosen, not yet drawn so).
+    pub chosen: Vec<u32>,
+    pub chosen_tiles: Vec<u32>,
     /// Last frame's collapsed districts and tiles, as flags (the level of
     /// detail's memory: a district near its threshold keeps its form
     /// until it is clearly past it - never a block one frame and its
@@ -447,6 +465,102 @@ pub struct IslandCity {
     pub state: u32,
     /// A change of look under way (`inst` is its blend meanwhile).
     pub morph: Option<Morph>,
+    /// Each district's and tile's form between one block (0) and its
+    /// buildings (1): moved towards what the level of detail chose over
+    /// [`FORM_SECONDS`] - the buildings grow out of the block and sink
+    /// back into it, never a snap (the geomorph). With the frame each
+    /// was last seen in (one not seen for a while starts where it is
+    /// meant to be).
+    pub form: Vec<f32>,
+    pub form_seen: Vec<u32>,
+    pub tile_form: Vec<f32>,
+    pub tile_seen: Vec<u32>,
+    /// The selections made (frames), and the clock of the last.
+    pub frame: u32,
+    pub form_clock: f32,
+}
+
+/// How long a district's buildings take to grow out of its block, or
+/// sink back into it.
+pub const FORM_SECONDS: f32 = 0.35;
+
+/// Moves `form` towards `open` by `dt` (a form not seen in the last frame
+/// starts at `start`); its value now.
+fn advance(
+    form: &mut f32,
+    seen: &mut u32,
+    frame: u32,
+    open: bool,
+    dt: f32,
+    start: f32,
+    morph: bool,
+) -> f32 {
+    let target = if open { 1.0 } else { 0.0 };
+    if !morph || *seen + 1 < frame || form.is_nan() {
+        *form = if morph { start } else { target };
+    }
+    *seen = frame;
+    let step = dt / FORM_SECONDS;
+    *form = if *form < target {
+        (*form + step).min(target)
+    } else {
+        (*form - step).max(target)
+    };
+    *form
+}
+
+/// Colour `a` moved `t` of the way to `b` (RGBA8, channel by channel).
+fn mix_color(a: u32, b: u32, t: f32) -> u32 {
+    let mut out = 0u32;
+    for k in 0..4 {
+        let x = ((a >> (8 * k)) & 0xff) as f32;
+        let y = ((b >> (8 * k)) & 0xff) as f32;
+        out |= ((x + (y - x) * t).round().clamp(0.0, 255.0) as u32) << (8 * k);
+    }
+    out
+}
+
+/// A district or tile between its block and its buildings, `t` of the way
+/// open: its block sinks into its floor, its light going ([`sinking`]);
+/// its boxes `out[from..]` (buildings, the blocks of districts inside)
+/// rise from just under the block's top, in its colour and lit as its roof
+/// (the colour's alpha: the shader's form), to their own heights, colours
+/// and light - nothing appears or vanishes at once. Boxes taller than
+/// `seen` stood over the block as its towers: they stay as they are.
+fn geomorph(out: &mut [Instance], t: f32, top: f32, seen: f32, block: u32) {
+    for i in out {
+        let light = |c: u32| ((((c >> 24) & 0xff) as f32 * t).round() as u32).min(255);
+        if i.shape() == Shape::Plate as u32 {
+            // (a floor's lit outline - the streets - comes as it opens)
+            i.color = (i.color & 0x00ff_ffff) | (light(i.color) << 24);
+            continue;
+        }
+        if i.shape() > Shape::Block as u32 {
+            continue;
+        }
+        let base = i.pos[1];
+        let own = base + i.size[1];
+        if own > top && i.size[1] > seen {
+            continue;
+        }
+        // (from a hundredth under the top: inside the block, no roof
+        // drawn twice at one height)
+        let from = top - (top - base).max(0.0) * 0.01;
+        let now = from + (own - from) * t;
+        i.size[1] = (now - base).max(0.05);
+        let form = light(i.color);
+        i.color = (mix_color(block, i.color, t) & 0x00ff_ffff) | (form << 24);
+    }
+}
+
+/// The block of a district or tile `t` of the way open: sunk that far
+/// into its floor, its light that far gone.
+fn sinking(block: Instance, t: f32) -> Instance {
+    let mut b = block;
+    b.size[1] = (b.size[1] * (1.0 - t)).max(0.05);
+    let light = (((block.color >> 24) & 0xff) as f32 * (1.0 - t)).round() as u32;
+    b.color = (block.color & 0x00ff_ffff) | (light.min(255) << 24);
+    b
 }
 
 /// The building boxes of a layout (island coordinates).
@@ -477,6 +591,8 @@ impl IslandCity {
             inst: Arc::new(IslandInstances::default()),
             collapsed: Vec::new(),
             collapsed_tiles: Vec::new(),
+            chosen: Vec::new(),
+            chosen_tiles: Vec::new(),
             was_collapsed: Vec::new(),
             was_tile: Vec::new(),
             towers_drawn: Vec::new(),
@@ -485,6 +601,12 @@ impl IslandCity {
             shown: true,
             state: 0,
             morph: None,
+            form: Vec::new(),
+            form_seen: Vec::new(),
+            tile_form: Vec::new(),
+            tile_seen: Vec::new(),
+            frame: 0,
+            form_clock: f32::NAN,
         }
     }
 
@@ -614,6 +736,9 @@ pub struct FrameSet {
     pub want: Vec<(usize, NodeId)>,
     pub districts_drawn: usize,
     pub collapsed: usize,
+    /// Some district's or tile's buildings are growing or sinking: the
+    /// next frame chooses again (they move on).
+    pub morphing: bool,
     /// Districts and tiles whose form (one block, or its buildings)
     /// changed since the last frame (`--debug-lod`).
     pub form_changes: usize,
@@ -633,11 +758,18 @@ pub struct Lod {
     /// ([`crate::render::Raise`]; NONE: not at all): what is culled is
     /// that high, the labels stand on the roofs drawn.
     pub raise: crate::render::Raise,
+    /// The window's clock (the forms move with it), and whether they
+    /// move at all (off: a district is a block or its buildings at once).
+    pub now: f32,
+    pub morph: bool,
 }
 
 impl Default for Lod {
     fn default() -> Lod {
         Lod {
+            // (the app's clock and its choice: at once without them)
+            now: 0.0,
+            morph: false,
             // (a little sooner than without the far towers: as many boxes
             // as before them, the skyline kept)
             collapse: 0.052,
@@ -685,6 +817,8 @@ fn select_again(
     out.want.clear();
     out.districts_drawn = 0;
     out.collapsed = 0;
+    out.morphing = false;
+    let hold = hold_at(eye.y);
     for (k, island) in islands.iter_mut().enumerate() {
         // (last frame's forms remembered, then cleared)
         let nd = island.layout.districts.len();
@@ -695,18 +829,20 @@ fn select_again(
         } else if fresh {
             island.was_collapsed.fill(false);
             island.was_tile.fill(false);
-            for &d in &island.collapsed {
+            for &d in &island.chosen {
                 if let Some(w) = island.was_collapsed.get_mut(d as usize) {
                     *w = true;
                 }
             }
-            for &t in &island.collapsed_tiles {
+            for &t in &island.chosen_tiles {
                 if let Some(w) = island.was_tile.get_mut(t as usize) {
                     *w = true;
                 }
             }
         }
         island.collapsed.clear();
+        island.chosen.clear();
+        island.chosen_tiles.clear();
         island.towers_drawn.clear();
         for &t in &island.collapsed_tiles {
             if let Some(h) = island.tile_hidden.get_mut(t as usize) {
@@ -733,6 +869,31 @@ fn select_again(
         {
             continue;
         }
+        // the forms' clock: they move on with the first choice of a frame
+        if island.form.len() != nd {
+            island.form = vec![f32::NAN; nd];
+            island.form_seen = vec![0; nd];
+        }
+        if island.tile_form.len() != nt {
+            island.tile_form = vec![f32::NAN; nt];
+            island.tile_seen = vec![0; nt];
+        }
+        let dt = if fresh {
+            let d = if island.form_clock.is_nan() {
+                0.0
+            } else {
+                (lod.now - island.form_clock).clamp(0.0, 0.1)
+            };
+            island.form_clock = lod.now;
+            island.frame = island.frame.wrapping_add(1).max(2);
+            d
+        } else {
+            0.0
+        };
+        let frame = island.frame;
+        // (districts whose buildings are growing or sinking: the end of
+        // their subtree, their first box, how far, their block's top)
+        let mut morphs: Vec<(usize, usize, f32, f32, f32, u32)> = Vec::new();
         let mut ground = inst.ground;
         ground.info |= island.state & (flags::UNREAD | flags::DENIED);
         out.opaque.push(ground);
@@ -760,6 +921,15 @@ fn select_again(
         // need no test)
         let mut inside_until = 0usize;
         while i < ds.len() {
+            // a growing or sinking district's subtree ended: its boxes
+            // brought to its form
+            while let Some(&(end, from, t, top, seen, color)) = morphs.last() {
+                if i < end {
+                    break;
+                }
+                geomorph(&mut out.opaque[from..], t, top, seen, color);
+                morphs.pop();
+            }
             let dist = &ds[i];
             let r = dist.rect;
             let b = Aabb {
@@ -794,11 +964,44 @@ fn select_again(
             // was a block stays one until it is a tenth past the threshold,
             // one that was open opens until a tenth below it)
             let keep = if island.was_collapsed[i] {
-                HOLD
+                hold
             } else {
-                1.0 / HOLD
+                1.0 / hold
             };
-            if angle < lod.collapse * keep || (i > 0 && !has_content) {
+            let open = !(angle < lod.collapse * keep || (i > 0 && !has_content));
+            if !open {
+                island.chosen.push(i as u32);
+            }
+            // (the form between block and buildings: moved towards the one
+            // chosen; a district seen anew starts with its parent's)
+            let start = morphs.last().map_or(if open { 1.0 } else { 0.0 }, |m| m.2);
+            let form = if i > 0 && !has_content {
+                0.0
+            } else {
+                advance(
+                    &mut island.form[i],
+                    &mut island.form_seen[i],
+                    frame,
+                    open,
+                    dt,
+                    start,
+                    lod.morph,
+                )
+            };
+            if form > 0.0 && form < 1.0 {
+                out.morphing = true;
+                let block = inst.blocks[i];
+                out.opaque.push(sinking(block, form));
+                morphs.push((
+                    dist.end as usize,
+                    out.opaque.len(),
+                    form,
+                    dist.floor + dist.block_height,
+                    TOWER_SEEN * near,
+                    block.color,
+                ));
+            }
+            if form <= 0.0 {
                 out.opaque.push(inst.blocks[i]);
                 // its tallest buildings still stand over the block
                 towers(
@@ -850,11 +1053,25 @@ fn select_again(
                     }
                     let ta = tr.w().max(tr.h()) / tnear;
                     let keep = if island.was_tile[t as usize] {
-                        HOLD
+                        hold
                     } else {
-                        1.0 / HOLD
+                        1.0 / hold
                     };
-                    if ta < lod.collapse * keep {
+                    let open = ta >= lod.collapse * keep;
+                    if !open {
+                        island.chosen_tiles.push(t);
+                    }
+                    let start = morphs.last().map_or(if open { 1.0 } else { 0.0 }, |m| m.2);
+                    let tform = advance(
+                        &mut island.tile_form[t as usize],
+                        &mut island.tile_seen[t as usize],
+                        frame,
+                        open,
+                        dt,
+                        start,
+                        lod.morph,
+                    );
+                    if tform <= 0.0 {
                         out.opaque.push(inst.tiles[t as usize]);
                         towers(
                             &layout,
@@ -869,8 +1086,21 @@ fn select_again(
                         island.tile_hidden[t as usize] = true;
                         out.collapsed += 1;
                     } else {
+                        let from = out.opaque.len();
                         for &bi in &layout.tile_items[tile.first as usize..tile.end as usize] {
                             out.opaque.push(inst.buildings[bi as usize]);
+                        }
+                        if tform < 1.0 {
+                            out.morphing = true;
+                            let block = inst.tiles[t as usize];
+                            geomorph(
+                                &mut out.opaque[from..],
+                                tform,
+                                tile.base + tile.height,
+                                TOWER_SEEN * tnear,
+                                block.color,
+                            );
+                            out.opaque.push(sinking(block, tform));
                         }
                     }
                 }
@@ -908,12 +1138,22 @@ fn select_again(
             }
             i += 1;
         }
+        while let Some((_, from, t, top, seen, color)) = morphs.pop() {
+            geomorph(&mut out.opaque[from..], t, top, seen, color);
+        }
     }
 }
 
 /// How far past its threshold a district or tile must be to change its
 /// form (a tenth either way).
 const HOLD: f32 = 1.1;
+
+/// The hysteresis at the eye's height `y`: a tenth near the ground, a
+/// quarter from 2 km up (high up many districts sit near their threshold
+/// at once as the view moves: a wider band, fewer of them change).
+pub fn hold_at(y: f32) -> f32 {
+    HOLD + 0.15 * crate::math::smoothstep((y - 200.0) / 1800.0)
+}
 
 /// A tower this small on the screen (radians, its height) is not drawn
 /// over its block: about three pixels of a 800-pixel-high view.
@@ -968,14 +1208,14 @@ pub fn select_within(
     // are still in `was_collapsed` and `was_tile`)
     let mut changes = 0;
     for island in islands.iter() {
-        let now = island.collapsed.len() + island.collapsed_tiles.len();
+        let now = island.chosen.len() + island.chosen_tiles.len();
         let kept = island
-            .collapsed
+            .chosen
             .iter()
             .filter(|&&d| island.was_collapsed.get(d as usize) == Some(&true))
             .count()
             + island
-                .collapsed_tiles
+                .chosen_tiles
                 .iter()
                 .filter(|&&t| island.was_tile.get(t as usize) == Some(&true))
                 .count();
@@ -1449,6 +1689,68 @@ mod tests {
         let far = eye * 3.0 - center * 2.0;
         select(&mut [&mut c], far, &view(far, center), &base, &mut set);
         assert_ne!(c.collapsed, first);
+    }
+
+    #[test]
+    fn a_district_grows_into_its_buildings_over_a_few_frames() {
+        // a view that comes nearer: the districts that open grow from their
+        // block's top (it sinks) over FORM_SECONDS (never all at once), then stand as
+        // without the morph; high up the band of no change is wider
+        let (_, mut c) = island_of(20_000);
+        let center = c.center();
+        let far = center + vec3(0.0, 1500.0, 3400.0);
+        let near = center + vec3(0.0, 700.0, 1600.0);
+        let mut set = FrameSet::default();
+        let mut lod = Lod {
+            morph: true,
+            ..Lod::default()
+        };
+        select(&mut [&mut c], far, &view(far, center), &lod, &mut set);
+        assert!(!set.morphing, "the first look: every form as it is");
+        let (mut lowered, mut standing) = (0.0, 0.0);
+        let mut steps = 0;
+        for k in 1..=20 {
+            lod.now = k as f32 * 0.05;
+            select(&mut [&mut c], near, &view(near, center), &lod, &mut set);
+            let tall: f32 = set
+                .opaque
+                .iter()
+                .filter(|i| i.shape() == Shape::Building as u32)
+                .map(|i| i.size[1])
+                .sum();
+            if k == 2 {
+                lowered = tall;
+            } else if k == 20 {
+                standing = tall;
+            }
+            if set.morphing {
+                steps += 1;
+            }
+        }
+        assert!(
+            (lowered - standing).abs() > standing * 0.02,
+            "buildings on their way: {lowered} {standing}"
+        );
+        assert!((5..=9).contains(&steps), "{steps} frames of growing");
+        let mut instant = FrameSet::default();
+        let (_, mut d) = island_of(20_000);
+        select(
+            &mut [&mut d],
+            far,
+            &view(far, center),
+            &Lod::default(),
+            &mut instant,
+        );
+        select(
+            &mut [&mut d],
+            near,
+            &view(near, center),
+            &Lod::default(),
+            &mut instant,
+        );
+        assert_eq!(set.opaque.len(), instant.opaque.len());
+        assert_eq!(set.collapsed, instant.collapsed);
+        assert!(hold_at(100.0) < 1.11 && hold_at(2500.0) > 1.24);
     }
 
     #[test]

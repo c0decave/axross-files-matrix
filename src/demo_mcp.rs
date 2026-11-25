@@ -293,7 +293,12 @@ impl Server {
                 }
                 wrap(v)
             }
-            "get_path_info" => wrap(json!({"size": 0})),
+            // (the size of what it serves: a viewer reading a ZIP's end
+            // needs it)
+            "get_path_info" => {
+                let path = args["path"].as_str().unwrap_or("");
+                wrap(json!({"size": sample_bytes(path).len()}))
+            }
             _ => error("unknown tool"),
         }
     }

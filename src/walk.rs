@@ -176,7 +176,7 @@ impl Walker {
                     let now = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0, |d| d.as_secs() as i64);
-                    emit(crate::demo::entries(place, seed, scale, now), out)
+                    emit_demo(crate::demo::entries(place, seed, scale, now), out)
                 }
                 Source::System { kind, root } => {
                     emit_system(crate::systree::read(kind, &root), out)
@@ -1332,6 +1332,56 @@ fn emit(entries: Vec<Entry>, mut out: Out) {
     out.status(0, true, None, true);
 }
 
+/// The demo town's entries with made-up permissions (the same for every
+/// user who runs the demo): its user's own files and folders, a few that
+/// another user owns (read only), a few of root's it cannot read, a
+/// world-writable one now and then - so its access view says something.
+fn emit_demo(entries: Vec<Entry>, mut out: Out) {
+    let me = Me {
+        uid: 1000,
+        gid: 1000,
+        groups: vec![1000],
+        first_person: 1000,
+        override_all: false,
+        read_all: false,
+    };
+    let dirs: Vec<NodeId> = std::iter::once(0)
+        .chain(
+            entries
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| e.kind == Kind::Dir)
+                .map(|(i, _)| i as NodeId + 1),
+        )
+        .collect();
+    for e in entries {
+        if out.cancelled() {
+            return;
+        }
+        let h = crate::math::hash32(e.name.as_encoded_bytes()) % 64;
+        let (mode, uid) = match (e.kind, h) {
+            (Kind::Dir, 0) => (0o040700, 0),
+            (Kind::Dir, 1..=3) => (0o040755, 1001),
+            (Kind::Dir, _) => (0o040755, 1000),
+            (_, 0) => (0o100600, 0),
+            (_, 1..=4) => (0o100644, 1001),
+            (_, 5) => (0o100666, 1000),
+            (_, 6) => (0o100444, 0),
+            (_, _) => (0o100644, 1000),
+        };
+        let perm = Perm::unix(mode, uid, uid, e.kind, &me);
+        out.push_with(e, perm);
+        if out.batch.entries.len() >= BATCH && !out.flush(true) {
+            return;
+        }
+    }
+    for d in dirs {
+        out.listing(d, Listing::Listed);
+    }
+    out.flush(true);
+    out.status(0, true, None, true);
+}
+
 /// One of the system's trees, as read, sent as a walk sends it.
 fn emit_system(r: crate::systree::Reading, mut out: Out) {
     // (ids: the root 0, the k-th found k + 1 - parents come first)
@@ -1539,14 +1589,12 @@ mod tests {
         std::fs::set_permissions(p.join("shared"), std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
+    /// Whether the kernel lets this process past the modes (root with its
+    /// capabilities - not root in a container without them).
     #[cfg(unix)]
     fn running_as_root() -> bool {
-        std::fs::metadata("/proc/self")
-            .map(|m| {
-                use std::os::unix::fs::MetadataExt;
-                m.uid() == 0
-            })
-            .unwrap_or(false)
+        let me = Me::current();
+        me.override_all || me.read_all
     }
 
     #[test]

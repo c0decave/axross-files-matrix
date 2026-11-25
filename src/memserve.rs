@@ -35,8 +35,19 @@ fn b64(bytes: &[u8]) -> String {
     out
 }
 
+/// How the server behaves (the tests' odd servers).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Normal,
+    /// Hands out one byte a call, saying there is more.
+    OneByte,
+    /// Ignores a read's offset (axross before 0.15.177).
+    IgnoreOffset,
+}
+
 /// What a call answers (a tools/call result).
-fn answer(files: &HashMap<String, Vec<u8>>, name: &str, args: &Value) -> Value {
+fn answer(files: &HashMap<String, Vec<u8>>, mode: Mode, name: &str, args: &Value) -> Value {
     let wrap = |v: Value| json!({"content": [{"type": "text", "text": v.to_string()}]});
     let error = |m: &str| json!({"isError": true, "content": [{"type": "text", "text": m}]});
     let path = args["path"].as_str().unwrap_or("");
@@ -45,15 +56,22 @@ fn answer(files: &HashMap<String, Vec<u8>>, name: &str, args: &Value) -> Value {
     };
     match name {
         "read_file" => {
-            let offset = args["offset"].as_u64().unwrap_or(0) as usize;
-            let max =
+            let offset = if mode == Mode::IgnoreOffset {
+                0
+            } else {
+                args["offset"].as_u64().unwrap_or(0) as usize
+            };
+            let mut max =
                 (args["max_bytes"].as_u64().unwrap_or(MAX_READ as u64) as usize).min(MAX_READ);
+            if mode == Mode::OneByte {
+                max = max.min(1);
+            }
             let a = offset.min(data.len());
             let b = a.saturating_add(max).min(data.len());
             let truncated = b < data.len();
             let mut v =
                 json!({"content_b64": b64(&data[a..b]), "size": b - a, "truncated": truncated});
-            if offset > 0 || truncated {
+            if (offset > 0 || truncated) && mode != Mode::IgnoreOffset {
                 v["offset"] = json!(a);
                 v["next_offset"] = json!(b);
             }
@@ -66,6 +84,11 @@ fn answer(files: &HashMap<String, Vec<u8>>, name: &str, args: &Value) -> Value {
 
 /// Serves `files` (path -> bytes); the client that reads them.
 pub fn serve(files: Vec<(String, Vec<u8>)>) -> Result<Arc<Client>, String> {
+    serve_as(files, Mode::Normal)
+}
+
+/// [`serve`], the server behaving as `mode` says.
+pub fn serve_as(files: Vec<(String, Vec<u8>)>, mode: Mode) -> Result<Arc<Client>, String> {
     let files: Arc<HashMap<String, Vec<u8>>> = Arc::new(files.into_iter().collect());
     let (to_server_r, to_server_w) = std::io::pipe().map_err(|e| e.to_string())?;
     let (from_server_r, from_server_w) = std::io::pipe().map_err(|e| e.to_string())?;
@@ -90,6 +113,7 @@ pub fn serve(files: Vec<(String, Vec<u8>)>) -> Result<Arc<Client>, String> {
                     }
                     "tools/call" => answer(
                         &files,
+                        mode,
                         m["params"]["name"].as_str().unwrap_or(""),
                         &m["params"]["arguments"],
                     ),

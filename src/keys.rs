@@ -128,7 +128,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("L", "the colour legend"),
     (
         "B",
-        "heights: skyline / logarithmic / true size (Shift+B: one scale for the whole city)",
+        "heights: skyline / logarithmic / true size (Shift+B: each island its own scale)",
     ),
     (
         "P",

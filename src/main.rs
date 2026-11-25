@@ -76,6 +76,14 @@ opens in axross, L the legend, H the help. Read-only: nothing on any disk
 is changed.";
 
 fn main() -> eframe::Result {
+    // (the viewer's readers in a process of their own: no window, no
+    // terminal, its limits set there)
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == axross_files_matrix::viewer::child::FLAG)
+    {
+        axross_files_matrix::viewer::child::main();
+    }
     #[cfg(windows)]
     attach_to_the_terminal();
     let all: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
@@ -172,6 +180,10 @@ fn main() -> eframe::Result {
         }
         cli::Command::Window(w) => w,
     };
+    // (the viewer reads hostile files in a process of its own: this one)
+    if let Ok(exe) = std::env::current_exe() {
+        axross_files_matrix::viewer::child::isolate_with(exe);
+    }
     let opts = app::StartOptions {
         paths: w.paths.clone(),
         anonymous: w.anonymous,
@@ -262,6 +274,7 @@ fn main() -> eframe::Result {
         );
         command.args(std::env::args_os().skip(1));
         command.env(NO_OFFLOAD, "1");
+        command.env_remove(axross_files_matrix::offload::MARK);
         for (name, _) in &OFFLOAD_SET {
             command.env_remove(name);
         }

@@ -24,13 +24,24 @@ flash, and what is not claimed:
   beams and a little of the edges' glow where they stream past fast -
   near things beside a flight, everything in a fast turn - while the
   skyline ahead, the edges and the rain keep their light in a flight
-  straight on. No motion blur: the picture in flight is as sharp as at
+  straight on. Fine specks (a far wall's lit windows, a far block's roof)
+  drifting across the picture at more than about a pixel a frame give
+  way to their mean light: high over the city, far below is calm. No
+  motion blur: the picture in flight is as sharp as at
   rest. The view's motion is eased in and out over a quarter and a half
   second, so the calming itself never flickers. Flights end away from the
   towers and ease in and out; the orbit's zoom stops over a roof.
 - **Changes of look blended.** The heights (skyline, logarithmic, true
   size) and the colours (by type, by access) change over 1.2 s, heights
-  and colours blended - never a jump of the whole picture.
+  and colours blended - never a jump of the whole picture - and at most
+  twice a second: a held B or P waits its turn (a test presses P every
+  0.15 s and holds the unguarded picture to the meter).
+- **No popping.** A far district that opens into its buildings, or
+  closes into one block, does so over a third of a second: the block
+  sinks into its floor while the buildings rise from its top, in its
+  colour and its light, to their own - nothing appears or vanishes at
+  once; high up, a district must be a quarter past its threshold before
+  it changes.
 - **The viewer shows still content.** Pictures, text, a PDF's pages,
   tables: nothing in it moves (no video, no animated picture is played).
   A new file is shown at most twice a second and fades in over 0.3 s, so
@@ -40,7 +51,8 @@ flash, and what is not claimed:
   not measure - to the meter (3 transitions in a second; 10 without the
   limit).
 - **Reduce motion** (Settings) stops the rain, the code on the towers and
-  the warp, and slows the flights.
+  the warp, and slows the flights. The demo's tour flies at that slower
+  pace too, without the warp.
 
 ## The guard
 

@@ -8,8 +8,10 @@ mod support;
 use axross_files_matrix::app::App;
 use axross_files_matrix::city::ColorMode;
 use axross_files_matrix::layout::SizeMode;
+#[cfg(unix)]
 use axross_files_matrix::tree::Kind;
 use egui_kittest::Harness;
+#[cfg(unix)]
 use egui_kittest::kittest::Queryable;
 use std::time::{Duration, Instant};
 use support::{Scratch, options};
@@ -110,6 +112,63 @@ fn the_heights_grow_into_true_size_picked_and_raised_as_drawn() {
     let c = app.islands[i].city.as_ref().unwrap();
     assert!((c.layout.top - skyline_top).abs() < 1e-3);
     assert!(app.raise().look[0] > 0.0 || c.layout.top < 1.0);
+}
+
+#[test]
+fn true_size_is_one_scale_over_the_city_unless_each_island_has_its_own() {
+    // two folders, one of small files, one of big ones: by default a
+    // height is the same number of bytes on both (the city compared);
+    // Shift+B gives each island its own scale - and the legend says which
+    let s = Scratch::new("looks-scale");
+    for (dir, size, n) in [("small", 2_000usize, 40), ("big", 400_000, 40)] {
+        let d = s.0.join(dir);
+        std::fs::create_dir_all(&d).unwrap();
+        for k in 0..n {
+            std::fs::write(d.join(format!("f{k}.bin")), vec![7u8; size + k * 10]).unwrap();
+        }
+    }
+    let mut o = options(&s);
+    o.paths = vec![s.0.join("small"), s.0.join("big")];
+    o.hardware = false;
+    let mut h = plain(o);
+    h.state_mut().set_size_mode(SizeMode::True);
+    until_done(&mut h);
+    let scales = |h: &mut Harness<'static, App>| -> Vec<f64> {
+        h.state_mut()
+            .islands
+            .iter()
+            .filter_map(|i| i.city.as_ref())
+            .filter_map(|c| c.layout.scale.map(|s| s.max_bytes / s.height as f64))
+            .collect()
+    };
+    let one = scales(&mut h);
+    assert_eq!(one.len(), 2, "{one:?}");
+    assert!(
+        (one[0] - one[1]).abs() < one[0] * 1e-6,
+        "one scale: {one:?}"
+    );
+    assert!(h.state_mut().city_scale().is_some());
+    assert!(
+        h.state_mut()
+            .scale_words()
+            .starts_with("one scale for the city")
+    );
+    // each its own
+    h.state_mut().set_size_per_island(true);
+    until_done(&mut h);
+    let own = scales(&mut h);
+    assert_eq!(own.len(), 2);
+    assert!(
+        (own[0] - own[1]).abs() > own[0].min(own[1]) * 0.5,
+        "own scales: {own:?}"
+    );
+    assert!(h.state_mut().city_scale().is_none());
+    assert!(
+        h.state_mut()
+            .scale_words()
+            .starts_with("this island's own scale")
+    );
+    h.state_mut().set_size_per_island(false);
 }
 
 /// Folders of several owners (yours, a daemon's, another person's,
@@ -409,4 +468,22 @@ fn pictures_of_the_looks() {
         h.run_steps(4);
         support::shot(&mut h, "looks-proc-access");
     }
+    drop(h);
+    // the demo's home folder by access, from the street: what is yours to
+    // read and change lit, the exceptions dimmer
+    let s = Scratch::new("looks-pictures-demo");
+    std::fs::create_dir_all(s.0.join("config")).unwrap();
+    std::fs::write(s.0.join("config/settings.json"), br#"{"hint_seen": true}"#).unwrap();
+    let mut o = options(&s);
+    o.demo = true;
+    o.demo_scale = 0.3;
+    let mut h = support::harness(o, egui::vec2(1280.0, 800.0));
+    support::settle(&mut h);
+    h.state_mut().tour = None;
+    h.state_mut().home();
+    h.run_steps(90);
+    h.state_mut().set_color_mode(ColorMode::Access);
+    until_done(&mut h);
+    h.run_steps(4);
+    support::shot(&mut h, "looks-demo-home-access");
 }

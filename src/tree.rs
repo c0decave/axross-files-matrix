@@ -304,9 +304,9 @@ impl Perm {
         let may = if kind == Kind::Link {
             // (a link's own bits say nothing: it is never followed)
             0
-        } else if me.uid == 0 {
-            // root reads and writes all; runs what anyone may run (and
-            // enters every folder)
+        } else if me.override_all {
+            // CAP_DAC_OVERRIDE (root, as a rule): reads and writes all,
+            // runs what anyone may run, enters every folder
             let x = kind == Kind::Dir || bits & 0o111 != 0;
             Perm::READ | Perm::WRITE | if x { Perm::EXEC } else { 0 }
         } else {
@@ -326,6 +326,11 @@ impl Perm {
             }
             if class & 1 != 0 {
                 m |= Perm::EXEC;
+            }
+            // CAP_DAC_READ_SEARCH: reads every file, lists and enters
+            // every folder (writes only what the mode allows)
+            if me.read_all {
+                m |= Perm::READ | if kind == Kind::Dir { Perm::EXEC } else { 0 };
             }
             m
         };
@@ -475,6 +480,24 @@ pub struct Me {
     /// The first uid of a person (below: system users): 1000 on Linux,
     /// 500 on macOS.
     pub first_person: u32,
+    /// The kernel lets it past every mode (Linux: CAP_DAC_OVERRIDE in its
+    /// effective capabilities; elsewhere: root). Root in a container, or
+    /// with its capabilities dropped, has not: the modes hold for it too.
+    pub override_all: bool,
+    /// The kernel lets it read and search everything
+    /// (CAP_DAC_READ_SEARCH).
+    pub read_all: bool,
+}
+
+/// The effective capabilities of a `/proc/self/status` text (its CapEff
+/// line): (CAP_DAC_OVERRIDE, CAP_DAC_READ_SEARCH).
+pub fn dac_caps(status: &str) -> (bool, bool) {
+    let eff = status
+        .lines()
+        .find_map(|l| l.strip_prefix("CapEff:"))
+        .and_then(|v| u64::from_str_radix(v.trim(), 16).ok())
+        .unwrap_or(0);
+    (eff & (1 << 1) != 0, eff & (1 << 2) != 0)
 }
 
 impl Me {
@@ -500,11 +523,20 @@ impl Me {
                     0
                 };
                 groups.truncate(got.max(0) as usize);
+                // (Linux: what the kernel lets it do, not its uid; elsewhere
+                // root is root)
+                let (override_all, read_all) = if cfg!(target_os = "linux") {
+                    dac_caps(&std::fs::read_to_string("/proc/self/status").unwrap_or_default())
+                } else {
+                    (uid == 0, uid == 0)
+                };
                 Me {
                     uid,
                     gid,
                     groups,
                     first_person: if cfg!(target_os = "macos") { 500 } else { 1000 },
+                    override_all,
+                    read_all,
                 }
             }
             #[cfg(not(unix))]
@@ -514,6 +546,8 @@ impl Me {
                     gid: u32::MAX,
                     groups: Vec::new(),
                     first_person: 1000,
+                    override_all: false,
+                    read_all: false,
                 }
             }
         })
@@ -699,13 +733,22 @@ impl Tree {
             }
         }
         for l in batch.listings {
-            if let Some(n) = self.nodes.get_mut(l.dir as usize)
-                && n.kind == Kind::Dir
-            {
-                n.listing = l.listing;
-            }
+            self.set_listing(l.dir, l.listing);
         }
         true
+    }
+
+    /// A folder's listing - one that could not be read is no access,
+    /// whatever its mode says (the walk's own evidence wins).
+    pub fn set_listing(&mut self, id: NodeId, listing: Listing) {
+        if let Some(n) = self.nodes.get_mut(id as usize)
+            && n.kind == Kind::Dir
+        {
+            n.listing = listing;
+            if listing == Listing::Denied {
+                n.perm.may = (n.perm.may & !(Perm::READ | Perm::EXEC | Perm::WRITE)) | Perm::KNOWN;
+            }
+        }
     }
 
     /// The names from the root down to `id` (the root's own name first).
@@ -1017,6 +1060,8 @@ mod tests {
             gid: 100,
             groups: vec![20],
             first_person: 1000,
+            override_all: false,
+            read_all: false,
         }
     }
 
@@ -1051,11 +1096,51 @@ mod tests {
         // the owner's bits first)
         let p = Perm::unix(0o100077, 1000, 100, Kind::File, &alice);
         assert_eq!(p.access(Kind::File), Access::None);
-        // root may read and write anything, run what anyone may run
-        let root = me(0);
+        // root with CAP_DAC_OVERRIDE may read and write anything, run what
+        // anyone may run
+        let root = Me {
+            override_all: true,
+            read_all: true,
+            ..me(0)
+        };
         let p = Perm::unix(0o100000, 1000, 100, Kind::File, &root);
         assert_eq!(p.access(Kind::File), Access::ReadWrite);
         assert!(!p.can(Perm::EXEC));
+        // root without capabilities (a container, this sandbox): the
+        // modes hold - a 0000 file is no access, a 0444 one read only
+        let bare = me(0);
+        assert_eq!(
+            Perm::unix(0o100000, 0, 0, Kind::File, &bare).access(Kind::File),
+            Access::None
+        );
+        assert_eq!(
+            Perm::unix(0o100444, 0, 0, Kind::File, &bare).access(Kind::File),
+            Access::ReadOnly
+        );
+        assert_eq!(
+            Perm::unix(0o040000, 42, 42, Kind::Dir, &bare).access(Kind::Dir),
+            Access::None
+        );
+        // CAP_DAC_READ_SEARCH alone: reads and enters all, writes by mode
+        let reader = Me {
+            read_all: true,
+            ..me(0)
+        };
+        assert_eq!(
+            Perm::unix(0o100000, 42, 42, Kind::File, &reader).access(Kind::File),
+            Access::ReadOnly
+        );
+        assert_eq!(
+            Perm::unix(0o040000, 42, 42, Kind::Dir, &reader).access(Kind::Dir),
+            Access::ReadOnly
+        );
+        // the capabilities from a status text
+        assert_eq!(
+            dac_caps("Name:\tx\nCapEff:\t0000003fffffffff\n"),
+            (true, true)
+        );
+        assert_eq!(dac_caps("CapEff:\t0000000000000000\n"), (false, false));
+        assert_eq!(dac_caps("CapEff:\t0000000000000004\n"), (false, true));
         // a link's bits say nothing: not known, never followed
         let p = Perm::unix(0o120777, 1000, 100, Kind::Link, &alice);
         assert_eq!(p.access(Kind::Link), Access::Unknown);
@@ -1114,5 +1199,27 @@ mod tests {
         assert!(t.apply(b));
         assert!(t.nodes[1].perm.setuid());
         assert_eq!(t.nodes[2].perm, Perm::default());
+    }
+
+    #[test]
+    fn a_folder_that_could_not_be_listed_is_no_access_whatever_its_mode() {
+        let mut t = Tree::new(OsStr::new("r"), 0);
+        let me = me(1000);
+        let d = t
+            .push_with(
+                entry(0, "d", Kind::Dir, 0, 0),
+                Perm::unix(0o040777, 1000, 100, Kind::Dir, &me),
+            )
+            .unwrap();
+        assert_eq!(
+            t.nodes[d as usize].perm.access(Kind::Dir),
+            Access::ReadWrite
+        );
+        t.set_listing(d, Listing::Denied);
+        assert_eq!(t.nodes[d as usize].perm.access(Kind::Dir), Access::None);
+        // (a remote folder, its mode not known: no access too)
+        let r = t.push(entry(0, "remote", Kind::Dir, 0, 0)).unwrap();
+        t.set_listing(r, Listing::Denied);
+        assert_eq!(t.nodes[r as usize].perm.access(Kind::Dir), Access::None);
     }
 }

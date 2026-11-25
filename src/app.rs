@@ -57,6 +57,9 @@ pub struct StartOptions {
     pub frame_stats: bool,
     /// No adaptive level of detail (measurements).
     pub fixed_lod: bool,
+    /// A district between block and buildings grows or sinks over a few
+    /// frames (off: at once; measurements).
+    pub lod_morph: bool,
     /// The level of detail's state shown and logged (`--debug-lod`).
     pub debug_lod: bool,
     /// The system's own trees (/dev, /proc, /sys) read below this root
@@ -114,6 +117,7 @@ impl Default for StartOptions {
             hardware: true,
             frame_stats: false,
             fixed_lod: false,
+            lod_morph: true,
             debug_lod: false,
             system_root: None,
             config_dir: None,
@@ -576,6 +580,50 @@ fn shown_text(text: &str, what: &str, max: usize) -> String {
     }
 }
 
+/// A server's or a system's words (an error, why a connection cannot be
+/// opened) as shown: in anonymous mode only what kind of trouble it is -
+/// the words may name a profile, a host, a user, a path.
+pub fn shown_reason(text: &str) -> String {
+    if !crate::anon::on() {
+        return text.to_string();
+    }
+    let l = text.to_lowercase();
+    let kind = if l.contains("resolv") || l.contains("name or service") || l.contains("gaierror") {
+        "the host is not resolvable"
+    } else if l.contains("refused") {
+        "the connection was refused"
+    } else if l.contains("time") && l.contains("out") || l.contains("in time") {
+        "it did not answer in time"
+    } else if l.contains("secret")
+        || l.contains("password")
+        || l.contains("unlock")
+        || l.contains("key")
+    {
+        "it needs a secret"
+    } else if l.contains("denied") || l.contains("permission") {
+        "permission denied"
+    } else if l.contains("ended") || l.contains("server") {
+        "axross's server is not there"
+    } else {
+        "it could not be done"
+    };
+    format!("{kind} (details hidden: anonymous)")
+}
+
+/// The GPU's name as shown: in anonymous mode only its API (the model
+/// is a part's model, as the machine's are).
+pub fn shown_adapter(text: &str) -> String {
+    if !crate::anon::on() {
+        return text.to_string();
+    }
+    let api = text.split(" · ").next().unwrap_or("");
+    if api.is_empty() || api == text {
+        "a GPU".into()
+    } else {
+        format!("{api} · a GPU")
+    }
+}
+
 /// An island's title as shown: in anonymous mode its kind and number.
 fn shown_title(isl: &Island) -> String {
     if !crate::anon::on() {
@@ -926,8 +974,13 @@ pub struct App {
     budget_collapse: f32,
     /// A change of look under way (draw on).
     morphing: bool,
+    /// Districts between block and buildings (chosen again, drawn on).
+    forming: bool,
     /// `--debug-lod`'s counts.
     lod_debug: LodDebug,
+    /// When the look last changed, and a change waiting for its turn.
+    look_last: f32,
+    look_pending: Option<LookChange>,
     /// The viewer (a file opened in the city), its openings counted, when
     /// the last one was, one waiting for its turn (SWAP_GAP).
     pub viewer: Option<ViewerUi>,
@@ -1162,7 +1215,10 @@ impl App {
             flow: [0.0; 4],
             budget_collapse: 0.0,
             morphing: false,
+            forming: false,
             lod_debug: LodDebug::default(),
+            look_last: -10.0,
+            look_pending: None,
             viewer: None,
             viewer_seq: 0,
             viewer_last: -10.0,
@@ -1395,7 +1451,7 @@ impl App {
             if let Some(t) = self.tour.as_mut() {
                 t.since = Some(now);
             }
-        } else if TOUR[step].0 == "search" && ((now - since) / 3.0).fract() < 0.02 {
+        } else if TOUR[step].0 == "search" && ((now - since) / 4.5).fract() < 0.02 {
             self.next_hit(false);
         }
     }
@@ -1946,8 +2002,9 @@ impl App {
             }
             SysState::Unavailable(why) => {
                 self.toast(format!(
-                    "{} cannot be opened here: {why}",
-                    shown_text(&profile.name, "system", 80)
+                    "{} cannot be opened here: {}",
+                    shown_text(&profile.name, "system", 80),
+                    shown_reason(&why)
                 ));
                 return;
             }
@@ -2435,7 +2492,11 @@ impl App {
         };
         if let Some(e) = self.islands[i].status.error.clone() {
             self.pending_fly = None;
-            self.toast(format!("{}: {e}", shown_text(&f.what, "place", 80)));
+            self.toast(format!(
+                "{}: {}",
+                shown_text(&f.what, "place", 80),
+                shown_reason(&e)
+            ));
             return;
         }
         if Instant::now() > f.deadline {
@@ -2755,6 +2816,16 @@ impl App {
                 self.start_walk(i, &[]);
             }
         }
+        // a change of look that waited for its turn
+        if let Some(c) = self.look_pending
+            && self.time() - self.look_last >= LOOK_GAP
+        {
+            self.look_pending = None;
+            match c {
+                LookChange::Size(m) => self.set_size_mode(m),
+                LookChange::Color(m) => self.set_color_mode(m),
+            }
+        }
         // a view that waited for its turn (one every half second)
         if let Some((i, n)) = self.viewer_pending
             && self.time() - self.viewer_last >= viewer_ui::SWAP_GAP
@@ -2777,7 +2848,7 @@ impl App {
             self.world_version += 1;
         }
         self.morphing = morphing;
-        if self.settings.size_over_city && self.size_mode() != crate::layout::SizeMode::Skyline {
+        if !self.settings.size_per_island && self.size_mode() != crate::layout::SizeMode::Skyline {
             self.keep_city_scale();
         }
         lap.push(("ask", start.elapsed()));
@@ -2802,7 +2873,15 @@ impl App {
                     offset: isl.city.as_ref().map_or([0.0, 0.0], |c| c.offset),
                     theme,
                     by_alloc,
-                    look,
+                    // (the system's own trees: a scale of their own)
+                    look: if matches!(isl.source, IslandSource::System { .. }) {
+                        world::Look {
+                            scale: None,
+                            ..look
+                        }
+                    } else {
+                        look
+                    },
                 });
             }
         }
@@ -2915,7 +2994,7 @@ impl App {
                 Bg::CacheUsage(usage) => self.cache_usage = Some(usage),
                 Bg::SourceChecked(r) => match r.and_then(|c| self.add_checked_source(c)) {
                     Ok(_) => self.add_source_text.clear(),
-                    Err(e) => self.toast(e),
+                    Err(e) => self.toast(shown_reason(&e)),
                 },
                 Bg::CachePruned(pruned, usage) => {
                     self.cache_usage = Some(usage);
@@ -3459,7 +3538,7 @@ impl App {
             pos,
             (yaw, pitch),
             &ceiling,
-            self.settings.reduce_motion,
+            self.slow_flights(),
             Some(target),
         );
         self.camera = cam;
@@ -3571,15 +3650,20 @@ impl App {
         city::ColorMode::from_key(&self.settings.color_mode).unwrap_or_default()
     }
 
-    /// The scale over the whole city, when the setting asks for it: the
-    /// biggest file of all islands [`crate::layout::TALLEST`] of the
-    /// biggest island's side high.
+    /// The scale over the whole city (the default - unless each island
+    /// has its own): the biggest file of all islands
+    /// [`crate::layout::TALLEST`] of the biggest island's side high. The
+    /// system's own trees are left out (a disk's /dev entry would make
+    /// every file a sliver): they have their own.
     pub fn city_scale(&self) -> Option<crate::layout::Scale> {
-        if !self.settings.size_over_city || self.size_mode() == crate::layout::SizeMode::Skyline {
+        if self.settings.size_per_island || self.size_mode() == crate::layout::SizeMode::Skyline {
             return None;
         }
         let (mut max, mut side) = (0f64, 0f32);
         for isl in &self.islands {
+            if matches!(isl.source, IslandSource::System { .. }) {
+                continue;
+            }
             if let (None, Some(c)) = (&isl.hw, &isl.city) {
                 max = max.max(c.layout.max_bytes);
                 side = side.max(c.layout.side);
@@ -3614,9 +3698,23 @@ impl App {
         }
     }
 
+    /// Whether a change of look may begin now - at most two a second (a
+    /// held key repeats: each change is a blend of the whole picture);
+    /// else it waits for its turn (`look_pending`).
+    fn look_turn(&mut self, change: LookChange) -> bool {
+        let now = self.time();
+        if now - self.look_last < LOOK_GAP {
+            self.look_pending = Some(change);
+            return false;
+        }
+        self.look_last = now;
+        self.look_pending = None;
+        true
+    }
+
     /// Another size mode: the heights grow or shrink into it.
     pub fn set_size_mode(&mut self, m: crate::layout::SizeMode) {
-        if m == self.size_mode() {
+        if m == self.size_mode() || !self.look_turn(LookChange::Size(m)) {
             return;
         }
         self.settings.size_mode = m.key().into();
@@ -3625,12 +3723,12 @@ impl App {
         self.toast(format!("Heights: {}", size_mode_words(m)));
     }
 
-    /// The true and logarithmic scales over the whole city or per island.
-    pub fn set_size_over_city(&mut self, on: bool) {
-        if on == self.settings.size_over_city {
+    /// The true and logarithmic scales per island (or one over the city).
+    pub fn set_size_per_island(&mut self, on: bool) {
+        if on == self.settings.size_per_island {
             return;
         }
-        self.settings.size_over_city = on;
+        self.settings.size_per_island = on;
         let _ = settings::save(&self.settings_path, &self.settings);
         if self.size_mode() != crate::layout::SizeMode::Skyline {
             self.relayout_all(true);
@@ -3639,7 +3737,7 @@ impl App {
 
     /// Another colour mode: the colours fade into it.
     pub fn set_color_mode(&mut self, m: city::ColorMode) {
-        if m == self.color_mode() {
+        if m == self.color_mode() || !self.look_turn(LookChange::Color(m)) {
             return;
         }
         self.settings.color_mode = m.key().into();
@@ -3675,6 +3773,7 @@ impl App {
         let scale = self.city_scale();
         let off = self.islands.iter().any(|isl| {
             isl.hw.is_none()
+                && !matches!(isl.source, IslandSource::System { .. })
                 && isl.city.as_ref().is_some_and(|c| {
                     c.layout.size_mode == self.size_mode()
                         && scale.is_some_and(|s| {
@@ -3712,7 +3811,7 @@ impl App {
                 pos,
                 (yaw, pitch),
                 &ceiling,
-                self.settings.reduce_motion,
+                self.slow_flights(),
                 Some(target),
             );
             self.camera = cam;
@@ -3749,6 +3848,14 @@ impl App {
         if on {
             self.search = None;
             self.preview = None;
+            // (an open viewer shows a real name and content: closed; what
+            // was typed into the fields is cleared - it may hold a name)
+            self.close_viewer();
+            // (the Open dialog names the file: closed, nothing opened)
+            self.open_ask = None;
+            self.search_text.clear();
+            self.teleport_filter.clear();
+            self.add_source_text.clear();
         }
         // (every cache of what is shown made again)
         self.systems_version += 1;
@@ -3872,7 +3979,7 @@ impl App {
         let cities = self.cities();
         let ceiling = |a: Vec3, b: Vec3| city::ceiling(&cities, a, b);
         let mut cam = self.camera.clone();
-        cam.fly_to(b.center(), size, &ceiling, self.settings.reduce_motion);
+        cam.fly_to(b.center(), size, &ceiling, self.slow_flights());
         self.camera = cam;
     }
 
@@ -3932,7 +4039,7 @@ impl App {
         let alone = self.time() - self.last_teleport > 2.0;
         self.last_teleport = self.time();
         self.cut = true;
-        let warp = !self.settings.reduce_motion && alone;
+        let warp = !self.slow_flights() && alone;
         self.camera.teleport(pos, yaw, pitch, warp);
     }
 
@@ -4107,6 +4214,13 @@ impl App {
         out
     }
 
+    /// Flights at the slower pace: reduced motion, and the demo's tour
+    /// (the town shown to someone watching, not hurried: fine detail
+    /// streams past at less than half the rate).
+    fn slow_flights(&self) -> bool {
+        self.settings.reduce_motion || self.tour.is_some()
+    }
+
     /// The level of detail for this frame, when the camera or the world
     /// changed.
     fn update_frame_set(&mut self, aspect: f32) -> (Frustum, Globals) {
@@ -4122,7 +4236,7 @@ impl App {
             self.camera.pitch,
             aspect + self.camera.fov_y,
         ];
-        if self.seen != (self.world_version, key) {
+        if self.seen != (self.world_version, key) || self.forming {
             if self.seen.0 != self.world_version {
                 self.sel_box = self.selected.and_then(|(i, n)| self.node_box(i, n));
             }
@@ -4131,6 +4245,8 @@ impl App {
             let moving = self.view_moving();
             let lod = city::Lod {
                 raise: self.raise(),
+                now: self.time(),
+                morph: self.opts.lod_morph,
                 ..self.lod
             };
             // (last frame's buffer, once the renderer let go of it: no new
@@ -4162,6 +4278,7 @@ impl App {
                     budget,
                     &mut self.frame_set,
                 );
+                self.forming = self.frame_set.morphing;
                 if let Some(screen) = self.viewer_screen() {
                     self.frame_set.opaque.push(screen);
                 }
@@ -4348,6 +4465,15 @@ impl App {
     }
 
     fn keys(&mut self, ctx: &egui::Context) {
+        // F9 (anonymous mode) works wherever the keyboard is - in a dialog,
+        // typing in the search box: a screen about to be shared is hidden
+        // at once
+        let f9 = ctx.input(|i| i.key_pressed(Key::F9));
+        if f9 && (self.modal_open() || ctx.text_edit_focused()) {
+            let on = !crate::anon::on();
+            self.set_anonymous(on);
+            return;
+        }
         if self.modal_open() {
             return;
         }
@@ -4454,8 +4580,8 @@ impl App {
                     }
                 }
                 Key::B if mods.shift => {
-                    let on = !self.settings.size_over_city;
-                    self.set_size_over_city(on);
+                    let on = !self.settings.size_per_island;
+                    self.set_size_per_island(on);
                 }
                 Key::B => {
                     let m = self.size_mode().next();
@@ -5393,8 +5519,10 @@ impl App {
             || self.queued_target.is_some()
             || veiling
             || self.morphing
+            || self.forming
             || self.viewer.as_ref().is_some_and(|v| v.view.is_none())
             || self.viewer_pending.is_some()
+            || self.look_pending.is_some()
             || self.search.as_ref().is_some_and(|s| !s.done);
         let s = &self.settings;
         match repaint_policy(
@@ -5638,7 +5766,7 @@ impl App {
             .and_then(|s| s.lock().ok().map(|s| s.clone()));
         let adapter = stats
             .as_ref()
-            .map_or_else(|| "no GPU".to_string(), |s| s.adapter.clone());
+            .map_or_else(|| "no GPU".to_string(), |s| shown_adapter(&s.adapter));
         if secs >= 1.0 {
             d.per_sec = d.changes as f32 / secs;
             d.selects_per_sec = d.selects as f32 / secs;
@@ -5725,6 +5853,28 @@ impl App {
         &self.lod_debug.last
     }
 
+    /// Names the GPU as the renderer would (the anonymous test's canary
+    /// model; nothing without a renderer).
+    #[doc(hidden)]
+    pub fn name_gpu(&mut self, name: &str) {
+        if let Some(s) = &self.render_stats
+            && let Ok(mut s) = s.lock()
+        {
+            s.adapter = name.to_string();
+        }
+    }
+
+    /// Whether districts are between block and buildings (growing or
+    /// sinking) in the last frame.
+    pub fn lod_forming(&self) -> bool {
+        self.forming
+    }
+
+    /// How many districts and tiles changed form in the last choice.
+    pub fn frame_form_changes(&self) -> usize {
+        self.frame_set.form_changes
+    }
+
     /// Whether a change of look is still under way.
     pub fn morphing(&self) -> bool {
         self.morphing
@@ -5750,22 +5900,13 @@ impl App {
         let Some(s) = scale else {
             return "the scale comes with the layout".into();
         };
-        match mode {
-            crate::layout::SizeMode::True => {
-                // (a round height near a tenth of the tallest)
-                let m = nice_metres(s.height * 0.1);
-                format!(
-                    "{} = {} · tallest {}",
-                    fmt_metres(m),
-                    hw::human_bytes(s.bytes_at(m) as u64),
-                    hw::human_bytes(s.max_bytes as u64)
-                )
-            }
-            _ => format!(
-                "every tenfold a step · tallest {}",
-                hw::human_bytes(s.max_bytes as u64)
-            ),
-        }
+        // (which scale it is: the city's, or the nearest island's own)
+        let which = if self.settings.size_per_island {
+            "this island's own scale"
+        } else {
+            "one scale for the city"
+        };
+        format!("{which}: {}", scale_text(mode, s))
     }
 
     /// Whether the machine's island is what the camera looks at: near
@@ -5957,8 +6098,19 @@ impl App {
                     rect.left() + (x * 0.5 + 0.5) * rect.width(),
                     rect.top() + (0.5 - y * 0.5) * rect.height(),
                 );
+                // (each island on its own scale - or a system tree, which
+                // always is: said at its tallest)
+                let own = (self.settings.size_per_island
+                    || matches!(isl.source, IslandSource::System { .. }))
+                .then(|| {
+                    c.layout
+                        .scale
+                        .map(|s| format!(" · its own scale: {}", scale_text(self.size_mode(), s)))
+                })
+                .flatten()
+                .unwrap_or_default();
                 let text = format!(
-                    "tallest: {} · {}",
+                    "tallest: {} · {}{own}",
                     node_name(node, 40),
                     hw::human_bytes(if self.settings.size_by_allocated {
                         node.alloc
@@ -6506,7 +6658,13 @@ impl App {
             .collect();
         let skipped: u64 = self.islands.iter().map(|i| i.status.skipped_names).sum();
         match &self.mcp {
-            McpState::Connected { label, .. } => left.push_str(&format!(" · axross: {label}")),
+            // (the server's label may be its command - a path of the
+            // machine's: anonymous, not shown)
+            McpState::Connected { label, .. } => left.push_str(&if crate::anon::on() {
+                " · axross: connected".to_string()
+            } else {
+                format!(" · axross: {label}")
+            }),
             McpState::Looking => left.push_str(" · looking for axross…"),
             _ => {}
         }
@@ -6523,12 +6681,12 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let ms = FrameTimes::mean_ms(&self.times.frames);
                 let fps = if ms > 0.0 { 1000.0 / ms } else { 0.0 };
-                let adapter = stats.as_ref().map(|s| s.adapter.clone()).unwrap_or_default();
+                let adapter = stats.as_ref().map(|s| shown_adapter(&s.adapter)).unwrap_or_default();
                 ui.label(RichText::new(format!("{fps:.0} fps · {} boxes", self.last_frame_instances)).monospace().color(t.muted))
                     .on_hover_text(format!("drawn by {adapter}"));
                 if let Some(s) = &stats {
                     if wide {
-                        ui.add(egui::Label::new(RichText::new(&s.adapter).color(t.muted)).truncate());
+                        ui.add(egui::Label::new(RichText::new(shown_adapter(&s.adapter)).color(t.muted)).truncate());
                     }
                     if s.software {
                         ui.label(RichText::new(if wide { "software renderer: slow" } else { "software" }).color(t.warn)).on_hover_text(
@@ -6769,7 +6927,13 @@ impl App {
             self.open_selected(how);
         }
         ui.separator();
-        // the preview
+        // the preview (not while the viewer shows the same file)
+        if self.viewer.as_ref().is_some_and(|v| {
+            v.node == node && self.islands.get(i).is_some_and(|x| x.id == v.island)
+        }) {
+            ui.label(RichText::new("shown in the viewer (V)").color(t.muted));
+            return;
+        }
         let Some(pv) = self.preview.as_mut() else {
             return;
         };
@@ -6897,7 +7061,10 @@ impl App {
                 );
             }
             McpState::Failed(e) => {
-                return Err(format!("axross's MCP server could not be started: {e}"));
+                return Err(format!(
+                    "axross's MCP server could not be started: {}",
+                    shown_reason(e)
+                ));
             }
         };
         let fresh = self.tp_cache.key == (self.systems_version, self.teleport_filter.clone())
@@ -6938,7 +7105,10 @@ impl App {
             };
             // (anonymous: a failure's words may name the host - said plainly)
             let label = match &state {
-                SysState::Failed(_) if crate::anon::on() => "failed".to_string(),
+                SysState::Failed(e) if crate::anon::on() => format!("failed: {}", shown_reason(e)),
+                SysState::Unavailable(e) if crate::anon::on() => {
+                    format!("cannot be opened here: {}", shown_reason(e))
+                }
                 s => s.label(),
             };
             // (the filter finds the names shown, never the real ones)
@@ -6965,6 +7135,11 @@ impl App {
                 label,
                 has_island: island_of.contains_key(p.name.as_str()),
             });
+        }
+        // (anonymous: in the order of the names shown - the real names'
+        // order would say something of them)
+        if crate::anon::on() {
+            rows.sort_by(|a, b| a.shown.cmp(&b.shown));
         }
         let rows = std::rc::Rc::new(rows);
         self.tp_cache.key = (self.systems_version, q);
@@ -7589,8 +7764,8 @@ impl App {
                         "the machine".to_string()
                     } else if let Some(e) = &isl.status.error {
                         match isl.from_cache {
-                            Some(t) => format!("could not be read ({e}); the city from {}", preview::time_local(t)),
-                            None => format!("could not be read: {e}"),
+                            Some(t) => format!("could not be read ({}); the city from {}", shown_reason(e), preview::time_local(t)),
+                            None => format!("could not be read: {}", shown_reason(e)),
                         }
                     } else if isl.from_cache.is_some() {
                         format!("cached; walking ({} found)", isl.status.entries)
@@ -7672,9 +7847,9 @@ impl App {
                 }
                 McpState::Failed(e) => {
                     let said = if e.starts_with("axross's server") {
-                        e.clone()
+                        shown_reason(e)
                     } else {
-                        format!("axross could not be started: {e}")
+                        format!("axross could not be started: {}", shown_reason(e))
                     };
                     ui.label(RichText::new(said).color(t.warn));
                     if ui.button("try again").clicked() {
@@ -7682,13 +7857,14 @@ impl App {
                     }
                 }
                 McpState::Connected { label, command, client, systems } => {
+                    let label = if crate::anon::on() { "(hidden: anonymous)".to_string() } else { label.clone() };
                     ui.label(format!("MCP server: {label} ({} {}), {} tools", client.server, client.version, client.tools.len()));
                     // (the command names the machine's folders: anonymous, not shown)
                     let command = if crate::anon::on() { "(hidden: anonymous)".to_string() } else { command.clone() };
                     ui.label(RichText::new(format!("started as: {command}")).monospace().size(11.0).color(t.muted));
                     match systems {
                         Err(e) => {
-                            ui.label(RichText::new(format!("No saved connections: {e}.")).color(t.warn));
+                            ui.label(RichText::new(format!("No saved connections: {}.", shown_reason(e))).color(t.warn));
                         }
                         Ok(sys) => {
                             ui.label(RichText::new(format!(
@@ -7847,8 +8023,8 @@ impl App {
                     }
                 });
                 ui.checkbox(
-                    &mut s.size_over_city,
-                    "Logarithmic and true heights on one scale for the whole city (Shift+B; off: each island its own)",
+                    &mut s.size_per_island,
+                    "Logarithmic and true heights: each island on its own scale (Shift+B; off: one scale for the whole city)",
                 );
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Colours (P):");
@@ -7863,6 +8039,16 @@ impl App {
                 );
                 ui.horizontal(|ui| {
                     ui.label("Server command:");
+                    // (it names the machine's folders: anonymous, not
+                    // shown nor edited)
+                    if crate::anon::on() {
+                        ui.label(RichText::new(if s.mcp.command.is_empty() {
+                            "found by itself"
+                        } else {
+                            "(hidden: anonymous)"
+                        }).color(t.muted));
+                        return;
+                    }
                     let mut cmd = s.mcp.command.join(" ");
                     if ui
                         .add(
@@ -7950,10 +8136,13 @@ impl App {
                     .on_hover_text("A key kept in the settings: the same names next time. Without it, each start draws a new key.")
                     .changed()
                 {
+                    // (64 random bits, never the clock: a guessable seed
+                    // would let one known name give the key away)
                     s.anonymous_seed = pinned.then(|| {
-                        std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map_or(7, |d| d.as_nanos() as u64 ^ 0x5eed)
+                        use ring::rand::SecureRandom;
+                        let mut b = [0u8; 8];
+                        let _ = ring::rand::SystemRandom::new().fill(&mut b);
+                        u64::from_le_bytes(b)
                     });
                 }
                 ui.label(
@@ -7981,7 +8170,7 @@ impl App {
             self.prune_cache(true);
         }
         if self.settings.size_mode != before.size_mode
-            || (self.settings.size_over_city != before.size_over_city
+            || (self.settings.size_per_island != before.size_per_island
                 && self.size_mode() != crate::layout::SizeMode::Skyline)
         {
             self.relayout_all(true);
@@ -8049,10 +8238,11 @@ impl App {
             return;
         }
         let mut open = true;
-        let adapter = self
-            .render_stats
-            .as_ref()
-            .and_then(|s| s.lock().ok().map(|s| (s.adapter.clone(), s.software)));
+        let adapter = self.render_stats.as_ref().and_then(|s| {
+            s.lock()
+                .ok()
+                .map(|s| (shown_adapter(&s.adapter), s.software))
+        });
         let width = 440.0_f32.min(ctx.content_rect().width() - 24.0);
         egui::Window::new("Keys and mouse")
             .open(&mut open)
@@ -8194,12 +8384,42 @@ struct LodDebug {
     last: String,
 }
 
+/// A change of look (the B and P keys, the legend, Settings).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LookChange {
+    Size(crate::layout::SizeMode),
+    Color(city::ColorMode),
+}
+
+/// The least time between two changes of look (seconds).
+pub const LOOK_GAP: f32 = 0.5;
+
 /// What a click on the legend asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LegendAct {
     NextSize,
     NextColor,
     Find(&'static str),
+}
+
+/// A scale in words: "10 m = 1.2 GB · tallest 12 GB".
+pub fn scale_text(mode: crate::layout::SizeMode, s: crate::layout::Scale) -> String {
+    match mode {
+        crate::layout::SizeMode::True => {
+            // (a round height near a tenth of the tallest)
+            let m = nice_metres(s.height * 0.1);
+            format!(
+                "{} = {} · tallest {}",
+                fmt_metres(m),
+                hw::human_bytes(s.bytes_at(m) as u64),
+                hw::human_bytes(s.max_bytes as u64)
+            )
+        }
+        _ => format!(
+            "every tenfold a step · tallest {}",
+            hw::human_bytes(s.max_bytes as u64)
+        ),
+    }
 }
 
 /// A round height (1, 2 or 5 times a power of ten) near `m` metres.

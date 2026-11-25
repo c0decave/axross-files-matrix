@@ -213,6 +213,11 @@ struct BoxOut {
     // (the instance's own corner and size: the hover's and choice's match)
     @location(8) @interpolate(flat) own_size: vec3<f32>,
     @location(9) @interpolate(flat) own_min: vec3<f32>,
+    // (a district between its block and its buildings: a building's
+    // colour's alpha is how far it is its own - below 1 it is lit as the
+    // block's roof it rises from; a block's is its light, as it sinks; a
+    // floor's its outline's light, as its district opens)
+    @location(10) @interpolate(flat) form: f32,
 };
 
 // How much higher a building or block `d` metres away is drawn: 1 near,
@@ -237,6 +242,21 @@ fn sweep(world: vec3<f32>) -> f32 {
     let v = g.flow.xyz;
     let across = length(v - dir * dot(v, dir)) / d + g.flow.w;
     return smoothstep(0.3, 1.6, across / max(g.lens.x, 1e-3));
+}
+
+// How fast `world` drifts across the picture in pixels a second, eased:
+// 0 below 20 px/s .. 1 from 120 px/s. Specks of a few pixels sliding by
+// at a pixel or more a frame shimmer (each pixel lit, dark, lit): above
+// that they give way to their mean light - a flight high over the city,
+// far below, is calm.
+fn drift(world: vec3<f32>) -> f32 {
+    let r = world - g.eye.xyz;
+    let d = max(length(r), 1.0);
+    let dir = r / d;
+    let v = g.flow.xyz;
+    let across = length(v - dir * dot(v, dir)) / d + g.flow.w;
+    let px = across * g.viewport.y / max(g.lens.x, 1e-3);
+    return smoothstep(20.0, 120.0, px);
 }
 
 // Metres a pixel spans `d` metres away.
@@ -335,10 +355,15 @@ fn vs_box(@builtin(vertex_index) vi: u32, inst: Inst) -> BoxOut {
     o.size = size;
     o.info = inst.info;
     o.color = unpack_color(inst.color);
+    o.form = unpack4x8unorm(inst.color).a;
     o.bmin = corner;
     o.own_min = inst.pos;
     o.own_size = inst.size;
-    o.seed = fract(inst.pos.x * 0.1731 + inst.pos.z * 0.3117 + inst.size.y * 0.071);
+    // (by its place and footprint, not its height: a box growing into a
+    // new height - a change of look, a district opening - keeps its
+    // windows where they are; with the height in it they would be dealt
+    // anew every frame of the change, a shimmer)
+    o.seed = fract(inst.pos.x * 0.1731 + inst.pos.z * 0.3117 + (inst.size.x + 2.0 * inst.size.z) * 0.071);
     return o;
 }
 
@@ -438,6 +463,7 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
     let across_face = face_px(in.local, in.size, n);
     // (how fast this point streams past: see sweep)
     let mv0 = sweep(in.world);
+    let dr = drift(in.world);
     // (a face of few pixels moving is a speck that flickers - a small
     // window, a dense city: its lit detail calmed the more, the smaller it
     // is on the screen; a large near face only as it streams past)
@@ -458,6 +484,9 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
         // a building: dark glass, lit windows, glowing edges
         case 0u, 1u: {
             let block = shape == 1u;
+            // (how much of a block's roof it has: 1 a block, 0 a building
+            // standing as itself)
+            let bk = select(1.0 - in.form, 1.0, block);
             c = base * (0.035 + 0.03 * lit);
             if (!is_top) {
                 // windows: by the face's width and the height in metres
@@ -474,7 +503,7 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
                 let fine = smoothstep(0.35, 0.9, max(fwidth(across) / cw, fwidth(h) / ch));
                 // (fainter where they stream past fast: specks sweeping by
                 // are no flicker)
-                let far_lit = speckle(across, h, in.seed, p_on * 0.55) * 0.7 * (1.0 - 0.5 * mv);
+                let far_lit = mix(speckle(across, h, in.seed, p_on * 0.55), p_on * 0.55, dr) * 0.7 * (1.0 - 0.5 * mv);
                 var w = mix(win, far_lit, fine);
                 // windows streaming past: their mean light - a wall flown
                 // along is no strobe (lit squares of more than a few pixels
@@ -498,13 +527,19 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
                 // the roof: a lit rim inside the edge; a far block's roof
                 // in its type's colour with specks of light (the city from
                 // afar is never black, never grey)
-                c = base * select(0.025 + 0.05 * glow, 0.09 + 0.12 * glow, block);
-                if (block) {
+                c = base * mix(0.025 + 0.05 * glow, 0.09 + 0.12 * glow, bk);
+                if (bk > 0.0) {
                     let q = in.local.xz * in.size.xz;
-                    c += base * speckle(q.x, q.y, in.seed + 0.5, 0.18 + 0.3 * glow) * (0.25 + 0.4 * glow) * (1.0 - 0.65 * mv);
+                    let dens = 0.18 + 0.3 * glow;
+                    c += base * mix(speckle(q.x, q.y, in.seed + 0.5, dens), dens, dr) * (0.25 + 0.4 * glow) * (1.0 - 0.65 * mv) * bk;
                 }
             }
             edge_gain = select(1.0, 0.75, block) * (0.55 + 1.6 * glow);
+            // (a building rising from a block: its outline comes as it
+            // does; a sinking block's light goes as it sinks)
+            let fade = select(1.0 - bk, in.form, block);
+            c *= select(1.0, fade, block);
+            edge_gain *= fade;
             if (unread) {
                 // a folder not read yet: dashed and dim
                 let s = (in.local.x * in.size.x + in.local.y * in.size.y + in.local.z * in.size.z) * 0.8;
@@ -518,7 +553,8 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
             // show: a faint glow, so the districts read as a lit board)
             let away = smoothstep(150.0, 900.0, length(in.world - g.eye.xyz));
             c = base * 0.02 + g.grid.rgb * 0.035 * away;
-            edge_gain = 0.55 * (1.0 - glow * 0.6) * (1.0 + away);
+            // (a district opening: its outline comes as it does)
+            edge_gain = 0.55 * (1.0 - glow * 0.6) * (1.0 + away) * in.form;
         }
         // an island: its ground and its rim
         case 3u: {

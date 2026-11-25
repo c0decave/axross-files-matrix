@@ -615,6 +615,50 @@ fn colour_switch(h: &mut Harness<'static, App>, k: usize, fps: f32) {
     h.state_mut().pump(std::time::Duration::from_millis(20));
 }
 
+fn colour_key_held(h: &mut Harness<'static, App>, k: usize, fps: f32) {
+    // P held (a key's repeat): pressed every 0.15 s
+    if k.is_multiple_of((fps * 0.15).round().max(1.0) as usize) {
+        let app = h.state_mut();
+        let next = match app.color_mode() {
+            axross_files_matrix::city::ColorMode::Type => {
+                axross_files_matrix::city::ColorMode::Access
+            }
+            axross_files_matrix::city::ColorMode::Access => {
+                axross_files_matrix::city::ColorMode::Type
+            }
+        };
+        app.set_color_mode(next);
+    }
+    h.state_mut().pump(std::time::Duration::from_millis(20));
+}
+
+/// P held: the looks change at most twice a second (each a blend of the
+/// whole picture), and the picture unguarded is well within the strict
+/// per-pixel reading (it was 0.244 of a limit of 0.25 at a change every
+/// 0.15 s).
+#[test]
+fn a_held_colour_key_changes_the_look_twice_a_second_at_most() {
+    if !support::gpu_available() {
+        return;
+    }
+    let size = egui::vec2(960.0, 600.0);
+    let (v, r) = veiled_with(
+        20_000,
+        30.0,
+        size,
+        "colour-key-held",
+        4.0,
+        first_view,
+        colour_key_held,
+        false,
+        true,
+    );
+    let r = r.expect("metered");
+    assert_eq!(v, 0);
+    assert!(!r.fails(), "{r:?}");
+    assert!(r.p[0] < 0.15, "per-pixel {:?}", r.p);
+}
+
 const SCENARIOS: [(&str, f32, Act, Act); 13] = [
     ("fly", 4.0, high_over_the_city, fly),
     ("boost", 3.0, high_over_the_city, boost),
@@ -1039,14 +1083,19 @@ fn the_demo_is_never_veiled() {
     }
     let fps = 30.0;
     let mut bad = Vec::new();
-    for (name, seconds, tour) in [("tour", 20.0, true), ("fly-and-turn", 6.0, false)] {
+    let tour_seconds = std::env::var("AFM_TOUR_SECONDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(20.0);
+    for (name, seconds, tour) in [("tour", tour_seconds, true), ("fly-and-turn", 6.0, false)] {
         let s = Scratch::new(&format!("demo-veil-{name}"));
         std::fs::create_dir_all(s.0.join("config")).unwrap();
         std::fs::write(s.0.join("config/settings.json"), br#"{"hint_seen": true}"#).unwrap();
         let mut opts = options(&s);
         opts.demo = true;
         opts.demo_scale = 0.3;
-        opts.flash_guard = true;
+        // (AFM_NO_GUARD: the town as drawn, the meter's P read on it)
+        opts.flash_guard = std::env::var_os("AFM_NO_GUARD").is_none();
         opts.fixed_lod = false;
         opts.step = Some(1.0 / fps);
         let mut h = harness(opts, egui::vec2(1280.0, 800.0));

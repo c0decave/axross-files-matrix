@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 /// What a file is, by its content.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ViewKind {
     Image,
     Text,
@@ -116,10 +116,19 @@ pub fn sniff(head: &[u8], name: &str) -> ViewKind {
     {
         return ViewKind::Archive;
     }
+    // (a text's byte order mark first: FF FE is UTF-16, not an MPEG frame)
+    let textual = |h: &[u8]| {
+        crate::preview::looks_like_text(&h[..h.len().min(8192)])
+            || crate::preview::other_text(&h[..h.len().min(8192)]).is_some()
+    };
+    let bom = at(0, b"\xef\xbb\xbf") || at(0, b"\xff\xfe") || at(0, b"\xfe\xff");
+    if bom && textual(h) {
+        return text_kind(name);
+    }
     if (at(0, b"RIFF") && at(8, b"WAVE"))
         || at(0, b"ID3")
         || at(0, b"fLaC")
-        || (h.len() >= 2 && h[0] == 0xff && h[1] & 0xe0 == 0xe0 && h[1] & 0x06 != 0)
+        || mpeg_frames(h)
         || (at(4, b"ftyp") && (at(8, b"M4A ") || at(8, b"M4B ")))
     {
         return ViewKind::Audio;
@@ -135,21 +144,87 @@ pub fn sniff(head: &[u8], name: &str) -> ViewKind {
     if at(4, b"ftyp") || at(0, b"\x1a\x45\xdf\xa3") || (at(0, b"RIFF") && at(8, b"AVI ")) {
         return ViewKind::Video;
     }
-    if crate::preview::looks_like_text(&h[..h.len().min(8192)])
-        || crate::preview::other_text(&h[..h.len().min(8192)]).is_some()
-    {
-        let e = ext(name);
-        return match e.as_str() {
-            "md" | "markdown" | "mdown" | "mkd" => ViewKind::Markdown,
-            _ if crate::tree::FileType::of_name(std::ffi::OsStr::new(name))
-                == crate::tree::FileType::Code =>
-            {
-                ViewKind::Code
-            }
-            _ => ViewKind::Text,
-        };
+    if textual(h) {
+        return text_kind(name);
     }
     ViewKind::Hex
+}
+
+/// Which kind of text, by the name (Markdown, code, plain).
+fn text_kind(name: &str) -> ViewKind {
+    match ext(name).as_str() {
+        "md" | "markdown" | "mdown" | "mkd" => ViewKind::Markdown,
+        _ if crate::tree::FileType::of_name(std::ffi::OsStr::new(name))
+            == crate::tree::FileType::Code =>
+        {
+            ViewKind::Code
+        }
+        _ => ViewKind::Text,
+    }
+}
+
+/// The length of the MPEG audio frame whose header is `h` (layers I-III,
+/// MPEG 1, 2 and 2.5), if it is one.
+fn mpeg_frame_len(h: &[u8]) -> Option<usize> {
+    let (b1, b2) = (*h.get(1)?, *h.get(2)?);
+    if *h.first()? != 0xff || b1 & 0xe0 != 0xe0 {
+        return None;
+    }
+    let version = (b1 >> 3) & 3; // 3: MPEG 1, 2: MPEG 2, 0: MPEG 2.5
+    let layer = (b1 >> 1) & 3; // 3: I, 2: II, 1: III
+    let rate = (b2 >> 4) as usize;
+    let hz_index = ((b2 >> 2) & 3) as usize;
+    if version == 1 || layer == 0 || rate == 0 || rate == 15 || hz_index == 3 {
+        return None;
+    }
+    const V1: [[u32; 15]; 3] = [
+        [
+            0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448,
+        ],
+        [
+            0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384,
+        ],
+        [
+            0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+        ],
+    ];
+    const V2: [[u32; 15]; 2] = [
+        [
+            0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256,
+        ],
+        [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+    ];
+    let kbps = match (version, layer) {
+        (3, 3) => V1[0][rate],
+        (3, 2) => V1[1][rate],
+        (3, 1) => V1[2][rate],
+        (_, 3) => V2[0][rate],
+        _ => V2[1][rate],
+    } as usize;
+    let hz = [44100usize, 48000, 32000][hz_index]
+        / if version == 3 {
+            1
+        } else if version == 2 {
+            2
+        } else {
+            4
+        };
+    let pad = ((b2 >> 1) & 1) as usize;
+    let len = if layer == 3 {
+        (12 * kbps * 1000 / hz + pad) * 4
+    } else if layer == 1 && version != 3 {
+        72 * kbps * 1000 / hz + pad
+    } else {
+        144 * kbps * 1000 / hz + pad
+    };
+    (len >= 24).then_some(len)
+}
+
+/// Two MPEG audio frames one after the other at the start: a sound
+/// without a tag (one frame header alone could be anything - FF FE is
+/// UTF-16's mark).
+fn mpeg_frames(h: &[u8]) -> bool {
+    mpeg_frame_len(h).is_some_and(|n| h.get(n..).and_then(mpeg_frame_len).is_some())
 }
 
 /// Where a file's bytes come from.
@@ -160,6 +235,10 @@ pub trait Bytes: Send + Sync {
     fn read_at(&self, offset: u64, len: usize) -> Result<Vec<u8>, String>;
     /// Where it is, for the panel ("local", "sftp-1:/srv/x").
     fn place(&self) -> String;
+    /// Its path on this machine, when it is a local file.
+    fn local_path(&self) -> Option<&std::path::Path> {
+        None
+    }
 }
 
 /// A local file: a regular file only (lstat first; a device, a pipe, a
@@ -170,18 +249,20 @@ pub struct LocalFile {
 }
 
 impl LocalFile {
-    pub fn new(path: PathBuf) -> Result<LocalFile, String> {
-        let m = std::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
-        if !m.file_type().is_file() {
-            return Err("not a regular file: nothing is opened".into());
-        }
+    /// A local file (the size as the walk saw it: nothing is asked of the
+    /// disk here - the window's thread never waits on a hung mount).
+    pub fn at(path: PathBuf, size: Option<u64>) -> Result<LocalFile, String> {
         if crate::systree::tree_of(&path).is_some() {
             return Err("the system's own trees are not opened in the viewer".into());
         }
-        Ok(LocalFile {
-            size: Some(m.len()),
-            path,
-        })
+        Ok(LocalFile { path, size })
+    }
+    /// A local file, its size and kind asked of the disk (a regular file
+    /// only).
+    pub fn new(path: PathBuf) -> Result<LocalFile, String> {
+        let f = crate::preview::open_regular(&path).map_err(|e| e.to_string())?;
+        let size = f.metadata().map_err(|e| e.to_string())?.len();
+        LocalFile::at(path, Some(size))
     }
 }
 
@@ -191,17 +272,9 @@ impl Bytes for LocalFile {
     }
     fn read_at(&self, offset: u64, len: usize) -> Result<Vec<u8>, String> {
         use std::io::{Read, Seek, SeekFrom};
-        let mut o = std::fs::OpenOptions::new();
-        o.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            o.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_NOCTTY);
-        }
-        let mut f = o.open(&self.path).map_err(|e| e.to_string())?;
-        if !f.metadata().map_err(|e| e.to_string())?.is_file() {
-            return Err("not a regular file".into());
-        }
+        // (a regular file only, its type checked before it is opened to
+        // be read: crate::preview::open_regular)
+        let mut f = crate::preview::open_regular(&self.path).map_err(|e| e.to_string())?;
         f.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
         let mut b = Vec::with_capacity(len.min(1 << 24));
         f.take(len as u64)
@@ -212,26 +285,75 @@ impl Bytes for LocalFile {
     fn place(&self) -> String {
         "this machine".into()
     }
+    fn local_path(&self) -> Option<&std::path::Path> {
+        Some(&self.path)
+    }
 }
 
 /// A remote file, read through axross's MCP server (`read_file` with an
-/// offset: a window of at most [`REMOTE_WINDOW`] a call).
+/// offset: a window of at most [`REMOTE_WINDOW`] a call; a cancel heard
+/// between calls; a server handing out too little a call given up).
 pub struct RemoteFile {
     pub client: Arc<Client>,
     pub backend: String,
     pub path: PathArg,
+    /// Its size (None: asked of the server, once, when it is needed).
     pub size: Option<u64>,
     pub label: String,
+    /// The reading's cancel (the viewer's Progress shares it).
+    pub cancel: Arc<AtomicBool>,
+    asked: std::sync::Mutex<Option<Option<u64>>>,
 }
+
+impl RemoteFile {
+    pub fn new(
+        client: Arc<Client>,
+        backend: String,
+        path: PathArg,
+        size: Option<u64>,
+        label: String,
+    ) -> RemoteFile {
+        RemoteFile {
+            client,
+            backend,
+            path,
+            size,
+            label,
+            cancel: Arc::new(AtomicBool::new(false)),
+            asked: std::sync::Mutex::new(None),
+        }
+    }
+}
+
+/// How many short answers in a row a remote read takes (less than a
+/// quarter of what was asked) before it gives up.
+const SHORT_ANSWERS: usize = 4;
 
 impl Bytes for RemoteFile {
     fn size(&self) -> Option<u64> {
-        self.size
+        if self.size.is_some() {
+            return self.size;
+        }
+        // (not known from the walk - the demo's: asked once)
+        let mut a = self.asked.lock().ok()?;
+        if a.is_none() {
+            *a = Some(
+                self.client
+                    .stat(&self.backend, &self.path, REMOTE_TIME)
+                    .ok()
+                    .and_then(|s| s.size),
+            );
+        }
+        a.flatten()
     }
     fn read_at(&self, offset: u64, len: usize) -> Result<Vec<u8>, String> {
         let mut out = Vec::new();
         let mut at = offset;
+        let mut short = 0usize;
         while out.len() < len {
+            if self.cancel.load(Ordering::Relaxed) {
+                return Err("cancelled".into());
+            }
             let want = ((len - out.len()) as u64).min(REMOTE_WINDOW as u64) as u32;
             let (b, more) =
                 self.client
@@ -241,6 +363,14 @@ impl Bytes for RemoteFile {
             at += n as u64;
             if n == 0 || (!more && (n as u32) < want) {
                 break;
+            }
+            if (n as u32) < want / 4 {
+                short += 1;
+                if short >= SHORT_ANSWERS {
+                    return Err("the server hands out too little at a time: given up".into());
+                }
+            } else {
+                short = 0;
             }
         }
         Ok(out)
@@ -267,19 +397,52 @@ impl Bytes for MemFile {
     }
 }
 
-/// A loading's cancel flag and progress (bytes read so far).
+/// How long the readers may work on one file (the reading of its bytes
+/// not counted), and what they may keep of it.
+pub const PARSE_TIME: Duration = Duration::from_secs(20);
+pub const MAX_RETAINED: usize = 256 << 20;
+
+/// A loading's cancel flag, its progress (bytes read so far), the
+/// readers' deadline and what they have kept (their budget).
 #[derive(Clone, Debug, Default)]
 pub struct Progress {
     pub cancel: Arc<AtomicBool>,
     pub read: Arc<AtomicU64>,
+    /// When the readers must have finished (set as they start).
+    pub deadline: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+    /// Bytes the readers keep (text, rows, inflated streams).
+    pub kept: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Progress {
-    fn check(&self) -> Result<(), String> {
+    /// Cancelled, or past the deadline: an error (every reader's loops
+    /// ask this).
+    pub fn check(&self) -> Result<(), String> {
         if self.cancel.load(Ordering::Relaxed) {
-            Err("cancelled".into())
-        } else {
-            Ok(())
+            return Err("cancelled".into());
+        }
+        if let Ok(d) = self.deadline.lock()
+            && d.is_some_and(|d| std::time::Instant::now() > d)
+        {
+            return Err(format!(
+                "it took too long to read (more than {} s): a damaged or hostile file",
+                PARSE_TIME.as_secs()
+            ));
+        }
+        Ok(())
+    }
+    /// Keeps `n` more bytes - or refuses, past [`MAX_RETAINED`].
+    pub fn take(&self, n: usize) -> Result<(), String> {
+        let before = self.kept.fetch_add(n, Ordering::Relaxed);
+        if before.saturating_add(n) > MAX_RETAINED {
+            return Err("it would take too much memory to show: a damaged or hostile file".into());
+        }
+        self.check()
+    }
+    /// The readers start: their deadline from now.
+    pub fn start(&self) {
+        if let Ok(mut d) = self.deadline.lock() {
+            *d = Some(std::time::Instant::now() + PARSE_TIME);
         }
     }
 }
@@ -291,7 +454,9 @@ fn read(src: &dyn Bytes, offset: u64, len: u64, p: &Progress) -> Result<Vec<u8>,
     let mut at = offset;
     let end = offset.saturating_add(len);
     while at < end {
-        p.check()?;
+        if p.cancel.load(Ordering::Relaxed) {
+            return Err("cancelled".into());
+        }
         let want = (end - at).min(4 << 20) as usize;
         let b = src.read_at(at, want)?;
         let n = b.len();
@@ -322,8 +487,10 @@ pub enum Body {
         /// The next window's offset, if the file goes on.
         more: Option<u64>,
     },
+    /// Each page's text as lines (wrapped at [`WRAP`] characters: the
+    /// panel lays out only the lines in view).
     Pdf {
-        pages: Vec<String>,
+        pages: Vec<Vec<String>>,
     },
     Audio {
         /// Min and max of each slice of the sound (-1..1), if decodable.
@@ -336,12 +503,39 @@ pub enum Body {
     Sqlite {
         tables: Vec<Table>,
     },
-    Hex(String),
+    Hex(Vec<String>),
     Empty,
 }
 
+/// Where a long line is wrapped for the panel (a PDF's text).
+pub const WRAP: usize = 120;
+
+/// `text`'s lines, each cut into pieces of at most `width` characters.
+pub fn wrap_lines(text: &str, width: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for l in text.lines() {
+        if l.chars().count() <= width {
+            out.push(l.to_string());
+            continue;
+        }
+        let chars: Vec<char> = l.chars().collect();
+        for piece in chars.chunks(width.max(1)) {
+            out.push(piece.iter().collect());
+        }
+    }
+    out
+}
+
+/// A hex dump's lines.
+fn hex_lines(b: &[u8], max: usize) -> Vec<String> {
+    crate::preview::hex_dump(b, max)
+        .lines()
+        .map(String::from)
+        .collect()
+}
+
 /// A table of an SQLite database: its columns and its first rows.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Table {
     pub name: String,
     pub sql: String,
@@ -365,6 +559,27 @@ pub struct View {
 /// Opens `src` (named `name`) for the viewer: its kind by its content,
 /// then the body that kind has.
 pub fn open(src: &dyn Bytes, name: &str, p: &Progress) -> Result<View, String> {
+    if let Some(exe) = child::program() {
+        return child::open(&exe, src, name, p);
+    }
+    open_here(src, name, p)
+}
+
+/// [`open`] in this process (the child's own work; where no child is set
+/// up: the tests, Windows and macOS - within the readers' budgets).
+pub fn open_here(src: &dyn Bytes, name: &str, p: &Progress) -> Result<View, String> {
+    // (a reader that panics after all - a case no check foresaw - is an
+    // error the panel says, never a thread gone and a panel waiting)
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| open_inner(src, name, p))) {
+        Ok(r) => r,
+        Err(_) => Err(
+            "this file could not be read: its reader stopped (a damaged or hostile file)".into(),
+        ),
+    }
+}
+
+fn open_inner(src: &dyn Bytes, name: &str, p: &Progress) -> Result<View, String> {
+    p.start();
     let size = src.size();
     let head = read(src, 0, HEAD as u64, p)?;
     let kind = sniff(&head, name);
@@ -378,10 +593,15 @@ pub fn open(src: &dyn Bytes, name: &str, p: &Progress) -> Result<View, String> {
     info.push(("from".into(), src.place()));
     let whole = |p: &Progress| -> Result<Vec<u8>, String> {
         let n = size.unwrap_or(MAX_FILE).min(MAX_FILE);
-        if n as usize <= head.len() {
+        if n as usize <= head.len() || head.len() < HEAD {
             return Ok(head.clone());
         }
-        read(src, 0, n, p)
+        // (the rest after the head: nothing read twice)
+        let mut b = head.clone();
+        b.extend(read(src, head.len() as u64, n - head.len() as u64, p)?);
+        // (the readers' time from here: the reading was the network's)
+        p.start();
+        Ok(b)
     };
     let too_big = size.is_some_and(|s| s > MAX_FILE);
     let mut note = None;
@@ -410,7 +630,7 @@ pub fn open(src: &dyn Bytes, name: &str, p: &Progress) -> Result<View, String> {
                             other => other.to_string(),
                         }
                     ));
-                    Body::Hex(crate::preview::hex_dump(&head, 4096))
+                    Body::Hex(hex_lines(&head, 4096))
                 }
             }
         }
@@ -420,7 +640,7 @@ pub fn open(src: &dyn Bytes, name: &str, p: &Progress) -> Result<View, String> {
         }
         ViewKind::Pdf => {
             let bytes = whole(p)?;
-            let doc = pdf::read(&bytes);
+            let doc = pdf::read(&bytes, p)?;
             info.extend(doc.info);
             info.push(("pages".into(), doc.pages.len().to_string()));
             if too_big {
@@ -431,7 +651,9 @@ pub fn open(src: &dyn Bytes, name: &str, p: &Progress) -> Result<View, String> {
                 "{}the pages' text - open it in axross to see them as drawn",
                 n.map(|x| format!("{x}; ")).unwrap_or_default()
             ));
-            Body::Pdf { pages: doc.pages }
+            Body::Pdf {
+                pages: doc.pages.iter().map(|t| wrap_lines(t, WRAP)).collect(),
+            }
         }
         ViewKind::Audio => {
             let wav = head.starts_with(b"RIFF");
@@ -463,7 +685,7 @@ pub fn open(src: &dyn Bytes, name: &str, p: &Progress) -> Result<View, String> {
             info.extend(i);
             Body::Sqlite { tables }
         }
-        ViewKind::Hex => Body::Hex(crate::preview::hex_dump(&head, 64 * 1024)),
+        ViewKind::Hex => Body::Hex(hex_lines(&head, 64 * 1024)),
     };
     info.insert(0, ("kind".into(), kind.label().into()));
     Ok(View {
@@ -526,13 +748,14 @@ fn mean_color(img: &egui::ColorImage) -> [u8; 3] {
     [(r / n) as u8, (g / n) as u8, (b / n) as u8]
 }
 
-/// Inflates a zlib stream (PDF's FlateDecode), at most [`INFLATE_MAX`].
-fn inflate_zlib(data: &[u8]) -> Option<Vec<u8>> {
-    miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(data, INFLATE_MAX)
+/// Inflates a zlib stream (PDF's FlateDecode), at most `limit` bytes
+/// (past it: nothing).
+fn inflate_zlib_to(data: &[u8], limit: usize) -> Option<Vec<u8>> {
+    miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(data, limit)
         .ok()
         .or_else(|| {
             // (some writers leave the zlib header out)
-            miniz_oxide::inflate::decompress_to_vec_with_limit(data, INFLATE_MAX).ok()
+            miniz_oxide::inflate::decompress_to_vec_with_limit(data, limit).ok()
         })
 }
 
@@ -568,8 +791,17 @@ fn gunzip(data: &[u8], limit: usize) -> Option<Vec<u8>> {
 /// streams inflated and their text operators collected. Fonts with their
 /// own encodings give what they give; a damaged file gives what can be
 /// found.
+///
+/// Hostile files are expected: the file is scanned once, forward, token
+/// by token (an "obj" inside a string or a comment starts nothing); every
+/// value parsed is held to a budget of bytes ([`OBJECT_BYTES`] an object,
+/// the reading's [`super::Progress`] for all); each stream is inflated
+/// once and every inflation counts against [`INFLATE_ALL`]; the text kept
+/// is capped by the string, the page and the document; time and Cancel
+/// are looked at inside every loop.
 pub mod pdf {
-    use std::collections::HashMap;
+    use super::Progress;
+    use std::collections::{HashMap, HashSet};
 
     #[derive(Clone, Debug, PartialEq)]
     pub enum V {
@@ -598,9 +830,14 @@ pub mod pdf {
         }
         fn num(&self) -> Option<f64> {
             match self {
-                V::Num(n) => Some(*n),
+                V::Num(n) if n.is_finite() => Some(*n),
                 _ => None,
             }
+        }
+        /// A whole number in `0..=max`.
+        fn count(&self, max: usize) -> Option<usize> {
+            let n = self.num()?;
+            (n >= 0.0 && n.fract() == 0.0 && n <= max as f64).then_some(n as usize)
         }
     }
 
@@ -609,9 +846,21 @@ pub mod pdf {
         pub pages: Vec<String>,
     }
 
-    /// The most pages read; text kept of each.
+    /// The most pages read; text kept of one string, a page, the document.
     pub const MAX_PAGES: usize = 500;
-    const PAGE_TEXT: usize = 200_000;
+    pub const STRING_TEXT: usize = 64 * 1024;
+    pub const PAGE_TEXT: usize = 200_000;
+    pub const DOC_TEXT: usize = 2 << 20;
+    /// What one object may hold once parsed (strings, arrays, names).
+    pub const OBJECT_BYTES: usize = 1 << 20;
+    /// What the inflated streams may come to, each and all together.
+    pub const INFLATE_ONE: usize = 16 << 20;
+    pub const INFLATE_ALL: usize = 64 << 20;
+    /// The most objects kept, and nodes of the page tree visited.
+    pub const MAX_OBJECTS: usize = 200_000;
+    /// What one object's parsing may read of its strings (kept or not).
+    const SCAN: usize = OBJECT_BYTES * 4;
+    const MAX_TREE: usize = 100_000;
 
     fn ws(c: u8) -> bool {
         matches!(c, b' ' | b'\t' | b'\n' | b'\r' | b'\x0c' | 0)
@@ -623,12 +872,22 @@ pub mod pdf {
         )
     }
 
+    /// A parser over `b` from `at`, holding what it builds to `left`
+    /// bytes (the values it makes count: a byte of a string one, an
+    /// element of an array or a dictionary sixteen).
     struct P<'a> {
         b: &'a [u8],
         at: usize,
+        left: usize,
+        /// Bytes of strings it may read past (kept or not).
+        scan: usize,
     }
 
     impl P<'_> {
+        fn spend(&mut self, n: usize) -> Option<()> {
+            self.left = self.left.checked_sub(n)?;
+            Some(())
+        }
         fn skip(&mut self) {
             while self.at < self.b.len() {
                 let c = self.b[self.at];
@@ -659,13 +918,16 @@ pub mod pdf {
             }
             self.skip();
             let c = *self.b.get(self.at)?;
+            self.spend(16)?;
             match c {
                 b'/' => {
                     self.at += 1;
                     let w = self.word();
-                    Some(V::Name(String::from_utf8_lossy(w).into_owned()))
+                    let n = String::from_utf8_lossy(&w[..w.len().min(256)]).into_owned();
+                    self.spend(n.len())?;
+                    Some(V::Name(n))
                 }
-                b'(' => Some(V::Str(self.literal())),
+                b'(' => Some(V::Str(self.literal()?)),
                 b'<' if self.b.get(self.at + 1) == Some(&b'<') => {
                     self.at += 2;
                     let mut d = HashMap::new();
@@ -689,25 +951,32 @@ pub mod pdf {
                 }
                 b'<' => {
                     self.at += 1;
-                    let mut hex = Vec::new();
+                    let mut bytes = Vec::new();
+                    let mut half: Option<u8> = None;
                     while self.at < self.b.len() && self.b[self.at] != b'>' {
                         let c = self.b[self.at];
-                        if c.is_ascii_hexdigit() {
-                            hex.push(c);
-                        }
                         self.at += 1;
+                        self.scan = self.scan.checked_sub(1)?;
+                        let Some(v) = (c as char).to_digit(16) else {
+                            continue;
+                        };
+                        match half.take() {
+                            None => half = Some(v as u8),
+                            Some(h) => {
+                                // (past the string's cap: read, not kept)
+                                if bytes.len() < super::pdf::STRING_TEXT {
+                                    self.spend(1)?;
+                                    bytes.push(h << 4 | v as u8);
+                                }
+                            }
+                        }
+                    }
+                    if let Some(h) = half
+                        && bytes.len() < STRING_TEXT
+                    {
+                        bytes.push(h << 4);
                     }
                     self.at += 1;
-                    if hex.len() % 2 == 1 {
-                        hex.push(b'0');
-                    }
-                    let bytes = hex
-                        .chunks(2)
-                        .map(|p| {
-                            u8::from_str_radix(std::str::from_utf8(p).unwrap_or("00"), 16)
-                                .unwrap_or(0)
-                        })
-                        .collect();
                     Some(V::Str(bytes))
                 }
                 b'[' => {
@@ -724,9 +993,6 @@ pub mod pdf {
                             _ => {}
                         }
                         a.push(self.value(depth + 1)?);
-                        if a.len() > 100_000 {
-                            return None;
-                        }
                     }
                     Some(V::Arr(a))
                 }
@@ -742,6 +1008,9 @@ pub mod pdf {
                         b"null" => Some(V::Null),
                         _ => {
                             let n: f64 = std::str::from_utf8(&w).ok()?.parse().ok()?;
+                            if !n.is_finite() {
+                                return Some(V::Null);
+                            }
                             // (a reference: "12 0 R")
                             let save = self.at;
                             self.skip();
@@ -751,7 +1020,7 @@ pub mod pdf {
                                 && g.iter().all(u8::is_ascii_digit)
                                 && self.b.get(self.at) == Some(&b'R')
                                 && self.b.get(self.at + 1).is_none_or(|c| ws(*c) || delim(*c))
-                                && n >= 0.0
+                                && (0.0..4e9).contains(&n)
                                 && n.fract() == 0.0
                             {
                                 self.at += 1;
@@ -764,24 +1033,33 @@ pub mod pdf {
                 }
             }
         }
-        fn literal(&mut self) -> Vec<u8> {
-            // ( ... ) with nesting and escapes
+        /// A literal string `( ... )` with nesting and escapes: its bytes
+        /// up to [`STRING_TEXT`] kept, the rest read past.
+        fn literal(&mut self) -> Option<Vec<u8>> {
             self.at += 1;
             let mut out = Vec::new();
+            let keep = |out: &mut Vec<u8>, c: u8, left: &mut usize| -> Option<()> {
+                if out.len() < STRING_TEXT {
+                    *left = left.checked_sub(1)?;
+                    out.push(c);
+                }
+                Some(())
+            };
             let mut depth = 1;
             while self.at < self.b.len() {
                 let c = self.b[self.at];
                 self.at += 1;
+                self.scan = self.scan.checked_sub(1)?;
                 match c {
                     b'\\' => {
                         let Some(&e) = self.b.get(self.at) else { break };
                         self.at += 1;
-                        match e {
-                            b'n' => out.push(b'\n'),
-                            b'r' => out.push(b'\r'),
-                            b't' => out.push(b'\t'),
-                            b'b' => out.push(8),
-                            b'f' => out.push(12),
+                        let v = match e {
+                            b'n' => b'\n',
+                            b'r' => b'\r',
+                            b't' => b'\t',
+                            b'b' => 8,
+                            b'f' => 12,
                             b'0'..=b'7' => {
                                 let mut v = (e - b'0') as u32;
                                 for _ in 0..2 {
@@ -793,36 +1071,35 @@ pub mod pdf {
                                         _ => break,
                                     }
                                 }
-                                out.push(v as u8);
+                                v as u8
                             }
-                            b'\r' | b'\n' => {}
-                            other => out.push(other),
-                        }
+                            b'\r' | b'\n' => continue,
+                            other => other,
+                        };
+                        keep(&mut out, v, &mut self.left)?;
                     }
                     b'(' => {
                         depth += 1;
-                        out.push(c);
+                        keep(&mut out, c, &mut self.left)?;
                     }
                     b')' => {
                         depth -= 1;
                         if depth == 0 {
                             break;
                         }
-                        out.push(c);
+                        keep(&mut out, c, &mut self.left)?;
                     }
-                    _ => out.push(c),
-                }
-                if out.len() > 1 << 20 {
-                    break;
+                    _ => keep(&mut out, c, &mut self.left)?,
                 }
             }
-            out
+            Some(out)
         }
     }
 
     struct Obj {
         dict: V,
-        stream: Option<Vec<u8>>,
+        /// The stream's place in the file (its bytes are borrowed there).
+        stream: Option<(usize, usize)>,
     }
 
     fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
@@ -832,139 +1109,289 @@ pub mod pdf {
             .map(|p| p + from)
     }
 
-    /// The objects: "N G obj ... endobj" found where they are (no trust
-    /// in the cross-reference table: a damaged file is read too).
-    fn objects(b: &[u8]) -> HashMap<u32, Obj> {
-        let mut out = HashMap::new();
-        let mut from = 0;
-        while let Some(k) = find(b, b" obj", from) {
-            from = k + 4;
-            if out.len() > 200_000 {
-                break;
-            }
-            // the two numbers before " obj"
-            let mut s = k;
-            let mut nums = 0;
-            let mut seen_digit = false;
-            while s > 0 {
-                let c = b[s - 1];
-                if c.is_ascii_digit() {
-                    seen_digit = true;
-                    s -= 1;
-                } else if c == b' ' && seen_digit && nums == 0 {
-                    nums = 1;
-                    seen_digit = false;
-                    s -= 1;
-                } else {
-                    break;
-                }
-            }
-            if nums != 1 || !seen_digit {
-                continue;
-            }
-            let text = String::from_utf8_lossy(&b[s..k]).into_owned();
-            let mut it = text.split(' ');
-            let Some(num) = it.next().and_then(|n| n.parse::<u32>().ok()) else {
-                continue;
-            };
-            let mut p = P { b, at: k + 4 };
-            let Some(dict) = p.value(0) else { continue };
-            p.skip();
-            let mut stream = None;
-            if b.get(p.at..p.at + 6) == Some(b"stream") {
-                let mut s = p.at + 6;
-                if b.get(s) == Some(&b'\r') {
-                    s += 1;
-                }
-                if b.get(s) == Some(&b'\n') {
-                    s += 1;
-                }
-                let len = dict.get("Length").and_then(V::num).map(|n| n as usize);
-                let end = match len {
-                    Some(n)
-                        if s + n <= b.len()
-                            && find(b, b"endstream", s + n).is_some_and(|e| e <= s + n + 4) =>
-                    {
-                        s + n
+    /// Skips a literal string from `at` (on its `(`): where it ends.
+    fn skip_literal(b: &[u8], mut at: usize) -> usize {
+        let mut depth = 0usize;
+        while at < b.len() {
+            match b[at] {
+                b'\\' => at += 1,
+                b'(' => depth += 1,
+                b')' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return at + 1;
                     }
-                    _ => match find(b, b"endstream", s) {
-                        Some(e) => {
-                            let mut e = e;
-                            while e > s && matches!(b[e - 1], b'\r' | b'\n') {
-                                e -= 1;
-                            }
-                            e
-                        }
-                        None => continue,
-                    },
-                };
-                stream = Some(b[s..end].to_vec());
-                from = end;
+                }
+                _ => {}
             }
-            out.entry(num).or_insert(Obj { dict, stream });
+            at += 1;
         }
-        out
+        b.len()
     }
 
-    fn decoded(o: &Obj) -> Option<Vec<u8>> {
-        let s = o.stream.as_ref()?;
-        let filters: Vec<String> = match o.dict.get("Filter") {
-            None => Vec::new(),
-            Some(V::Name(n)) => vec![n.clone()],
-            Some(V::Arr(a)) => a
-                .iter()
-                .filter_map(|v| v.name().map(String::from))
-                .collect(),
-            _ => return None,
-        };
-        let mut data = s.clone();
-        for f in filters {
-            data = match f.as_str() {
-                "FlateDecode" | "Fl" => super::inflate_zlib(&data)?,
-                _ => return None,
+    /// The objects: the file scanned once, forward, token by token - "N G
+    /// obj" only where it stands as tokens (never inside a string or a
+    /// comment), each object parsed to its budget, each stream's end
+    /// found once (by /Length where it holds, else the next "endstream";
+    /// none left: the scan ends).
+    fn objects(b: &[u8], p: &Progress) -> Result<HashMap<u32, Obj>, String> {
+        let mut out: HashMap<u32, Obj> = HashMap::new();
+        let mut i = 0usize;
+        // the last two whole numbers seen, as tokens: (value, start)
+        let mut nums: [Option<u64>; 2] = [None, None];
+        let mut steps = 0usize;
+        while i < b.len() {
+            steps += 1;
+            if steps.is_multiple_of(4096) {
+                p.check()?;
+            }
+            let c = b[i];
+            if ws(c) {
+                i += 1;
+                continue;
+            }
+            match c {
+                b'%' => {
+                    while i < b.len() && b[i] != b'\n' && b[i] != b'\r' {
+                        i += 1;
+                    }
+                    nums = [None, None];
+                }
+                b'(' => {
+                    i = skip_literal(b, i);
+                    nums = [None, None];
+                }
+                b'0'..=b'9' => {
+                    let s = i;
+                    while i < b.len() && b[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                    let v = std::str::from_utf8(&b[s..i])
+                        .ok()
+                        .and_then(|t| t.parse::<u64>().ok());
+                    nums = [nums[1], v];
+                }
+                c if c.is_ascii_alphabetic() => {
+                    let s = i;
+                    while i < b.len() && b[i].is_ascii_alphabetic() {
+                        i += 1;
+                    }
+                    let word = &b[s..i];
+                    if word == b"obj"
+                        && let (Some(num), Some(_)) = (nums[0], nums[1])
+                        && num < u32::MAX as u64
+                    {
+                        nums = [None, None];
+                        let mut q = P {
+                            b,
+                            at: i,
+                            left: OBJECT_BYTES,
+                            scan: SCAN,
+                        };
+                        let Some(dict) = q.value(0) else {
+                            continue;
+                        };
+                        p.take(OBJECT_BYTES - q.left)?;
+                        q.skip();
+                        i = q.at;
+                        let mut stream = None;
+                        if b.get(i..i + 6) == Some(b"stream") {
+                            let mut s = i + 6;
+                            if b.get(s) == Some(&b'\r') {
+                                s += 1;
+                            }
+                            if b.get(s) == Some(&b'\n') {
+                                s += 1;
+                            }
+                            // (its length where it holds - an endstream
+                            // right after it - else the next endstream)
+                            let by_length = dict
+                                .get("Length")
+                                .and_then(|v| v.count(b.len()))
+                                .and_then(|n| s.checked_add(n))
+                                .filter(|&e| e <= b.len())
+                                .filter(|&e| {
+                                    let mut k = e;
+                                    while k < b.len() && ws(b[k]) {
+                                        k += 1;
+                                    }
+                                    b.get(k..k + 9) == Some(b"endstream")
+                                });
+                            let end = match by_length {
+                                Some(e) => e,
+                                None => match find(b, b"endstream", s) {
+                                    Some(mut e) => {
+                                        while e > s && matches!(b[e - 1], b'\r' | b'\n') {
+                                            e -= 1;
+                                        }
+                                        e
+                                    }
+                                    // (no end of any stream ahead: nothing
+                                    // more to find)
+                                    None => break,
+                                },
+                            };
+                            stream = Some((s, end));
+                            i = end;
+                        }
+                        if out.len() < MAX_OBJECTS {
+                            out.entry(num as u32).or_insert(Obj { dict, stream });
+                        }
+                    } else if word == b"stream" {
+                        // (a stream of no object: past it)
+                        match find(b, b"endstream", i) {
+                            Some(e) => i = e + 9,
+                            None => break,
+                        }
+                        nums = [None, None];
+                    } else {
+                        nums = [None, None];
+                    }
+                }
+                _ => {
+                    i += 1;
+                    nums = [None, None];
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The streams inflated so far (each once) and what all have come to.
+    struct Streams<'a> {
+        b: &'a [u8],
+        cache: HashMap<u32, Option<std::rc::Rc<Vec<u8>>>>,
+        spent: usize,
+    }
+
+    impl Streams<'_> {
+        fn get(
+            &mut self,
+            objs: &HashMap<u32, Obj>,
+            k: u32,
+            p: &Progress,
+        ) -> Result<Option<std::rc::Rc<Vec<u8>>>, String> {
+            if let Some(c) = self.cache.get(&k) {
+                return Ok(c.clone());
+            }
+            p.check()?;
+            let r = match objs.get(&k) {
+                Some(o) => self.decode(o, p)?,
+                None => None,
             };
+            let r = r.map(std::rc::Rc::new);
+            self.cache.insert(k, r.clone());
+            Ok(r)
         }
-        Some(data)
+        fn decode(&mut self, o: &Obj, p: &Progress) -> Result<Option<Vec<u8>>, String> {
+            let Some((s, e)) = o.stream else {
+                return Ok(None);
+            };
+            let Some(raw) = self.b.get(s..e) else {
+                return Ok(None);
+            };
+            let filters: Vec<String> = match o.dict.get("Filter") {
+                None => Vec::new(),
+                Some(V::Name(n)) => vec![n.clone()],
+                Some(V::Arr(a)) => a
+                    .iter()
+                    .filter_map(|v| v.name().map(String::from))
+                    .collect(),
+                _ => return Ok(None),
+            };
+            let mut data: Vec<u8> = raw.to_vec();
+            for f in filters.iter().take(4) {
+                data = match f.as_str() {
+                    "FlateDecode" | "Fl" => {
+                        let room = INFLATE_ALL.saturating_sub(self.spent).min(INFLATE_ONE);
+                        if room == 0 {
+                            return Ok(None);
+                        }
+                        match super::inflate_zlib_to(&data, room) {
+                            Some(v) => v,
+                            None => return Ok(None),
+                        }
+                    }
+                    _ => return Ok(None),
+                };
+            }
+            self.spent += data.len();
+            p.take(data.len())?;
+            Ok(Some(data))
+        }
     }
 
-    /// The objects packed in object streams, unpacked.
-    fn unpack(objs: &mut HashMap<u32, Obj>) {
+    /// The objects packed in object streams, unpacked (each object parsed
+    /// once, to its budget).
+    fn unpack(objs: &mut HashMap<u32, Obj>, st: &mut Streams, p: &Progress) -> Result<(), String> {
         let streams: Vec<u32> = objs
             .iter()
             .filter(|(_, o)| o.dict.get("Type").and_then(V::name) == Some("ObjStm"))
             .map(|(k, _)| *k)
+            .take(10_000)
             .collect();
         for k in streams {
-            let (Some(data), Some(n), Some(first)) = (
-                objs.get(&k).and_then(decoded),
-                objs.get(&k).and_then(|o| o.dict.get("N")).and_then(V::num),
-                objs.get(&k)
-                    .and_then(|o| o.dict.get("First"))
-                    .and_then(V::num),
-            ) else {
+            p.check()?;
+            let (n, first) = {
+                let o = &objs[&k];
+                (
+                    o.dict.get("N").and_then(|v| v.count(100_000)),
+                    o.dict.get("First").and_then(|v| v.count(usize::MAX >> 1)),
+                )
+            };
+            let (Some(n), Some(first)) = (n, first) else {
                 continue;
             };
-            let mut p = P { b: &data, at: 0 };
+            let Some(data) = st.get(objs, k, p)? else {
+                continue;
+            };
+            let mut q = P {
+                b: &data,
+                at: 0,
+                left: OBJECT_BYTES * 4,
+                scan: SCAN,
+            };
             let mut index = Vec::new();
-            for _ in 0..(n as usize).min(100_000) {
-                let (Some(V::Num(num)), Some(V::Num(off))) = (p.value(0), p.value(0)) else {
+            for _ in 0..n {
+                let (Some(V::Num(num)), Some(V::Num(off))) = (q.value(0), q.value(0)) else {
                     break;
                 };
-                index.push((num as u32, off as usize));
+                if (0.0..4e9).contains(&num) && off >= 0.0 && off.is_finite() {
+                    index.push((num as u32, off as usize));
+                }
             }
+            let mut parsed: HashSet<usize> = HashSet::new();
             for (num, off) in index {
-                let mut q = P {
-                    b: &data,
-                    at: (first as usize).saturating_add(off),
+                if objs.contains_key(&num) || objs.len() >= MAX_OBJECTS {
+                    continue;
+                }
+                // (an offset given twice is one object: parsed once)
+                if !parsed.insert(off) {
+                    continue;
+                }
+                p.check()?;
+                let Some(at) = first.checked_add(off).filter(|&a| a < data.len()) else {
+                    continue;
                 };
-                if let Some(v) = q.value(0) {
-                    objs.entry(num).or_insert(Obj {
-                        dict: v,
-                        stream: None,
-                    });
+                let mut r = P {
+                    b: &data,
+                    at,
+                    left: OBJECT_BYTES,
+                    scan: SCAN,
+                };
+                if let Some(v) = r.value(0) {
+                    p.take(OBJECT_BYTES - r.left)?;
+                    objs.insert(
+                        num,
+                        Obj {
+                            dict: v,
+                            stream: None,
+                        },
+                    );
                 }
             }
         }
+        Ok(())
     }
 
     fn resolve<'a>(objs: &'a HashMap<u32, Obj>, v: &'a V) -> Option<&'a V> {
@@ -1001,78 +1428,91 @@ pub mod pdf {
             .collect()
     }
 
-    /// The text of a page's content stream.
-    fn page_text(content: &[u8]) -> String {
+    /// The text of a page's content stream, at most `room` bytes of it.
+    fn page_text(content: &[u8], room: usize, p: &Progress) -> Result<String, String> {
         let mut out = String::new();
-        let mut p = P { b: content, at: 0 };
+        let mut q = P {
+            b: content,
+            at: 0,
+            left: usize::MAX,
+            scan: usize::MAX,
+        };
         let mut operands: Vec<V> = Vec::new();
-        let mut guard = 0usize;
-        while p.at < content.len() && out.len() < PAGE_TEXT {
-            guard += 1;
-            if guard > 2_000_000 {
-                break;
+        let mut steps = 0usize;
+        let push = |out: &mut String, t: &str| {
+            let room = room.saturating_sub(out.len());
+            if t.len() <= room {
+                out.push_str(t);
+            } else {
+                let mut cut = room;
+                while cut > 0 && !t.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                out.push_str(&t[..cut]);
             }
-            p.skip();
-            let Some(&c) = content.get(p.at) else { break };
+        };
+        while q.at < content.len() && out.len() < room {
+            steps += 1;
+            if steps.is_multiple_of(4096) {
+                p.check()?;
+            }
+            // (each operand to its own budget: one string or array no
+            // bigger than an object)
+            q.left = OBJECT_BYTES;
+            q.skip();
+            let Some(&c) = content.get(q.at) else { break };
             let is_operator = c.is_ascii_alphabetic() || c == b'\'' || c == b'"' || c == b'*';
             if is_operator {
-                let s = p.at;
-                while p.at < content.len()
-                    && (content[p.at].is_ascii_alphabetic()
-                        || matches!(content[p.at], b'\'' | b'"' | b'*'))
+                let s = q.at;
+                while q.at < content.len()
+                    && (content[q.at].is_ascii_alphabetic()
+                        || matches!(content[q.at], b'\'' | b'"' | b'*'))
                 {
-                    p.at += 1;
+                    q.at += 1;
                 }
-                let op = &content[s..p.at];
+                let op = &content[s..q.at];
                 match op {
                     b"Tj" | b"'" | b"\"" => {
                         if matches!(op, b"'" | b"\"") {
-                            out.push('\n');
+                            push(&mut out, "\n");
                         }
                         if let Some(V::Str(s)) = operands.last() {
-                            out.push_str(&text_of(s));
+                            push(&mut out, &text_of(s));
                         }
                     }
                     b"TJ" => {
                         if let Some(V::Arr(a)) = operands.last() {
                             for v in a {
                                 match v {
-                                    V::Str(s) => out.push_str(&text_of(s)),
-                                    V::Num(n) if *n < -200.0 => out.push(' '),
+                                    V::Str(s) => push(&mut out, &text_of(s)),
+                                    V::Num(n) if *n < -200.0 => push(&mut out, " "),
                                     _ => {}
                                 }
                             }
                         }
                     }
-                    b"T*" => out.push('\n'),
+                    b"T*" => push(&mut out, "\n"),
                     b"Td" | b"TD" => {
                         let ty = operands.last().and_then(V::num).unwrap_or(0.0);
-                        if ty.abs() > 0.1 {
-                            out.push('\n');
-                        } else {
-                            out.push(' ');
-                        }
+                        push(&mut out, if ty.abs() > 0.1 { "\n" } else { " " });
                     }
-                    b"ET" => out.push('\n'),
-                    b"BI" => {
-                        // an inline image: skip to its end
-                        match find(content, b"EI", p.at) {
-                            Some(e) => p.at = e + 2,
-                            None => break,
-                        }
-                    }
+                    b"ET" => push(&mut out, "\n"),
+                    b"BI" => match find(content, b"EI", q.at) {
+                        Some(e) => q.at = e + 2,
+                        None => break,
+                    },
                     _ => {}
                 }
                 operands.clear();
                 continue;
             }
-            match p.value(0) {
+            match q.value(0) {
                 Some(v) => {
                     if operands.len() < 64 {
                         operands.push(v);
                     }
                 }
-                None => p.at += 1,
+                None => q.at += 1,
             }
         }
         // (runs of blank lines folded)
@@ -1091,21 +1531,33 @@ pub mod pdf {
             tidy.push_str(l);
             tidy.push('\n');
         }
-        tidy
+        Ok(tidy)
     }
 
-    /// Reads a PDF's details and its pages' text.
-    pub fn read(b: &[u8]) -> Doc {
-        let mut objs = objects(b);
-        unpack(&mut objs);
+    /// Reads a PDF's details and its pages' text, within `p`'s budgets.
+    pub fn read(b: &[u8], p: &Progress) -> Result<Doc, String> {
+        let mut objs = objects(b, p)?;
+        let mut st = Streams {
+            b,
+            cache: HashMap::new(),
+            spent: 0,
+        };
+        unpack(&mut objs, &mut st, p)?;
         let mut info = Vec::new();
         if let Some(v) = b.get(5..8) {
             info.push(("version".into(), String::from_utf8_lossy(v).into_owned()));
         }
         // the trailer (or a cross-reference stream's dictionary)
         let trailer = find(b, b"trailer", b.len().saturating_sub(64 * 1024))
-            .or_else(|| find(b, b"trailer", 0))
-            .and_then(|t| P { b, at: t + 7 }.value(0))
+            .and_then(|t| {
+                P {
+                    b,
+                    at: t + 7,
+                    left: OBJECT_BYTES,
+                    scan: SCAN,
+                }
+                .value(0)
+            })
             .or_else(|| {
                 objs.values()
                     .find(|o| o.dict.get("Type").and_then(V::name) == Some("XRef"))
@@ -1123,7 +1575,8 @@ pub mod pdf {
                 }
             }
         }
-        // the pages, in order: the page tree from the catalogue
+        // the pages, in order: the page tree from the catalogue (each node
+        // once, the tree's visits bounded)
         let mut order: Vec<u32> = Vec::new();
         let root = trailer
             .as_ref()
@@ -1132,9 +1585,17 @@ pub mod pdf {
             .and_then(|c| c.get("Pages"))
             .cloned();
         let mut stack: Vec<(V, u32)> = root.into_iter().map(|v| (v, 0)).collect();
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
+        let mut visits = 0usize;
         while let Some((node, depth)) = stack.pop() {
-            if depth > 32 || order.len() >= MAX_PAGES {
+            visits += 1;
+            if visits > MAX_TREE || order.len() >= MAX_PAGES {
+                break;
+            }
+            if visits.is_multiple_of(1024) {
+                p.check()?;
+            }
+            if depth > 32 {
                 continue;
             }
             let id = if let V::Ref(r) = node { Some(r) } else { None };
@@ -1150,6 +1611,15 @@ pub mod pdf {
                 Some("Pages") => {
                     if let Some(V::Arr(kids)) = d.get("Kids").and_then(|k| resolve(&objs, k)) {
                         for k in kids.iter().rev() {
+                            // (a kid seen before is not pushed again)
+                            if let V::Ref(r) = k
+                                && seen.contains(r)
+                            {
+                                continue;
+                            }
+                            if stack.len() >= MAX_TREE {
+                                break;
+                            }
                             stack.push((k.clone(), depth + 1));
                         }
                     }
@@ -1173,39 +1643,55 @@ pub mod pdf {
             pages.truncate(MAX_PAGES);
             order = pages;
         }
-        let pages = order
-            .iter()
-            .map(|k| {
-                let Some(page) = objs.get(k) else {
-                    return String::new();
-                };
-                let contents: Vec<u32> = match page.dict.get("Contents") {
-                    Some(V::Ref(r)) => match objs.get(r).map(|o| &o.dict) {
-                        Some(V::Arr(a)) => a
-                            .iter()
-                            .filter_map(|v| if let V::Ref(r) = v { Some(*r) } else { None })
-                            .collect(),
-                        _ => vec![*r],
-                    },
+        // each content stream's text worked out once; all the text to a cap
+        let mut texts: HashMap<u32, std::rc::Rc<String>> = HashMap::new();
+        let mut total = 0usize;
+        let mut pages = Vec::with_capacity(order.len());
+        for k in order {
+            p.check()?;
+            let contents: Vec<u32> = match objs.get(&k).and_then(|o| o.dict.get("Contents")) {
+                Some(V::Ref(r)) => match objs.get(r).map(|o| &o.dict) {
                     Some(V::Arr(a)) => a
                         .iter()
                         .filter_map(|v| if let V::Ref(r) = v { Some(*r) } else { None })
                         .collect(),
-                    _ => Vec::new(),
-                };
-                let mut text = String::new();
-                for c in contents.iter().take(64) {
-                    if let Some(data) = objs.get(c).and_then(decoded) {
-                        text.push_str(&page_text(&data));
-                    }
-                    if text.len() > PAGE_TEXT {
-                        break;
-                    }
+                    _ => vec![*r],
+                },
+                Some(V::Arr(a)) => a
+                    .iter()
+                    .filter_map(|v| if let V::Ref(r) = v { Some(*r) } else { None })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let mut text = String::new();
+            for c in contents.iter().take(64) {
+                if total + text.len() >= DOC_TEXT || text.len() >= PAGE_TEXT {
+                    break;
                 }
-                text
-            })
-            .collect();
-        Doc { info, pages }
+                let t = match texts.get(c) {
+                    Some(t) => t.clone(),
+                    None => {
+                        let t = match st.get(&objs, *c, p)? {
+                            Some(data) => page_text(&data, PAGE_TEXT, p)?,
+                            None => String::new(),
+                        };
+                        let t = std::rc::Rc::new(t);
+                        texts.insert(*c, t.clone());
+                        t
+                    }
+                };
+                let room = PAGE_TEXT.min(DOC_TEXT - total).saturating_sub(text.len());
+                let mut cut = t.len().min(room);
+                while cut > 0 && !t.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                text.push_str(&t[..cut]);
+            }
+            total += text.len();
+            p.take(text.len())?;
+            pages.push(text);
+        }
+        Ok(Doc { info, pages })
     }
 }
 
@@ -1513,7 +1999,7 @@ pub mod video {
             let end = size.unwrap_or(super::MAX_FILE);
             let mut at = 0u64;
             for _ in 0..64 {
-                if at + 8 > end {
+                if at.saturating_add(8) > end || p.check().is_err() {
                     break;
                 }
                 let Ok(h) = read(src, at, 16, p) else { break };
@@ -1538,7 +2024,10 @@ pub mod video {
                     info.extend(moov(&m[8.min(m.len())..]));
                     break;
                 }
-                at += len;
+                at = match at.checked_add(len) {
+                    Some(n) => n,
+                    None => break,
+                };
             }
         } else if head.starts_with(b"\x1a\x45\xdf\xa3") {
             let webm = head.windows(4).take(64).any(|w| w == b"webm");
@@ -1792,8 +2281,11 @@ pub mod archive {
         let mut out = Vec::new();
         let mut at = 0usize;
         let mut long: Option<String> = None;
-        while at + 512 <= b.len() && out.len() < MAX_ENTRIES {
-            let h = &b[at..at + 512];
+        while out.len() < MAX_ENTRIES {
+            // (every header-made offset checked: a size near 2^64 ends it)
+            let Some(h) = at.checked_add(512).and_then(|e| b.get(at..e)) else {
+                break;
+            };
             if h.iter().all(|&c| c == 0) {
                 return (out, false);
             }
@@ -1811,13 +2303,18 @@ pub mod archive {
                 }
             }
             let data = at + 512;
-            let blocks = (size as usize).div_ceil(512).saturating_mul(512);
+            let blocks = usize::try_from(size)
+                .unwrap_or(usize::MAX)
+                .div_ceil(512)
+                .saturating_mul(512);
             if kind == b'L' {
-                long = b.get(data..data + (size as usize).min(4096)).map(|x| {
-                    String::from_utf8_lossy(x)
-                        .trim_end_matches('\0')
-                        .to_string()
-                });
+                long = b
+                    .get(data..data.saturating_add((size as usize).min(4096)))
+                    .map(|x| {
+                        String::from_utf8_lossy(x)
+                            .trim_end_matches('\0')
+                            .to_string()
+                    });
             } else if !matches!(kind, b'x' | b'g') {
                 let name = long.take().unwrap_or(name);
                 out.push((
@@ -1831,7 +2328,7 @@ pub mod archive {
                 None => break,
             };
         }
-        let more = at + 512 <= b.len() || out.len() >= MAX_ENTRIES;
+        let more = at.checked_add(512).is_some_and(|e| e <= b.len()) || out.len() >= MAX_ENTRIES;
         (out, more)
     }
 }
@@ -1842,10 +2339,14 @@ pub mod archive {
 pub mod sqlite {
     use super::{Bytes, Progress, Table, read};
 
-    /// The most rows of a table shown, pages visited, bytes of one value.
+    /// The most rows of a table shown, pages visited, bytes of one value,
+    /// columns of a row and characters of a cell kept, tables listed.
     pub const MAX_ROWS: usize = 200;
     const MAX_PAGES: usize = 4000;
     const VALUE_MAX: usize = 64 * 1024;
+    pub const MAX_COLUMNS: usize = 64;
+    pub const CELL_CHARS: usize = 256;
+    pub const MAX_TABLES: usize = 64;
 
     struct Db<'a> {
         src: &'a dyn Bytes,
@@ -1930,6 +2431,9 @@ pub mod sqlite {
                 if depth > 20 || !seen.insert(n) {
                     continue;
                 }
+                if self.p.check().is_err() {
+                    return (out, true);
+                }
                 let Ok(page) = self.page(n) else { continue };
                 let h = if n == 1 { 100 } else { 0 };
                 let Some(&kind) = page.get(h) else { continue };
@@ -1955,18 +2459,28 @@ pub mod sqlite {
                         kids.push(u32::from_be_bytes(r.try_into().unwrap_or([0; 4])) as u64);
                     }
                     for k in kids.into_iter().rev() {
-                        stack.push((k, depth + 1));
+                        if !seen.contains(&k) && stack.len() < MAX_PAGES {
+                            stack.push((k, depth + 1));
+                        }
                     }
                     continue;
                 }
+                // (a cell pointed at twice is one cell)
+                let mut cells_seen = std::collections::HashSet::new();
                 for c in 0..cells {
                     if out.len() >= max {
+                        return (out, true);
+                    }
+                    if self.p.check().is_err() {
                         return (out, true);
                     }
                     let Some(p) = page.get(ptrs + 2 * c..ptrs + 2 * c + 2) else {
                         break;
                     };
                     let at = u16::from_be_bytes([p[0], p[1]]) as usize;
+                    if !cells_seen.insert(at) {
+                        continue;
+                    }
                     let Some((len, a)) = varint(&page, at) else {
                         continue;
                     };
@@ -1982,8 +2496,13 @@ pub mod sqlite {
         }
     }
 
-    /// A record's values as text.
+    /// A record's values as text (a cell to [`CELL_CHARS`]).
     fn record(b: &[u8]) -> Vec<String> {
+        record_with(b, CELL_CHARS)
+    }
+
+    /// A record's values as text, a cell to `chars` characters.
+    fn record_with(b: &[u8], chars: usize) -> Vec<String> {
         let mut out = Vec::new();
         let Some((hlen, n)) = varint(b, 0) else {
             return out;
@@ -1991,7 +2510,7 @@ pub mod sqlite {
         let hlen = hlen as usize;
         let mut types = Vec::new();
         let mut at = n;
-        while at < hlen.min(b.len()) && types.len() < 2000 {
+        while at < hlen.min(b.len()) && types.len() < MAX_COLUMNS {
             let Some((t, k)) = varint(b, at) else { break };
             types.push(t);
             at += k;
@@ -2002,7 +2521,9 @@ pub mod sqlite {
                 0 => (0, "NULL".into()),
                 1..=6 => {
                     let len = [0, 1, 2, 3, 4, 6, 8][t as usize];
-                    let Some(x) = b.get(d..d + len) else { break };
+                    let Some(x) = b.get(d..d.saturating_add(len)) else {
+                        break;
+                    };
                     let mut v: i64 = if x[0] & 0x80 != 0 { -1 } else { 0 };
                     for &c in x {
                         v = (v << 8) | c as i64;
@@ -2010,7 +2531,9 @@ pub mod sqlite {
                     (len, v.to_string())
                 }
                 7 => {
-                    let Some(x) = b.get(d..d + 8) else { break };
+                    let Some(x) = b.get(d..d.saturating_add(8)) else {
+                        break;
+                    };
                     (
                         8,
                         f64::from_be_bytes(x.try_into().unwrap_or([0; 8])).to_string(),
@@ -2024,9 +2547,9 @@ pub mod sqlite {
                 }
                 t if t >= 13 => {
                     let len = ((t - 13) / 2) as usize;
-                    let x = b.get(d..(d + len).min(b.len())).unwrap_or(&[]);
-                    let s = crate::preview::safe_text(&x[..x.len().min(VALUE_MAX)]);
-                    let s: String = s.chars().take(500).collect();
+                    let x = b.get(d..d.saturating_add(len).min(b.len())).unwrap_or(&[]);
+                    let s = crate::preview::safe_text(&x[..x.len().min(chars * 4)]);
+                    let s: String = s.chars().take(chars).collect();
                     (len, s)
                 }
                 _ => (0, "?".into()),
@@ -2135,8 +2658,10 @@ pub mod sqlite {
         // the schema (sqlite_master): type, name, tbl_name, rootpage, sql
         let (schema, _) = db.rows(1, 2000);
         let mut tables = Vec::new();
+        let mut roots = std::collections::HashSet::new();
         for (_, rec) in schema {
-            let v = record(&rec);
+            p.check()?;
+            let v = record_with(&rec, 8192);
             if v.first().map(String::as_str) != Some("table") || v.len() < 5 {
                 continue;
             }
@@ -2145,6 +2670,11 @@ pub mod sqlite {
                 continue;
             }
             let root: u64 = v[3].parse().unwrap_or(0);
+            // (one table a root page: a schema that names one twice is
+            // shown once)
+            if !roots.insert(root) {
+                continue;
+            }
             let sql = v[4].clone();
             let mut t = Table {
                 columns: std::iter::once("rowid".to_string())
@@ -2158,25 +2688,296 @@ pub mod sqlite {
                 let (rows, more) = db.rows(root, MAX_ROWS);
                 t.more = more;
                 let ipk = rowid_column(&t.sql);
-                t.rows = rows
-                    .into_iter()
-                    .map(|(id, r)| {
-                        let mut v = record(&r);
-                        if let Some(k) = ipk
-                            && v.get(k).map(String::as_str) == Some("NULL")
-                        {
-                            v[k] = id.to_string();
-                        }
-                        std::iter::once(id.to_string()).chain(v).collect()
-                    })
-                    .collect();
+                for (id, r) in rows {
+                    let mut v = record(&r);
+                    if let Some(k) = ipk
+                        && v.get(k).map(String::as_str) == Some("NULL")
+                    {
+                        v[k] = id.to_string();
+                    }
+                    p.take(v.iter().map(|c| c.len() + 24).sum())?;
+                    t.rows
+                        .push(std::iter::once(id.to_string()).chain(v).collect());
+                }
+                t.columns.truncate(MAX_COLUMNS + 1);
             }
             tables.push(t);
-            if tables.len() >= 200 {
+            if tables.len() >= MAX_TABLES {
+                info.push(("note".into(), format!("the first {MAX_TABLES} tables")));
                 break;
             }
         }
         info.push(("tables".into(), tables.len().to_string()));
         Ok((tables, info))
+    }
+}
+
+/// The readers in a process of their own (Linux): the program started
+/// again as `--viewer-child`, its address space and its processor time
+/// limited (`setrlimit`), the file handed over (a local file by its
+/// path; a remote one's bytes, read here to [`MAX_FILE`]), the view
+/// handed back. A file that would take more memory or time than allowed
+/// ends that process, never this one: the panel says the file cannot be
+/// shown. Text, hex and empty files - nothing to parse - are read here.
+pub mod child {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+
+    /// The flag the program is started with to be the readers' process.
+    pub const FLAG: &str = "--viewer-child";
+    /// What the readers' process may take: address space, processor time.
+    pub const MEMORY: u64 = 1536 << 20;
+    pub const CPU_SECONDS: u64 = 30;
+    /// The most its answer may be (a picture's pixels and the rest).
+    const ANSWER_MAX: usize = 256 << 20;
+
+    static PROGRAM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+    /// The readers run in processes of their own, started from `exe`
+    /// (the program itself; set once, by `main`, and by tests).
+    pub fn isolate_with(exe: PathBuf) {
+        if cfg!(target_os = "linux") {
+            let _ = PROGRAM.set(exe);
+        }
+    }
+
+    pub(super) fn program() -> Option<PathBuf> {
+        PROGRAM.get().cloned()
+    }
+
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Ask {
+        name: String,
+        /// A local file's path (its bytes, base64 of them where no UTF-8).
+        path: Option<Vec<u8>>,
+        size: Option<u64>,
+        place: String,
+    }
+
+    #[derive(serde::Serialize, serde::Deserialize)]
+    enum WireBody {
+        Image {
+            w: usize,
+            h: usize,
+            size: [u32; 2],
+            mean: [u8; 3],
+        },
+        Text {
+            lines: Vec<String>,
+            more: Option<u64>,
+        },
+        Pdf {
+            pages: Vec<Vec<String>>,
+        },
+        Audio {
+            wave: Vec<(f32, f32)>,
+        },
+        Video,
+        Archive {
+            entries: Vec<(String, u64, bool)>,
+        },
+        Sqlite {
+            tables: Vec<Table>,
+        },
+        Hex(Vec<String>),
+        Empty,
+    }
+
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Answer {
+        view: Result<(ViewKind, Info, Option<String>, WireBody), String>,
+    }
+
+    /// The readers' process: reads its question, sets its limits, reads
+    /// the file, answers - then ends.
+    pub fn main() -> ! {
+        #[cfg(target_os = "linux")]
+        {
+            let limit = |what, n: u64| {
+                let r = libc::rlimit {
+                    rlim_cur: n as libc::rlim_t,
+                    rlim_max: n as libc::rlim_t,
+                };
+                // SAFETY: a plain call with a filled struct
+                unsafe { libc::setrlimit(what, &r) };
+            };
+            limit(libc::RLIMIT_AS, MEMORY);
+            limit(libc::RLIMIT_CPU, CPU_SECONDS);
+            // (it writes no file)
+            limit(libc::RLIMIT_FSIZE, 0);
+        }
+        let mut input = Vec::new();
+        let _ = std::io::stdin()
+            .take(MAX_FILE + (1 << 20))
+            .read_to_end(&mut input);
+        let nl = input
+            .iter()
+            .position(|&c| c == b'\n')
+            .unwrap_or(input.len());
+        let answer = match serde_json::from_slice::<Ask>(&input[..nl]) {
+            Err(e) => Answer {
+                view: Err(format!("the question could not be read: {e}")),
+            },
+            Ok(ask) => {
+                let bytes = input.get(nl + 1..).unwrap_or(&[]).to_vec();
+                drop(input);
+                let src: Result<Box<dyn Bytes>, String> = match &ask.path {
+                    Some(p) => {
+                        let path = crate::tree::os_from_bytes(p);
+                        LocalFile::at(PathBuf::from(path), ask.size)
+                            .map(|f| Box::new(f) as Box<dyn Bytes>)
+                    }
+                    None => Ok(Box::new(MemFile(bytes, ask.place.clone()))),
+                };
+                let view = src.and_then(|src| open_here(&*src, &ask.name, &Progress::default()));
+                Answer {
+                    view: view.map(|v| (v.kind, v.info, v.note, wire(v.body))),
+                }
+            }
+        };
+        let mut out = std::io::stdout().lock();
+        let _ = serde_json::to_writer(&mut out, &answer);
+        let _ = out.write_all(b"\n");
+        if let Ok((_, _, _, WireBody::Image { .. })) = &answer.view {
+            let _ = out.write_all(&IMAGE.with(|i| std::mem::take(&mut *i.borrow_mut())));
+        }
+        let _ = out.flush();
+        std::process::exit(0)
+    }
+
+    thread_local! {
+        static IMAGE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    fn wire(b: Body) -> WireBody {
+        match b {
+            Body::Image { image, size, mean } => {
+                let [w, h] = image.size;
+                let mut raw = Vec::with_capacity(w * h * 4);
+                for p in &image.pixels {
+                    raw.extend_from_slice(&p.to_srgba_unmultiplied());
+                }
+                IMAGE.with(|i| *i.borrow_mut() = raw);
+                WireBody::Image { w, h, size, mean }
+            }
+            Body::Text { lines, more } => WireBody::Text { lines, more },
+            Body::Pdf { pages } => WireBody::Pdf { pages },
+            Body::Audio { wave } => WireBody::Audio { wave },
+            Body::Video => WireBody::Video,
+            Body::Archive { entries } => WireBody::Archive { entries },
+            Body::Sqlite { tables } => WireBody::Sqlite { tables },
+            Body::Hex(h) => WireBody::Hex(h),
+            Body::Empty => WireBody::Empty,
+        }
+    }
+
+    /// [`super::open`] through a readers' process started from `exe`.
+    pub fn open(exe: &Path, src: &dyn Bytes, name: &str, p: &Progress) -> Result<View, String> {
+        // (the kind first, here: text has nothing to parse)
+        let head = read(src, 0, 4096, p)?;
+        let kind = sniff(&head, name);
+        if matches!(
+            kind,
+            ViewKind::Text | ViewKind::Markdown | ViewKind::Code | ViewKind::Hex | ViewKind::Empty
+        ) {
+            return open_here(src, name, p);
+        }
+        let ask = Ask {
+            name: name.to_string(),
+            path: src
+                .local_path()
+                .map(|p| crate::tree::os_to_bytes(p.as_os_str())),
+            size: src.size(),
+            place: src.place(),
+        };
+        // a remote file's bytes, read here (the readers' process has no
+        // connection of its own)
+        let bytes = if ask.path.is_none() {
+            let n = src.size().unwrap_or(MAX_FILE).min(MAX_FILE);
+            read(src, 0, n, p)?
+        } else {
+            Vec::new()
+        };
+        let mut question = serde_json::to_vec(&ask).map_err(|e| e.to_string())?;
+        question.push(b'\n');
+        let mut proc_ = Command::new(exe)
+            .arg(FLAG)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("the readers' process did not start: {e}"))?;
+        let mut stdin = proc_.stdin.take().ok_or("no pipe to the readers")?;
+        let writer = std::thread::spawn(move || {
+            let _ = stdin.write_all(&question);
+            let _ = stdin.write_all(&bytes);
+        });
+        let mut stdout = proc_.stdout.take().ok_or("no pipe from the readers")?;
+        let reader = std::thread::spawn(move || {
+            let mut out = Vec::new();
+            let _ = (&mut stdout).take(ANSWER_MAX as u64).read_to_end(&mut out);
+            out
+        });
+        // waits: a cancel, or past its time, ends it
+        let deadline = std::time::Instant::now() + PARSE_TIME + Duration::from_secs(10);
+        let status = loop {
+            match proc_.try_wait() {
+                Ok(Some(st)) => break Some(st),
+                Ok(None) => {}
+                Err(_) => break None,
+            }
+            if p.cancel.load(Ordering::Relaxed) || std::time::Instant::now() > deadline {
+                let _ = proc_.kill();
+                let _ = proc_.wait();
+                let _ = writer.join();
+                let _ = reader.join();
+                return Err(if p.cancel.load(Ordering::Relaxed) {
+                    "cancelled".into()
+                } else {
+                    "it took too long to read: a damaged or hostile file".into()
+                });
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        };
+        let _ = writer.join();
+        let out = reader.join().unwrap_or_default();
+        if !status.is_some_and(|s| s.success()) {
+            return Err("this file could not be read: it took more memory or time than allowed (a damaged or hostile file)".into());
+        }
+        let nl = out
+            .iter()
+            .position(|&c| c == b'\n')
+            .ok_or("the readers gave no answer")?;
+        let answer: Answer =
+            serde_json::from_slice(&out[..nl]).map_err(|e| format!("the readers' answer: {e}"))?;
+        let (kind, info, note, body) = answer.view?;
+        let body = match body {
+            WireBody::Image { w, h, size, mean } => {
+                let raw = out
+                    .get(nl + 1..nl + 1 + w * h * 4)
+                    .ok_or("the picture came cut")?;
+                Body::Image {
+                    image: Arc::new(egui::ColorImage::from_rgba_unmultiplied([w, h], raw)),
+                    size,
+                    mean,
+                }
+            }
+            WireBody::Text { lines, more } => Body::Text { lines, more },
+            WireBody::Pdf { pages } => Body::Pdf { pages },
+            WireBody::Audio { wave } => Body::Audio { wave },
+            WireBody::Video => Body::Video,
+            WireBody::Archive { entries } => Body::Archive { entries },
+            WireBody::Sqlite { tables } => Body::Sqlite { tables },
+            WireBody::Hex(h) => Body::Hex(h),
+            WireBody::Empty => Body::Empty,
+        };
+        Ok(View {
+            kind,
+            info,
+            body,
+            note,
+        })
     }
 }

@@ -444,6 +444,8 @@ mod tests {
             gid: 1000,
             groups: vec![],
             first_person: 1000,
+            override_all: false,
+            read_all: false,
         };
         let mut t = Tree::new(OsStr::new("r"), 0);
         let mut add = |name: &str, kind: Kind, mode: u32, uid: u32| {

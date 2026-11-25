@@ -6,6 +6,9 @@
 use super::*;
 use crate::viewer::{self, Body, Bytes, View, ViewKind};
 
+/// One row of a long body drawn (the rows in sight only).
+type RowFn<'a> = dyn FnMut(&mut Ui, usize) + 'a;
+
 /// The most often the viewer's content changes: a new file is shown at
 /// most every half second (and fades in) - opening one picture after
 /// another as fast as the keys allow is no flashing picture.
@@ -32,6 +35,9 @@ pub struct ViewerUi {
     pub scroll: f32,
     /// A text's next window being read.
     pub loading_more: bool,
+    /// Where the panel and the building were drawn last (the screen's
+    /// points): never one over the other where there is room.
+    pub drawn: Option<(Rect, Option<Rect>)>,
 }
 
 impl App {
@@ -64,8 +70,25 @@ impl App {
             return;
         }
         let name = n.name.to_string_lossy().into_owned();
+        // (the reading's cancel, shared with a remote file's calls)
+        let progress = viewer::Progress::default();
+        let remote =
+            |client: Arc<crate::mcp::Client>, backend: String, path: Vec<u8>, size, label| {
+                let mut r = viewer::RemoteFile::new(
+                    client,
+                    backend,
+                    crate::mcp::PathArg::from_bytes(&path),
+                    size,
+                    label,
+                );
+                r.cancel = progress.cancel.clone();
+                Arc::new(r) as Arc<dyn Bytes>
+            };
         let source: Result<Arc<dyn Bytes>, String> = match &isl.source {
-            IslandSource::Local { root, .. } => viewer::LocalFile::new(isl.tree.local_path(root, node))
+            // (nothing asked of the disk here: a hung mount never holds
+            // the window - the file is checked as it is read, on the
+            // viewer's thread)
+            IslandSource::Local { root, .. } => viewer::LocalFile::at(isl.tree.local_path(root, node), Some(n.size))
                 .map(|f| Arc::new(f) as Arc<dyn Bytes>),
             IslandSource::Mcp { .. } if isl.walker.is_none() => {
                 Err("this system is not open yet: open it first (Teleport menu)".into())
@@ -74,21 +97,22 @@ impl App {
                 client,
                 backend,
                 root,
-            } => Ok(Arc::new(viewer::RemoteFile {
-                client: client.clone(),
-                backend: backend.id.clone(),
-                path: crate::mcp::PathArg::from_bytes(&isl.tree.remote_path_bytes(root, node)),
-                size: Some(n.size),
-                label: format!("{} (through axross)", shown_title(isl)),
-            }) as Arc<dyn Bytes>),
+            } => Ok(remote(
+                client.clone(),
+                backend.id.clone(),
+                isl.tree.remote_path_bytes(root, node),
+                Some(n.size),
+                format!("{} (through axross)", shown_title(isl)),
+            )),
+            // (the demo's sizes are made up: its server says the real one)
             IslandSource::Demo { .. } => match self.opts.mcp_client.clone() {
-                Some(client) => Ok(Arc::new(viewer::RemoteFile {
+                Some(client) => Ok(remote(
                     client,
-                    backend: "demo".into(),
-                    path: crate::mcp::PathArg::from_bytes(&isl.tree.remote_path_bytes("/", node)),
-                    size: None,
-                    label: "the demo (made up)".into(),
-                }) as Arc<dyn Bytes>),
+                    "demo".into(),
+                    isl.tree.remote_path_bytes("/", node),
+                    None,
+                    "the demo (made up)".into(),
+                )),
                 None => Err("the demo's server is not there".into()),
             },
             IslandSource::System { .. } => {
@@ -115,7 +139,6 @@ impl App {
         self.viewer_seq += 1;
         self.viewer_last = now;
         let seq = self.viewer_seq;
-        let progress = viewer::Progress::default();
         self.viewer = Some(ViewerUi {
             island: isl.id,
             node,
@@ -129,6 +152,7 @@ impl App {
             page: 0,
             scroll: 0.0,
             loading_more: false,
+            drawn: None,
         });
         self.world_version += 1;
         let tx = self.bg_tx.clone();
@@ -155,6 +179,11 @@ impl App {
 
     /// A view came from its thread.
     pub(super) fn viewer_got(&mut self, seq: u64, r: Result<View, String>) {
+        // (anonymous mode switched on meanwhile: what came is not shown)
+        if crate::anon::on() {
+            self.close_viewer();
+            return;
+        }
         let now = self.time();
         if let Some(v) = self.viewer.as_mut().filter(|v| v.seq == seq) {
             v.view = Some(r);
@@ -314,31 +343,52 @@ impl App {
 
     /// The viewer's panel beside the building, a line between them.
     pub(super) fn viewer_panel(&mut self, ui: &Ui, rect: Rect, aspect: f32) {
+        // (anonymous: nothing of a file's name or content on the screen)
+        if crate::anon::on() && self.viewer.is_some() {
+            self.close_viewer();
+        }
         let Some(v) = self.viewer.as_ref() else {
             return;
         };
         let t = self.theme;
-        // where the building is on the screen
-        let anchor = self
-            .viewer_island()
-            .and_then(|i| self.node_box(i, v.node))
-            .and_then(|b| {
-                let vp = self.camera.proj(aspect).mul(&self.camera.view());
-                let c = b.center();
-                let p = vp.transform([c.x, b.max.y, c.z, 1.0]);
-                (p[3] > 0.1).then(|| {
-                    Pos2::new(
-                        rect.left() + (p[0] / p[3] * 0.5 + 0.5) * rect.width(),
-                        rect.top() + (0.5 - p[1] / p[3] * 0.5) * rect.height(),
-                    )
-                })
-            });
+        // where the building is on the screen: its box's corners
+        let vp = self.camera.proj(aspect).mul(&self.camera.view());
+        let project = |p: Vec3| -> Option<Pos2> {
+            let q = vp.transform([p.x, p.y, p.z, 1.0]);
+            (q[3] > 0.1).then(|| {
+                Pos2::new(
+                    rect.left() + (q[0] / q[3] * 0.5 + 0.5) * rect.width(),
+                    rect.top() + (0.5 - q[1] / q[3] * 0.5) * rect.height(),
+                )
+            })
+        };
+        let bx = self.viewer_island().and_then(|i| self.node_box(i, v.node));
+        let anchor = bx.and_then(|b| project(vec3(b.center().x, b.max.y, b.center().z)));
+        let shape = bx.and_then(|b| {
+            let mut r = Rect::NOTHING;
+            for k in 0..8 {
+                let p = vec3(
+                    if k & 1 == 0 { b.min.x } else { b.max.x },
+                    if k & 2 == 0 { b.min.y } else { b.max.y },
+                    if k & 4 == 0 { b.min.z } else { b.max.z },
+                );
+                r = r.union(Rect::from_min_max(project(p)?, project(p)?));
+            }
+            Some(r.intersect(rect))
+        });
+        // (beside the building, on the side with more room - never over
+        // it: the building, its label and its screen stay in view)
+        let (room_left, room_right) = match shape {
+            Some(r) if r.is_positive() => (r.left() - rect.left(), rect.right() - r.right()),
+            _ => (rect.width() * 0.5, rect.width() * 0.5),
+        };
+        let left_side = room_left >= room_right;
+        let room = room_left.max(room_right) - 24.0;
         let w = (rect.width() * 0.48)
             .clamp(320.0, 900.0)
+            .min(room.max(320.0))
             .min(rect.width() - 24.0);
         let h = (rect.height() * 0.76).min(rect.height() - 24.0);
-        // (on the side away from the building)
-        let left_side = anchor.is_some_and(|a| a.x > rect.center().x);
         let x = if left_side {
             rect.left() + 12.0
         } else {
@@ -365,6 +415,7 @@ impl App {
         }
         let now = self.time();
         let fade = ((now - v.shown_at) / FADE).clamp(0.0, 1.0);
+        let drawn = Some((panel, shape));
         let mut close = false;
         let mut axross = false;
         let mut more = false;
@@ -375,6 +426,7 @@ impl App {
         let strong = t.strong;
         let ctx = ui.ctx().clone();
         let v = self.viewer.as_mut().unwrap();
+        v.drawn = drawn;
         // the picture's texture, made once
         if v.texture.is_none()
             && let Some(Ok(View {
@@ -395,8 +447,10 @@ impl App {
             .fixed_pos(panel.min)
             .order(egui::Order::Foreground)
             .show(&ctx, |ui| {
+                // (faded in as a whole: nothing laid out again for it)
+                ui.multiply_opacity(fade);
                 egui::Frame::popup(ui.style())
-                    .fill(t.surface.gamma_multiply(0.96))
+                    .fill(t.surface)
                     .show(ui, |ui| {
                         ui.set_width(panel.width() - 16.0);
                         ui.set_height(panel.height() - 16.0);
@@ -435,7 +489,7 @@ impl App {
                                 ui.label(RichText::new(format!("It could not be read: {e}")).color(t.warn));
                             }
                             Some(Ok(view)) => {
-                                body(ui, view, v, fade, theme_text, muted, &mut more);
+                                body(ui, view, v, theme_text, muted, &mut more);
                             }
                         }
                     });
@@ -483,12 +537,14 @@ fn details(ui: &mut Ui, view: &View, text: Color32, muted: Color32) {
         });
 }
 
-/// The view's body by its kind.
+/// The view's body by its kind. Every long thing - text, a PDF page, a
+/// database's rows, an archive's entries, a hex dump - is laid out only
+/// where it is seen (`show_rows`): a page of millions of characters costs
+/// a frame what a screenful does.
 fn body(
     ui: &mut Ui,
     view: &View,
     v: &mut ViewerUi,
-    fade: f32,
     text: Color32,
     muted: Color32,
     more: &mut bool,
@@ -499,17 +555,28 @@ fn body(
         }
     };
     let line_h = 15.0;
-    let scroll_to = |sa: egui::ScrollArea, v: &ViewerUi| {
-        if v.scroll > 0.0 {
-            sa.vertical_scroll_offset(if v.scroll == f32::MAX {
-                1e9
-            } else {
-                v.scroll * line_h
-            })
-        } else {
-            sa
-        }
-    };
+    // the keys' scrolling: a line a step, read back from what is shown
+    let rows =
+        |ui: &mut Ui, v: &mut ViewerUi, salt: (&str, usize), n: usize, mut row: Box<RowFn<'_>>| {
+            let mut sa = egui::ScrollArea::both()
+                .id_salt(salt)
+                .auto_shrink([false, false]);
+            if v.scroll > 0.0 {
+                sa = sa.vertical_scroll_offset(if v.scroll == f32::MAX {
+                    1e9
+                } else {
+                    v.scroll * line_h
+                });
+            }
+            let out = sa.show_rows(ui, line_h, n, |ui, range| {
+                for k in range {
+                    row(ui, k);
+                }
+            });
+            if v.scroll > 0.0 {
+                v.scroll = (out.state.clamped_offset().y / line_h).max(0.0);
+            }
+        };
     match (&view.body, view.kind) {
         (Body::Image { .. }, _) => {
             details(ui, view, text, muted);
@@ -517,43 +584,40 @@ fn body(
                 let avail = ui.available_size() - vec2(0.0, 24.0);
                 let tw = tex.size_vec2();
                 let k = (avail.x / tw.x).min(avail.y / tw.y).clamp(0.01, 4.0);
-                ui.add(
-                    egui::Image::new(tex)
-                        .fit_to_exact_size(tw * k)
-                        .tint(Color32::WHITE.gamma_multiply(fade)),
-                );
+                ui.add(egui::Image::new(tex).fit_to_exact_size(tw * k));
             }
             note(ui);
         }
         (Body::Text { lines, more: m }, kind) => {
             let md = kind == ViewKind::Markdown;
-            let mono = kind != ViewKind::Text || !md;
-            let sa = scroll_to(
-                egui::ScrollArea::both()
-                    .id_salt("afm-viewer-text")
-                    .auto_shrink([false, false]),
+            let mono = !md;
+            // (Markdown's code fences: which lines are inside one, once a
+            // frame for the lines in view only - from the last fence)
+            rows(
+                ui,
                 v,
-            );
-            let out = sa.show_rows(ui, line_h, lines.len(), |ui, range| {
-                let mut in_code = false;
-                // (a fence before the range: the code state at its start)
-                for l in &lines[..range.start] {
-                    if l.trim_start().starts_with("```") {
-                        in_code = !in_code;
-                    }
-                }
-                for l in &lines[range] {
+                ("afm-viewer-text", 0),
+                lines.len(),
+                Box::new(|ui, k| {
+                    let l = &lines[k];
                     let rt = if md {
+                        let in_code = lines[..k]
+                            .iter()
+                            .rev()
+                            .take(400)
+                            .filter(|x| x.trim_start().starts_with("```"))
+                            .count()
+                            % 2
+                            == 1;
                         let trimmed = l.trim_start();
                         if trimmed.starts_with("```") {
-                            in_code = !in_code;
                             RichText::new(l).monospace().color(muted)
                         } else if in_code {
                             RichText::new(l).monospace().color(text)
                         } else if let Some(h) = trimmed.strip_prefix("# ") {
-                            RichText::new(h).strong().size(18.0).color(text)
+                            RichText::new(h).strong().size(17.0).color(text)
                         } else if let Some(h) = trimmed.strip_prefix("## ") {
-                            RichText::new(h).strong().size(16.0).color(text)
+                            RichText::new(h).strong().size(15.5).color(text)
                         } else if let Some(h) = trimmed.strip_prefix("### ") {
                             RichText::new(h).strong().color(text)
                         } else if let Some(b) = trimmed
@@ -569,12 +633,9 @@ fn body(
                     } else {
                         RichText::new(l).color(text)
                     };
-                    ui.add(egui::Label::new(rt.color(text.gamma_multiply(fade.max(0.2)))).extend());
-                }
-            });
-            if v.scroll > 0.0 {
-                v.scroll = (out.state.clamped_offset().y / line_h).max(0.0);
-            }
+                    ui.add(egui::Label::new(rt).extend());
+                }),
+            );
             if m.is_some() {
                 *more = ui
                     .button(if v.loading_more {
@@ -604,24 +665,23 @@ fn body(
                 }
             });
             note(ui);
-            let page = pages.get(v.page).map(String::as_str).unwrap_or("");
-            let page = if page.trim().is_empty() {
-                "(no text on this page - a picture, or a font this reader cannot map)"
-            } else {
-                page
-            };
-            scroll_to(
-                egui::ScrollArea::vertical()
-                    .id_salt(("afm-viewer-pdf", v.page))
-                    .auto_shrink([false, false]),
+            let page = v.page;
+            let empty = vec![
+                "(no text on this page - a picture, or a font this reader cannot map)".to_string(),
+            ];
+            let lines = pages
+                .get(page)
+                .filter(|l| l.iter().any(|x| !x.trim().is_empty()))
+                .unwrap_or(&empty);
+            rows(
+                ui,
                 v,
-            )
-            .show(ui, |ui| {
-                ui.add(
-                    egui::Label::new(RichText::new(page).color(text.gamma_multiply(fade.max(0.2))))
-                        .wrap(),
-                );
-            });
+                ("afm-viewer-pdf", page),
+                lines.len(),
+                Box::new(|ui, k| {
+                    ui.add(egui::Label::new(RichText::new(&lines[k]).color(text)).extend());
+                }),
+            );
         }
         (Body::Audio { wave }, _) => {
             details(ui, view, text, muted);
@@ -637,7 +697,7 @@ fn body(
                     let y1 = r.center().y - lo * r.height() * 0.48;
                     p.line_segment(
                         [Pos2::new(x, y0), Pos2::new(x, y1.max(y0 + 1.0))],
-                        (1.0, text.gamma_multiply(0.8 * fade)),
+                        (1.0, text.gamma_multiply(0.8)),
                     );
                 }
             }
@@ -650,14 +710,13 @@ fn body(
         (Body::Archive { entries }, _) => {
             details(ui, view, text, muted);
             note(ui);
-            scroll_to(
-                egui::ScrollArea::vertical()
-                    .id_salt("afm-viewer-archive")
-                    .auto_shrink([false, false]),
+            rows(
+                ui,
                 v,
-            )
-            .show_rows(ui, line_h, entries.len(), |ui, range| {
-                for (name, size, dir) in &entries[range] {
+                ("afm-viewer-archive", 0),
+                entries.len(),
+                Box::new(|ui, k| {
+                    let (name, size, dir) = &entries[k];
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(if *dir { "folder" } else { "     " })
@@ -669,8 +728,8 @@ fn body(
                             ui.label(RichText::new(crate::hw::human_bytes(*size)).color(muted));
                         }
                     });
-                }
-            });
+                }),
+            );
         }
         (Body::Sqlite { tables }, _) => {
             details(ui, view, text, muted);
@@ -679,64 +738,80 @@ fn body(
                 return;
             }
             let k = v.page.min(tables.len() - 1);
-            ui.horizontal_wrapped(|ui| {
-                for (i, t) in tables.iter().enumerate() {
-                    if ui.selectable_label(i == k, &t.name).clicked() {
-                        v.page = i;
-                    }
-                }
-                ui.label(RichText::new("(← →)").color(muted));
-            });
+            egui::ScrollArea::horizontal()
+                .id_salt("afm-viewer-tabs")
+                .max_height(26.0)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for (i, t) in tables.iter().enumerate() {
+                            if ui.selectable_label(i == k, &t.name).clicked() {
+                                v.page = i;
+                            }
+                        }
+                        ui.label(RichText::new("(← →)").color(muted));
+                    });
+                });
             let t = &tables[k];
-            ui.label(RichText::new(&t.sql).monospace().size(11.0).color(muted));
+            let sql: String = t.sql.chars().take(300).collect();
+            ui.label(RichText::new(sql).monospace().size(11.0).color(muted));
             if t.rows.is_empty() {
                 ui.label(
                     RichText::new("(no rows shown - empty, or a table without rowid)").color(muted),
                 );
             }
-            scroll_to(
-                egui::ScrollArea::both()
-                    .id_salt(("afm-viewer-sql", k))
-                    .auto_shrink([false, false]),
-                v,
-            )
-            .show(ui, |ui| {
-                egui::Grid::new(("afm-viewer-table", k))
-                    .striped(true)
-                    .show(ui, |ui| {
+            // the rows: each a line of cells of one width, only those in
+            // view laid out
+            let cell = |ui: &mut Ui, s: &str, strong: bool| {
+                let s: String = s.chars().take(32).collect();
+                let rt = RichText::new(s).monospace().size(11.5).color(text);
+                ui.add_sized(
+                    vec2(150.0, line_h),
+                    egui::Label::new(if strong { rt.strong() } else { rt }).truncate(),
+                );
+            };
+            egui::ScrollArea::horizontal()
+                .id_salt(("afm-viewer-sql-cols", k))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
                         for c in &t.columns {
-                            ui.label(RichText::new(c).strong().color(text));
-                        }
-                        ui.end_row();
-                        for row in &t.rows {
-                            for cell in row {
-                                let s: String = cell.chars().take(80).collect();
-                                ui.label(RichText::new(s).monospace().size(11.5).color(text));
-                            }
-                            ui.end_row();
+                            cell(ui, c, true);
                         }
                     });
-                if t.more {
-                    ui.label(
-                        RichText::new(format!("the first {} rows", viewer::sqlite::MAX_ROWS))
-                            .color(muted),
+                    rows(
+                        ui,
+                        v,
+                        ("afm-viewer-sql", k),
+                        t.rows.len(),
+                        Box::new(|ui, r| {
+                            ui.horizontal(|ui| {
+                                for c in &t.rows[r] {
+                                    cell(ui, c, false);
+                                }
+                            });
+                        }),
                     );
-                }
-            });
+                });
+            if t.more {
+                ui.label(
+                    RichText::new(format!("the first {} rows", viewer::sqlite::MAX_ROWS))
+                        .color(muted),
+                );
+            }
         }
         (Body::Hex(h), _) => {
             details(ui, view, text, muted);
-            scroll_to(
-                egui::ScrollArea::both()
-                    .id_salt("afm-viewer-hex")
-                    .auto_shrink([false, false]),
+            rows(
+                ui,
                 v,
-            )
-            .show(ui, |ui| {
-                ui.add(
-                    egui::Label::new(RichText::new(h).monospace().size(11.5).color(text)).extend(),
-                );
-            });
+                ("afm-viewer-hex", 0),
+                h.len(),
+                Box::new(|ui, k| {
+                    ui.add(
+                        egui::Label::new(RichText::new(&h[k]).monospace().size(11.5).color(text))
+                            .extend(),
+                    );
+                }),
+            );
         }
         (Body::Empty, _) => {
             details(ui, view, text, muted);

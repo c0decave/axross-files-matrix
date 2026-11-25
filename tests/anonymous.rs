@@ -5,6 +5,10 @@
 //! carry it - every panel and window opened, a building chosen, a system
 //! opened, the search tried - and neither the accessibility tree's text
 //! nor any text painted holds the word; nor does `--dump-city --anonymous`.
+//! The server's errors carry it too (a profile that needs a secret, one
+//! refused, one whose listing fails), the configured server command, the
+//! GPU's model, and a file's text in the viewer switched to anonymous
+//! (F9) while it is open.
 //! (One test a process: the mode is the program's.)
 
 mod support;
@@ -49,6 +53,11 @@ fn tree(s: &Scratch) -> std::path::PathBuf {
             .unwrap();
         }
     }
+    std::fs::write(
+        root.join(format!("{CANARY}-note.txt")),
+        format!("{CANARY} the text of a private note\n").repeat(20),
+    )
+    .unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
@@ -104,6 +113,12 @@ fn run(style: Style) {
     o.mcp = true;
     o.mcp_client = Some(client);
     o.anonymous = Some(style);
+    std::fs::create_dir_all(s.0.join("config")).unwrap();
+    std::fs::write(
+        s.0.join("config/settings.json"),
+        format!(r#"{{"hint_seen": true, "mcp": {{"command": ["/opt/{CANARY}/bin/axross", "--mcp-server"]}}}}"#),
+    )
+    .unwrap();
     let mut h = Harness::builder()
         .allow_missing_glyphs()
         .with_size(egui::vec2(1280.0, 800.0))
@@ -176,6 +191,32 @@ fn run(style: Style) {
     h.state_mut().teleport_open = true;
     h.run_steps(3);
     leaks(&h, "a system opened", &mut found);
+    // systems whose server answers with errors naming them (a secret
+    // needed, refused, a listing that fails): only the kind of trouble
+    for odd in ["locked", "broken", "erroring"] {
+        h.state_mut()
+            .teleport_system(&format!("{CANARY}-{odd}"), Vec::new());
+        for _ in 0..40 {
+            h.state_mut().pump(Duration::from_millis(5));
+            h.run_steps(1);
+        }
+        for (step, open) in [("teleport", 0), ("sources", 1), ("settings", 2)] {
+            {
+                let app = h.state_mut();
+                app.teleport_open = open == 0;
+                app.sources_open = open == 1;
+                app.settings_open = open == 2;
+            }
+            h.run_steps(3);
+            leaks(&h, &format!("{odd}: {step}"), &mut found);
+        }
+    }
+    {
+        let app = h.state_mut();
+        app.teleport_open = false;
+        app.sources_open = false;
+        app.settings_open = false;
+    }
     h.state_mut().run_search(CANARY);
     h.run_steps(3);
     leaks(&h, "the search", &mut found);
@@ -189,6 +230,42 @@ fn run(style: Style) {
     h.run_steps(3);
     let back = texts(&h).iter().any(|t| t.contains(CANARY));
     assert!(back, "the real names shown again");
+    // a file open in the viewer, then F9: the viewer closes, its text
+    // gone with it
+    let note = {
+        let app = h.state_mut();
+        let isl = &app.islands[i];
+        isl.tree
+            .nodes
+            .iter()
+            .position(|x| x.name.to_string_lossy().ends_with("note.txt"))
+            .expect("the note") as u32
+    };
+    h.state_mut().select(i, note);
+    h.run_steps(20);
+    h.state_mut().open_viewer();
+    let start = std::time::Instant::now();
+    while h
+        .state_mut()
+        .viewer
+        .as_ref()
+        .is_some_and(|v| v.view.is_none())
+        && start.elapsed() < Duration::from_secs(20)
+    {
+        h.run_steps(1);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.run_steps(3);
+    let shown = texts(&h)
+        .iter()
+        .any(|t| t.contains("the text of a private note"));
+    assert!(shown, "the note is shown in the viewer");
+    // (F9 works whatever has the keys - here the Open dialog left from
+    // above, which names the file: closed with it)
+    h.key_press(egui::Key::F9);
+    h.run_steps(3);
+    assert!(h.state_mut().viewer.is_none(), "the viewer closed by F9");
+    leaks(&h, "the viewer, then F9", &mut found);
     found.sort();
     found.dedup();
     assert!(

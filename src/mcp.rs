@@ -1051,9 +1051,16 @@ impl Client {
         struct ReadWire {
             content_b64: Text<MAX_LINE>,
             truncated: bool,
+            offset: Option<u64>,
         }
         let payload = self.call_payload(Tool::ReadFile, args, timeout, MAX_LINE)?;
         let v: ReadWire = serde_json::from_str(&payload).map_err(|e| format!("read_file: {e}"))?;
+        // (a server that ignores the offset - axross before 0.15.177 -
+        // hands out the file's start again: said, never shown as the
+        // part asked for)
+        if offset > 0 && v.offset != Some(offset) {
+            return Err("this axross reads files from their start only (it ignores an offset: older than 0.15.177) - update axross to read further".into());
+        }
         let b = v.content_b64.get().ok_or("read_file: no content")?;
         let mut bytes = b64_decode(b).ok_or("read_file: bad base64")?;
         bytes.truncate(max as usize);
