@@ -1028,6 +1028,38 @@ impl Client {
         }
     }
 
+    /// Up to `max` bytes of a file from `offset` on (`read_file` with an
+    /// offset: a big file read a window at a time) - and whether the file
+    /// goes on past them.
+    pub fn read_at(
+        &self,
+        backend: &str,
+        path: &PathArg,
+        offset: u64,
+        max: u32,
+        timeout: Duration,
+    ) -> Result<(Vec<u8>, bool), String> {
+        let mut args = path.args();
+        with_backend(&mut args, backend);
+        args["max_bytes"] = json!(max.max(1));
+        args["encoding"] = json!("base64");
+        if offset > 0 {
+            args["offset"] = json!(offset);
+        }
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct ReadWire {
+            content_b64: Text<MAX_LINE>,
+            truncated: bool,
+        }
+        let payload = self.call_payload(Tool::ReadFile, args, timeout, MAX_LINE)?;
+        let v: ReadWire = serde_json::from_str(&payload).map_err(|e| format!("read_file: {e}"))?;
+        let b = v.content_b64.get().ok_or("read_file: no content")?;
+        let mut bytes = b64_decode(b).ok_or("read_file: bad base64")?;
+        bytes.truncate(max as usize);
+        Ok((bytes, v.truncated))
+    }
+
     /// One path's details (`get_path_info`).
     pub fn stat(&self, backend: &str, path: &PathArg, timeout: Duration) -> Result<Stat, String> {
         #[derive(Default, Deserialize)]

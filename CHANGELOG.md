@@ -318,6 +318,21 @@ The first release: the MVP of the spec.
   read). Open is refused there and a hard guard refuses any write; a
   device is never opened by any preview anywhere (lstat before the open).
   macOS shows `/dev` only, Windows none.
+- **The viewer** (V, *View here*): the chosen file opened in the city - a
+  panel beside its building and a lit screen over it - read from the
+  disk or through axross's server (`read_file` with an offset, in
+  windows of 4 MB, off the window's thread, with progress and Cancel):
+  pictures, text, Markdown and code (a megabyte at a time), a PDF's pages
+  as text with its details, a sound's tags and length (a WAV's waveform),
+  a video's length and size, ZIP, TAR and gzipped TAR listings, SQLite
+  tables with their first rows, hex for the rest. The kind is decided by
+  the content, the same for local and remote (a test: every kind x local
+  and remote, misnamed files too); decoders bounded against bombs and
+  damaged files (a test cuts and flips them); sound and video are not
+  played and PDFs not drawn (no such parts in the program: axross's
+  viewers are offered). A new view at most twice a second, faded in (the
+  flash meter holds the window's picture, the panel included). Off in
+  anonymous mode; the demo's server serves made-up content of each kind.
 - **`--debug-lod`**: the level of detail's numbers over the view and once
   a second on stderr - districts and tiles changing form a second, boxes,
   the eye's height, the near plane and the depth, MSAA, whether the view
@@ -434,5 +449,12 @@ The first release: the MVP of the spec.
 - **A small window in brisk motion**: at 480 x 300 and 60 frames a second
   a boosted flight, the wheel and a Q turn make the picture flash by the
   meter itself (docs/FLASH_SAFETY.md, Not claimed).
+- **The viewer** shows no PDF page as drawn, plays no sound or video, and
+  decodes PNG and JPEG only (GIF, WebP, HEIC, TIFF are named and offered
+  to axross): the program carries no renderer, player or decoder for
+  them, and none was added. The flash guard measures the city, not the
+  viewer's panel: the panel cannot flash (still content, at most two new
+  views a second, faded in), which the flash meter checks on the whole
+  window's picture.
 - **Access by mode only**: ACLs (Linux, macOS) and Windows's access lists
   are not read; such a file is shown by its mode or read-only attribute.

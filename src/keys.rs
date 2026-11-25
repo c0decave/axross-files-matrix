@@ -135,6 +135,10 @@ pub const HELP: &[(&str, &str)] = &[
         "colours: by type / by access (whose, what you may, set-id)",
     ),
     (
+        "V",
+        "view the chosen file here: pictures, text, PDF pages, sounds, archives, SQLite (Esc closes; arrows scroll, Left/Right turn pages)",
+    ),
+    (
         "Esc",
         "let the mouse go, close the menu and windows, give a connect up, then clear the choice",
     ),
@@ -175,6 +179,7 @@ mod tests {
             Key::L,
             Key::B,
             Key::P,
+            Key::V,
             Key::Enter,
             Key::F9,
         ] {

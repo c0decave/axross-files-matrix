@@ -17,6 +17,9 @@ dirs = "7.0.0"
 eframe = "0.37.0"
 egui = "0.37"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+# (already in the lock through png: the viewer inflates PDF streams and
+# gzip archives with it, each to a bound - src/viewer.rs)
+miniz_oxide = "0.8.9"
 # (already in the lock through eframe: the benchmark's headless GPU)
 pollster = "1.0"
 # (already in the lock through rustls: the update's Ed25519 signature and

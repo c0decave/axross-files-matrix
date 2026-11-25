@@ -1,0 +1,330 @@
+//! The viewer in the window: a file of the chosen building opened beside
+//! it - local files read from the disk, the demo's (remote) ones through
+//! its MCP server - closed with Esc, off in anonymous mode, and no
+//! flashing picture however fast one file follows another (the composed
+//! picture, the panel included, held to the independent meter).
+//! AFM_SHOTS=DIR keeps the pictures.
+
+mod support;
+
+use axross_files_matrix::app::App;
+use axross_files_matrix::samples;
+use axross_files_matrix::viewer::{Body, ViewKind};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use std::time::{Duration, Instant};
+use support::{Scratch, options};
+
+fn files(s: &Scratch) -> std::path::PathBuf {
+    let root = s.0.join("things");
+    std::fs::create_dir_all(&root).unwrap();
+    let page = |k: usize| {
+        vec![
+            format!("Page {k}: the matrix reads files where they lie."),
+            "A second line of text on the page.".to_string(),
+        ]
+    };
+    for (name, bytes) in [
+        ("harbour.png", samples::png(480, 320, 4)),
+        ("notes.md", samples::markdown("Field notes")),
+        (
+            "report.pdf",
+            samples::pdf("Quarterly report", &[page(1), page(2), page(3)]),
+        ),
+        ("tone.wav", samples::wav(3.0)),
+        (
+            "catalogue.sqlite",
+            samples::sqlite(
+                "photos",
+                &[("beach.jpg", 3_200_000), ("hills.jpg", 2_900_000)],
+            ),
+        ),
+        (
+            "bundle.zip",
+            samples::zip(&[("a.txt", b"one"), ("b/c.txt", b"two")]),
+        ),
+    ] {
+        std::fs::write(root.join(name), bytes).unwrap();
+    }
+    root
+}
+
+fn node_of(h: &mut Harness<'static, App>, name: &str) -> (usize, u32) {
+    let app = h.state_mut();
+    for (i, isl) in app.islands.iter().enumerate() {
+        if let Some(n) = isl
+            .tree
+            .nodes
+            .iter()
+            .position(|n| n.name.to_string_lossy() == name)
+        {
+            return (i, n as u32);
+        }
+    }
+    panic!("no {name}")
+}
+
+/// Chooses `name`, opens it in the viewer, waits for its view.
+fn view(h: &mut Harness<'static, App>, name: &str) -> ViewKind {
+    let (i, n) = node_of(h, name);
+    h.state_mut().select(i, n);
+    // (one view every half second: the window's clock moves on)
+    for _ in 0..20 {
+        h.step();
+    }
+    h.state_mut().open_viewer();
+    let start = Instant::now();
+    loop {
+        h.state_mut().pump(Duration::from_millis(5));
+        h.step();
+        let app = h.state_mut();
+        if let Some(v) = &app.viewer
+            && let Some(r) = &v.view
+        {
+            return match r {
+                Ok(view) => view.kind,
+                Err(e) => panic!("{name}: {e}"),
+            };
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "{name} never came"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn local_files_open_in_the_city_and_close_with_esc() {
+    let s = Scratch::new("viewer-local");
+    let root = files(&s);
+    let mut o = options(&s);
+    o.paths = vec![root];
+    let mut h = Harness::builder()
+        .allow_missing_glyphs()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_max_steps(16)
+        .build_eframe(move |cc| App::new(cc, o));
+    assert!(h.state_mut().settle(Duration::from_secs(60)));
+    for (name, kind, says) in [
+        ("harbour.png", ViewKind::Image, "480 x 320"),
+        ("notes.md", ViewKind::Markdown, "Field notes"),
+        ("report.pdf", ViewKind::Pdf, "page 1 of 3"),
+        ("tone.wav", ViewKind::Audio, "0:03.0"),
+        ("catalogue.sqlite", ViewKind::Sqlite, "beach.jpg"),
+        ("bundle.zip", ViewKind::Archive, "b/c.txt"),
+    ] {
+        assert_eq!(view(&mut h, name), kind, "{name}");
+        h.run_steps(3);
+        assert!(
+            h.query_all_by_label_contains(says).next().is_some(),
+            "{name}: no {says:?} in the panel"
+        );
+    }
+    // the PDF's pages turn with the arrow keys
+    view(&mut h, "report.pdf");
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(2);
+    assert!(
+        h.query_all_by_label_contains("page 2 of 3")
+            .next()
+            .is_some()
+    );
+    let pages = match &h.state_mut().viewer.as_ref().unwrap().view {
+        Some(Ok(v)) => match &v.body {
+            Body::Pdf { pages } => pages.clone(),
+            _ => panic!(),
+        },
+        _ => panic!(),
+    };
+    assert!(pages[1].contains("Page 2"));
+    // Esc closes it (before anything else)
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(h.state_mut().viewer.is_none());
+    // a folder is no file
+    let (i, _) = node_of(&mut h, "harbour.png");
+    h.state_mut().select(i, 0);
+    h.run_steps(20);
+    h.state_mut().open_viewer();
+    assert!(h.state_mut().viewer.is_none());
+    // anonymous mode: off
+    let (i, n) = node_of(&mut h, "notes.md");
+    h.state_mut().select(i, n);
+    h.state_mut().set_anonymous(true);
+    h.run_steps(20);
+    h.state_mut().open_viewer();
+    assert!(h.state_mut().viewer.is_none());
+    h.state_mut().set_anonymous(false);
+}
+
+#[test]
+fn the_demo_s_remote_files_open_through_its_server() {
+    let s = Scratch::new("viewer-demo");
+    let mut o = options(&s);
+    o.demo = true;
+    o.demo_scale = 0.1;
+    let mut h = Harness::builder()
+        .allow_missing_glyphs()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_max_steps(16)
+        .build_eframe(move |cc| App::new(cc, o));
+    assert!(h.state_mut().settle(Duration::from_secs(60)));
+    h.state_mut().tour = None;
+    // a photo and a document of the demo's home folder: made up, read
+    // through the demo's MCP server as a remote file is
+    let pick = |h: &mut Harness<'static, App>, ext: &str| -> String {
+        let app = h.state_mut();
+        let isl = app
+            .islands
+            .iter()
+            .find(|i| i.title.starts_with("/home/alex"))
+            .unwrap();
+        isl.tree
+            .nodes
+            .iter()
+            .find(|n| n.name.to_string_lossy().ends_with(ext))
+            .map(|n| n.name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| panic!("no {ext}"))
+    };
+    let jpg = pick(&mut h, ".jpg");
+    assert_eq!(view(&mut h, &jpg), ViewKind::Image);
+    h.run_steps(2);
+    assert!(
+        h.query_all_by_label_contains("the demo (made up)")
+            .next()
+            .is_some()
+    );
+    let md = pick(&mut h, ".md");
+    assert_eq!(view(&mut h, &md), ViewKind::Markdown);
+}
+
+/// The pictures of the viewer (AFM_SHOTS=DIR): an image, a text, a PDF
+/// and a sound, local - and remote (the demo's server).
+#[test]
+fn pictures_of_the_viewer() {
+    if std::env::var_os("AFM_SHOTS").is_none() || !support::gpu_available() {
+        eprintln!("SKIPPED: AFM_SHOTS=DIR (and a GPU) takes the pictures");
+        return;
+    }
+    let s = Scratch::new("viewer-pictures");
+    std::fs::create_dir_all(s.0.join("config")).unwrap();
+    std::fs::write(s.0.join("config/settings.json"), br#"{"hint_seen": true}"#).unwrap();
+    let root = files(&s);
+    let mut o = options(&s);
+    o.paths = vec![root];
+    let mut h = support::harness(o, egui::vec2(1280.0, 800.0));
+    support::settle(&mut h);
+    for (name, shot) in [
+        ("harbour.png", "viewer-local-image"),
+        ("notes.md", "viewer-local-markdown"),
+        ("report.pdf", "viewer-local-pdf"),
+        ("tone.wav", "viewer-local-sound"),
+        ("catalogue.sqlite", "viewer-local-sqlite"),
+    ] {
+        let (i, n) = node_of(&mut h, name);
+        h.state_mut().fly_to(i, n);
+        for _ in 0..90 {
+            h.step();
+        }
+        view(&mut h, name);
+        h.run_steps(12);
+        support::shot(&mut h, shot);
+    }
+    drop(h);
+    let s2 = Scratch::new("viewer-pictures-demo");
+    std::fs::create_dir_all(s2.0.join("config")).unwrap();
+    std::fs::write(s2.0.join("config/settings.json"), br#"{"hint_seen": true}"#).unwrap();
+    let mut o = options(&s2);
+    o.demo = true;
+    o.demo_scale = 0.1;
+    let mut h = support::harness(o, egui::vec2(1280.0, 800.0));
+    support::settle(&mut h);
+    h.state_mut().tour = None;
+    for (ext, shot) in [
+        (".jpg", "viewer-remote-image"),
+        (".pdf", "viewer-remote-pdf"),
+        (".md", "viewer-remote-text"),
+        (".mp3", "viewer-remote-sound"),
+        (".flac", "viewer-remote-sound"),
+    ] {
+        let name = {
+            let app = h.state_mut();
+            app.islands
+                .iter()
+                .flat_map(|i| i.tree.nodes.iter())
+                .find(|n| n.name.to_string_lossy().ends_with(ext))
+                .map(|n| n.name.to_string_lossy().into_owned())
+        };
+        let Some(name) = name else { continue };
+        let (i, n) = node_of(&mut h, &name);
+        h.state_mut().fly_to(i, n);
+        for _ in 0..90 {
+            h.step();
+        }
+        view(&mut h, &name);
+        h.run_steps(12);
+        support::shot(&mut h, shot);
+    }
+}
+
+/// Pictures black and white opened one after another as fast as the keys
+/// go: the viewer shows a new one at most twice a second, fading it in -
+/// the composed picture (the panel included) is held to the meter.
+#[test]
+fn opening_pictures_fast_is_no_flashing() {
+    if !support::gpu_available() {
+        return;
+    }
+    let s = Scratch::new("viewer-flash");
+    std::fs::create_dir_all(s.0.join("config")).unwrap();
+    std::fs::write(s.0.join("config/settings.json"), br#"{"hint_seen": true}"#).unwrap();
+    let root = s.0.join("bw");
+    std::fs::create_dir_all(&root).unwrap();
+    for k in 0..12 {
+        let v = if k % 2 == 0 { 255u8 } else { 0 };
+        let img = image::RgbImage::from_pixel(400, 400, image::Rgb([v, v, v]));
+        let mut b = Vec::new();
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut std::io::Cursor::new(&mut b), image::ImageFormat::Png)
+            .unwrap();
+        std::fs::write(root.join(format!("frame{k:02}.png")), b).unwrap();
+    }
+    let mut o = options(&s);
+    o.paths = vec![root];
+    o.flash_guard = false;
+    let fps = 30.0;
+    o.step = Some(1.0 / fps);
+    let size = egui::vec2(640.0, 400.0);
+    let mut h = support::harness(o, size);
+    support::settle(&mut h);
+    let mut meter = support::m11::M11::new(size.x as usize, size.y as usize, fps);
+    for k in 0..(4.0 * fps) as usize {
+        // a new picture asked for ten times a second (each read in time
+        // to be shown at once, were it shown at once)
+        if k % 3 == 0 {
+            let (i, n) = node_of(&mut h, &format!("frame{:02}.png", (k / 3) % 12));
+            h.state_mut().select(i, n);
+            h.state_mut().open_viewer();
+        }
+        let wait = Instant::now();
+        while h
+            .state_mut()
+            .viewer
+            .as_ref()
+            .is_some_and(|v| v.view.is_none())
+            && wait.elapsed() < Duration::from_millis(300)
+        {
+            h.state_mut().pump(Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        h.state_mut().pump(Duration::from_millis(5));
+        h.step();
+        let img = h.render().expect("rendered");
+        meter.push_rgba(&img);
+    }
+    let r = meter.reading();
+    eprintln!("pictures opened every frame: meter {r:?}");
+    assert!(!r.fails(), "{r:?}");
+}

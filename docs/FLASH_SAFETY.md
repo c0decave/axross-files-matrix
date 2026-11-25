@@ -28,6 +28,17 @@ flash, and what is not claimed:
   rest. The view's motion is eased in and out over a quarter and a half
   second, so the calming itself never flickers. Flights end away from the
   towers and ease in and out; the orbit's zoom stops over a roof.
+- **Changes of look blended.** The heights (skyline, logarithmic, true
+  size) and the colours (by type, by access) change over 1.2 s, heights
+  and colours blended - never a jump of the whole picture.
+- **The viewer shows still content.** Pictures, text, a PDF's pages,
+  tables: nothing in it moves (no video, no animated picture is played).
+  A new file is shown at most twice a second and fades in over 0.3 s, so
+  opening black and white pictures one after another as fast as the keys
+  go stays within the rule: a test does so ten times a second and holds
+  the whole window's picture - the panel included, which the guard does
+  not measure - to the meter (3 transitions in a second; 10 without the
+  limit).
 - **Reduce motion** (Settings) stops the rain, the code on the towers and
   the warp, and slows the flights.
 

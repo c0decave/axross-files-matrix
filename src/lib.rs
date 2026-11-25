@@ -21,12 +21,16 @@ pub mod keys;
 pub mod layout;
 pub mod math;
 pub mod mcp;
+#[doc(hidden)]
+pub mod memserve;
 pub mod mounts;
 pub mod offload;
 pub mod open;
 pub mod pick;
 pub mod preview;
 pub mod render;
+#[doc(hidden)]
+pub mod samples;
 pub mod search;
 pub mod settings;
 pub mod systems;
@@ -38,6 +42,7 @@ pub mod tree;
 pub mod treemap;
 pub mod update;
 pub mod update_ui;
+pub mod viewer;
 pub mod walk;
 pub mod wire;
 pub mod world;

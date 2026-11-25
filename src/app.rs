@@ -31,6 +31,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod viewer_ui;
+pub use viewer_ui::ViewerUi;
+
 /// How the program was started.
 #[derive(Clone, Debug)]
 pub struct StartOptions {
@@ -186,6 +189,10 @@ enum Bg {
     Systems(Result<mcp::Systems, String>),
     /// Fonts for the scripts egui's own do not draw (found on a thread).
     Fonts(Vec<(String, Vec<u8>)>),
+    /// The viewer's file, read (its opening's number).
+    Viewer(u64, Box<Result<crate::viewer::View, String>>),
+    /// A text's next window for the viewer.
+    ViewerMore(u64, Result<(Vec<String>, Option<u64>), String>),
 }
 
 /// A row of the Teleport menu's systems.
@@ -921,6 +928,12 @@ pub struct App {
     morphing: bool,
     /// `--debug-lod`'s counts.
     lod_debug: LodDebug,
+    /// The viewer (a file opened in the city), its openings counted, when
+    /// the last one was, one waiting for its turn (SWAP_GAP).
+    pub viewer: Option<ViewerUi>,
+    viewer_seq: u64,
+    viewer_last: f32,
+    viewer_pending: Option<(usize, NodeId)>,
     /// Ctrl held alone since (the window's clock), and whether another key
     /// went with it while held.
     ctrl_since: Option<f32>,
@@ -1150,6 +1163,10 @@ impl App {
             budget_collapse: 0.0,
             morphing: false,
             lod_debug: LodDebug::default(),
+            viewer: None,
+            viewer_seq: 0,
+            viewer_last: -10.0,
+            viewer_pending: None,
             ctrl_since: None,
             ctrl_used: false,
             tour: None,
@@ -2738,6 +2755,15 @@ impl App {
                 self.start_walk(i, &[]);
             }
         }
+        // a view that waited for its turn (one every half second)
+        if let Some((i, n)) = self.viewer_pending
+            && self.time() - self.viewer_last >= viewer_ui::SWAP_GAP
+        {
+            self.viewer_pending = None;
+            if self.selected == Some((i, n)) {
+                self.open_viewer();
+            }
+        }
         // a change of look under way: a step further
         let mut morphing = false;
         for isl in &mut self.islands {
@@ -2904,6 +2930,8 @@ impl App {
                 }
                 Bg::OpenChecked(check) => self.open_checked(*check),
                 Bg::OpenRechecked(path, same) => self.open_rechecked(path, same),
+                Bg::Viewer(seq, r) => self.viewer_got(seq, *r),
+                Bg::ViewerMore(seq, r) => self.viewer_more(seq, r),
             }
         }
         lap.push(("sampler", start.elapsed()));
@@ -4134,6 +4162,9 @@ impl App {
                     budget,
                     &mut self.frame_set,
                 );
+                if let Some(screen) = self.viewer_screen() {
+                    self.frame_set.opaque.push(screen);
+                }
                 if self.opts.debug_lod {
                     self.lod_debug.changes += self.frame_set.form_changes;
                     self.lod_debug.selects += 1;
@@ -4247,7 +4278,8 @@ impl App {
         let mut input = Input::default();
         // (typing in a field: no flight; a button with the keyboard's
         // focus - Tab - takes nothing from it)
-        let typing = ui.ctx().text_edit_focused() || self.modal_open();
+        // (the viewer open: the keys are its own - the mouse still flies)
+        let typing = ui.ctx().text_edit_focused() || self.modal_open() || self.viewer.is_some();
         // (the arrow keys are the Teleport menu's while it is open)
         let arrows = !self.teleport_open;
         // (Ctrl held alone moves down - from a sixth of a second on, and
@@ -4348,6 +4380,7 @@ impl App {
             ctx.memory_mut(|m| m.surrender_focus(id));
             return;
         }
+        self.viewer_keys(ctx);
         let (pressed, mods) = ctx.input(|i| {
             let keys = [
                 Key::F,
@@ -4365,6 +4398,7 @@ impl App {
                 Key::L,
                 Key::B,
                 Key::P,
+                Key::V,
                 Key::Enter,
                 Key::Num1,
                 Key::Num2,
@@ -4412,6 +4446,13 @@ impl App {
                 Key::Enter if widget_focus.is_some() => {}
                 Key::N | Key::Enter => self.next_hit(mods.shift),
                 Key::L => self.legend_open = !self.legend_open,
+                Key::V => {
+                    if self.viewer.is_some() {
+                        self.close_viewer();
+                    } else {
+                        self.open_viewer();
+                    }
+                }
                 Key::B if mods.shift => {
                     let on = !self.settings.size_over_city;
                     self.set_size_over_city(on);
@@ -4436,6 +4477,9 @@ impl App {
                 Key::Escape => {
                     if self.captured {
                         self.set_capture(ctx, false);
+                    } else if self.viewer.is_some() {
+                        // (the viewer closes first)
+                        self.close_viewer();
                     } else if self.teleport_open {
                         // (the menu closes first)
                         self.teleport_open = false;
@@ -5261,6 +5305,7 @@ impl App {
         if self.opts.debug_lod {
             self.lod_overlay(ui, rect);
         }
+        self.viewer_panel(ui, rect, aspect);
         if self.legend_open
             && let Some(act) = self.legend(ui, rect)
         {
@@ -5348,6 +5393,8 @@ impl App {
             || self.queued_target.is_some()
             || veiling
             || self.morphing
+            || self.viewer.as_ref().is_some_and(|v| v.view.is_none())
+            || self.viewer_pending.is_some()
             || self.search.as_ref().is_some_and(|s| !s.done);
         let s = &self.settings;
         match repaint_policy(
@@ -6655,7 +6702,22 @@ impl App {
         let mut fly = false;
         let mut frame = false;
         let mut open_how: Option<OpenHow> = None;
+        let mut view = false;
+        let can_view = n.kind != Kind::Dir
+            && !crate::anon::on()
+            && matches!(
+                isl.source,
+                IslandSource::Local { .. } | IslandSource::Mcp { .. } | IslandSource::Demo { .. }
+            );
         ui.horizontal_wrapped(|ui| {
+            if can_view
+                && ui
+                    .button("View here")
+                    .on_hover_text("Open it in the city (V): pictures, text, PDF pages, sounds' tags and waveforms, archives, SQLite tables - read from where it lies")
+                    .clicked()
+            {
+                view = true;
+            }
             fly = ui.button("Fly here").clicked();
             frame = ui
                 .button("Frame island")
@@ -6694,6 +6756,9 @@ impl App {
                 ui.ctx().copy_text(text);
             }
         });
+        if view {
+            self.open_viewer();
+        }
         if fly {
             self.fly_to(i, node);
         }

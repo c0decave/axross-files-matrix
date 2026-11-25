@@ -229,6 +229,7 @@ it found stays) and read again (*walk again*).
 | L | the colour legend |
 | B | heights: skyline / logarithmic / true size (Shift+B: one scale for the whole city) |
 | P | colours: by type / by access (whose, what you may, set-id) |
+| V | view the chosen file here: pictures, text, PDF pages, sounds, archives, SQLite (Esc closes; arrows scroll, Left/Right turn pages) |
 | H / F1 | help |
 | F9 | anonymous mode: every name made up or hidden (also `--anonymous[=hide\|replace]`, the bar's badge, Settings) |
 
@@ -376,6 +377,45 @@ Open is refused for all three, and nothing is ever written there (a hard
 guard, whatever a write mode to come allows). macOS shows `/dev` (it has
 no `/proc` or `/sys`); Windows none - nothing is made up. Anonymous mode
 covers process names (and the preview, with its command lines, is off).
+
+### The viewer
+
+**V** (or *View here* in the inspector) opens the chosen file in the
+city: a panel beside its building, tied to it by a line, a lit screen
+over the building. It reads the file where it lies - from the disk, or
+from any backend of axross's server (`read_file` in windows of at most
+4 MB, off the window's thread, with its progress and a Cancel; a server
+that does not answer is said after 30 s). What it is is decided by its
+content (its first bytes), not its name - the same way for a local and a
+remote file:
+
+- **pictures** (PNG, JPEG; others are named and offered to axross), at
+  most 32 MB, their size read before anything is decoded;
+- **text, Markdown and code**, a megabyte at a time ("read the next
+  megabyte"), long lines cut, control characters shown as escapes;
+- **PDF**: the text of its pages, page by page (← →), with its title and
+  author - no renderer is among this program's parts, so the pages as
+  drawn are axross's ("Open in axross");
+- **sound** (WAV, MP3, FLAC, Ogg): its length, format, tags and, for a
+  WAV, its waveform - not played (no sound output among its parts:
+  axross's player plays it);
+- **video** (MP4, Matroska, AVI): its length and picture size - not
+  played either;
+- **archives**: a ZIP's, a TAR's and a gzipped TAR's entries (others named);
+- **SQLite**: its tables (← →), their columns and first 200 rows, read
+  page by page from the file's own format;
+- **the rest** as hex.
+
+Esc closes it, the arrows and Page Up/Down scroll, Left and Right turn a
+PDF's pages and a database's tables; *Open in axross* opens the file in
+axross's own viewer (its image viewer, Markdown viewer, SQLite browser,
+media player). Every decoder takes the bytes as untrusted (sizes checked
+before anything is allocated, a compressed stream stopped at 64 MB,
+every loop bounded); nothing is ever run, nothing written. A new file is
+shown at most twice a second and fades in: opening pictures one after
+another as fast as the keys go is no flashing picture (a test holds the
+whole window's picture, the panel included, to the flash meter).
+Anonymous mode turns it off; the demo's files show made-up content.
 
 ### Names in every script
 

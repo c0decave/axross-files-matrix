@@ -278,11 +278,20 @@ impl Server {
             }
             "read_file" => {
                 let path = args["path"].as_str().unwrap_or("");
-                let text = sample_text(path);
+                let bytes = sample_bytes(path);
                 use base64_lite::encode;
-                wrap(
-                    json!({"content_b64": encode(text.as_bytes()), "size": text.len(), "truncated": false}),
-                )
+                // (a window of it: an offset and a limit, as axross's)
+                let offset = args["offset"].as_u64().unwrap_or(0) as usize;
+                let max = args["max_bytes"].as_u64().unwrap_or(4 << 20) as usize;
+                let a = offset.min(bytes.len());
+                let b = a.saturating_add(max.min(4 << 20)).min(bytes.len());
+                let truncated = b < bytes.len();
+                let mut v = json!({"content_b64": encode(&bytes[a..b]), "size": b - a, "truncated": truncated});
+                if offset > 0 || truncated {
+                    v["offset"] = json!(a);
+                    v["next_offset"] = json!(b);
+                }
+                wrap(v)
             }
             "get_path_info" => wrap(json!({"size": 0})),
             _ => error("unknown tool"),
@@ -298,6 +307,54 @@ impl Server {
             json!({"backend": backend, "profile": s.name, "protocol": s.protocol,
                     "class": "Demo", "production": false, "writable": false, "reused": false}),
         )
+    }
+}
+
+/// What a demo file holds, by its kind: a picture for a photo, a tone for
+/// a song, pages for a PDF, a table for a database - made up, and said so.
+pub fn sample_bytes(path: &str) -> Vec<u8> {
+    use crate::samples;
+    let seed = crate::math::hash32(path.as_bytes());
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "png" | "heic" | "webp" | "gif" => samples::png(480, 320, seed),
+        "jpg" | "jpeg" | "raw" | "cr2" | "nef" => samples::jpeg(480, 320, seed),
+        "wav" | "flac" | "mp3" | "ogg" | "m4a" | "aac" | "opus" => samples::wav(4.0),
+        "mp4" | "mkv" | "mov" | "avi" | "webm" | "m4v" => {
+            samples::mp4(60 + seed % 3000, 1920, 1080)
+        }
+        "pdf" => samples::pdf(
+            name,
+            &[
+                vec![
+                    name.to_string(),
+                    "A page of the demo town's made-up PDF.".into(),
+                    "Nothing here was read from a disk.".into(),
+                ],
+                vec!["The second page.".into()],
+            ],
+        ),
+        "md" | "markdown" => format!(
+            "# {name}\n\n{}\n## In the demo\n\n- made up from a seed\n- the same town each time\n",
+            sample_text(path)
+        )
+        .into_bytes(),
+        "zip" => samples::zip(&[("readme.txt", b"made up"), ("data/one.csv", b"a,b\n1,2\n")]),
+        "tar" => samples::tar(&[("readme.txt", b"made up")]),
+        "gz" | "tgz" => samples::gzip(&samples::tar(&[("readme.txt", b"made up")])),
+        "sqlite" | "db" | "sqlite3" => samples::sqlite(
+            "photos",
+            &[
+                ("beach.jpg", 3_200_000),
+                ("hills.jpg", 2_900_000),
+                ("city.jpg", 4_100_000),
+            ],
+        ),
+        _ => sample_text(path).into_bytes(),
     }
 }
 
