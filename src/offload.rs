@@ -22,6 +22,10 @@ pub struct Gpu {
     pub driver: String,
     /// It draws the boot screen (the integrated one, on a laptop).
     pub boot_vga: bool,
+    /// Its own memory, where the driver tells it (amdgpu's
+    /// `mem_info_vram_total`): an APU's is a small carve-out of the
+    /// system's, a discrete card's its own gigabytes.
+    pub vram: Option<u64>,
 }
 
 impl Gpu {
@@ -81,11 +85,13 @@ pub fn system_at(root: &Path) -> System {
                 .and_then(|p| p.file_name().map(|f| f.to_string_lossy().into_owned()))
                 .unwrap_or_default();
             let boot_vga = read("boot_vga").trim() == "1";
+            let vram = read("mem_info_vram_total").trim().parse::<u64>().ok();
             if vendor != 0 {
                 gpus.push(Gpu {
                     vendor,
                     driver,
                     boot_vga,
+                    vram,
                 });
             }
         }
@@ -157,7 +163,13 @@ pub fn decide(sys: &System, dedicated: bool, env: &dyn Fn(&str) -> Option<String
         return Decision::default();
     };
     let igpu = boot;
-    let boot_integrated = boot.vendor == 0x8086 || (boot.vendor == 0x1002 && dgpu.vendor == 0x10de);
+    // (an AMD APU beside an AMD card - both amdgpu - is told by its memory:
+    // a carve-out smaller than the card's own)
+    let amd_apu = boot.vendor == 0x1002
+        && dgpu.vendor == 0x1002
+        && matches!((boot.vram, dgpu.vram), (Some(a), Some(b)) if a < b);
+    let boot_integrated =
+        boot.vendor == 0x8086 || (boot.vendor == 0x1002 && dgpu.vendor == 0x10de) || amd_apu;
     if !boot_integrated {
         return Decision {
             set: Vec::new(),
@@ -258,7 +270,61 @@ mod tests {
             vendor,
             driver: driver.into(),
             boot_vga: boot,
+            vram: None,
         }
+    }
+
+    #[test]
+    fn an_amd_laptop_with_an_amd_card_asks_for_the_card() {
+        // a Ryzen APU (512 MB carved out) draws the screen, a Radeon RX
+        // (8 GB) sleeps: DRI_PRIME, as for any Mesa card
+        let none = |_: &str| None;
+        let apu = Gpu {
+            vram: Some(512 << 20),
+            ..gpu(0x1002, "amdgpu", true)
+        };
+        let card = Gpu {
+            vram: Some(8 << 30),
+            ..gpu(0x1002, "amdgpu", false)
+        };
+        let sys = System {
+            gpus: vec![apu.clone(), card.clone()],
+            ..System::default()
+        };
+        let d = decide(&sys, true, &none);
+        assert_eq!(
+            d.set,
+            vec![(MARK, "1".to_string()), ("DRI_PRIME", "1".to_string())],
+            "{:?}",
+            d.note
+        );
+        // a desktop: the big card draws the screen, a small one beside it
+        let sys = System {
+            gpus: vec![
+                Gpu {
+                    boot_vga: false,
+                    ..apu
+                },
+                Gpu {
+                    boot_vga: true,
+                    ..card
+                },
+            ],
+            ..System::default()
+        };
+        assert!(decide(&sys, true, &none).set.is_empty());
+        // (the memory read from /sys)
+        let dir = crate::testdir::Scratch::new("offload-amd");
+        for (card, vram, boot) in [("card0", "536870912", "1"), ("card1", "8589934592", "0")] {
+            let dev = dir.path().join("sys/class/drm").join(card).join("device");
+            std::fs::create_dir_all(&dev).unwrap();
+            std::fs::write(dev.join("vendor"), "0x1002\n").unwrap();
+            std::fs::write(dev.join("boot_vga"), format!("{boot}\n")).unwrap();
+            std::fs::write(dev.join("mem_info_vram_total"), format!("{vram}\n")).unwrap();
+        }
+        let sys = system_at(dir.path());
+        assert_eq!(sys.gpus[0].vram, Some(512 << 20));
+        assert!(!decide(&sys, true, &none).set.is_empty());
     }
 
     #[test]

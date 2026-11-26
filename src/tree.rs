@@ -264,6 +264,14 @@ impl Perm {
     pub fn owner(self) -> Owner {
         Owner::from_u8(self.owner)
     }
+    /// The same on a file system mounted read-only: whatever the mode
+    /// says, nobody writes there.
+    pub fn on_read_only(mut self) -> Perm {
+        if self.known() {
+            self.may &= !Perm::WRITE;
+        }
+        self
+    }
     pub fn known(self) -> bool {
         self.may & Perm::KNOWN != 0
     }

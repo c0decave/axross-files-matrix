@@ -322,7 +322,7 @@ impl Updater {
                 ),
                 Err(e) => format!(
                     "{why}; the old program could not be put back ({e}): it is {}",
-                    installed.previous.display()
+                    crate::anon::path(installed.previous.as_os_str())
                 ),
             });
             let _ = tx.send(Done::Restarted(result));
@@ -412,7 +412,7 @@ impl Updater {
                     self.notice = Some(format!(
                         "axross-files-matrix {version} is checked and kept as {}: this program's \
                          folder cannot be written - put it in place by hand",
-                        path.display()
+                        crate::anon::path(path.as_os_str())
                     ));
                 }
                 Stage::Saved(path, version)
@@ -604,7 +604,7 @@ impl Updater {
                         .file_name()
                         .unwrap_or_default()
                         .to_string_lossy(),
-                    installed.path.display()
+                    crate::anon::path(installed.path.as_os_str())
                 ));
                 if ui.button("Restart now").clicked() {
                     self.restart(ui.ctx(), installed.clone());
@@ -620,7 +620,7 @@ impl Updater {
                 ui.label(format!(
                     "axross-files-matrix {version} is checked, but this program's folder cannot be \
                      written. The new program is {}: put it in place of this one.",
-                    path.display()
+                    crate::anon::path(path.as_os_str())
                 ));
             }
         }
@@ -651,4 +651,19 @@ fn mode_choice(ui: &mut Ui, mode: &mut UpdateMode) -> bool {
         }
     }
     changed
+}
+
+#[cfg(test)]
+mod anonymous_tests {
+    /// Every path the update window or its notices show (where the
+    /// program is installed, where the old one or a new one is kept)
+    /// goes through anonymous mode's path (it may name a home folder):
+    /// none is shown by its `display()`.
+    #[test]
+    fn no_path_is_shown_but_through_anonymous_mode() {
+        let src = include_str!("update_ui.rs");
+        let code = &src[..src.find("#[cfg(test)]").unwrap_or(src.len())];
+        assert!(!code.contains(".display()"), "a path shown as it is");
+        assert!(code.matches("crate::anon::path(").count() >= 4);
+    }
 }

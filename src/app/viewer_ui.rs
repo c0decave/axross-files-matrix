@@ -35,9 +35,9 @@ pub struct ViewerUi {
     pub scroll: f32,
     /// A text's next window being read.
     pub loading_more: bool,
-    /// Where the panel and the building were drawn last (the screen's
-    /// points): never one over the other where there is room.
-    pub drawn: Option<(Rect, Option<Rect>)>,
+    /// Where the panel, the building and the legend were drawn last (the
+    /// screen's points): never one over another where there is room.
+    pub drawn: Option<(Rect, Option<Rect>, Option<Rect>)>,
 }
 
 impl App {
@@ -67,6 +67,12 @@ impl App {
         let Some(n) = isl.tree.get(node) else { return };
         if n.kind == Kind::Dir {
             self.toast("The viewer opens files; a folder is a district (fly in)".into());
+            return;
+        }
+        // (what the access view says you may not read is not shown - in the
+        // demo's made-up town as on a disk)
+        if n.perm.known() && !n.perm.can(crate::tree::Perm::READ) {
+            self.toast("You may not read this file (the access view: no access)".into());
             return;
         }
         let name = n.name.to_string_lossy().into_owned();
@@ -185,6 +191,25 @@ impl App {
             return;
         }
         let now = self.time();
+        // (a file of the demo's town: its size there, and the made-up
+        // content's - a picture of 1.1 MiB in the town is a sample of a few
+        // KiB, said so)
+        let mut r = r;
+        if let (Ok(view), Some(v)) = (r.as_mut(), self.viewer.as_ref().filter(|v| v.seq == seq))
+            && let Some(isl) = self.islands.iter().find(|i| i.id == v.island)
+            && matches!(isl.source, IslandSource::Demo { .. })
+            && let Some(n) = isl.tree.get(v.node)
+        {
+            for (k, val) in view.info.iter_mut() {
+                if k == "size" {
+                    *val = format!(
+                        "{} in the town · its made-up content {}",
+                        crate::hw::human_bytes(n.size),
+                        val
+                    );
+                }
+            }
+        }
         if let Some(v) = self.viewer.as_mut().filter(|v| v.seq == seq) {
             v.view = Some(r);
             v.shown_at = now;
@@ -394,10 +419,22 @@ impl App {
         } else {
             rect.right() - w - 12.0
         };
-        let panel = Rect::from_min_size(
+        let mut panel = Rect::from_min_size(
             Pos2::new(x, rect.top() + 12.0 + (rect.height() - h - 24.0) * 0.5),
             vec2(w, h),
         );
+        // (never over the legend: on its side, the panel ends above it)
+        if let Some(l) = self.legend_rect(rect)
+            && panel.intersects(l)
+        {
+            let bottom = (l.top() - 8.0).max(panel.top() + 200.0);
+            panel.max.y = bottom.min(panel.max.y);
+            if panel.intersects(l) {
+                // (too little room above it: up to the top instead)
+                panel = panel.translate(vec2(0.0, rect.top() + 12.0 - panel.top()));
+                panel.max.y = panel.max.y.min(l.top() - 8.0).max(panel.top() + 160.0);
+            }
+        }
         if let Some(a) = anchor
             && rect.contains(a)
         {
@@ -415,7 +452,7 @@ impl App {
         }
         let now = self.time();
         let fade = ((now - v.shown_at) / FADE).clamp(0.0, 1.0);
-        let drawn = Some((panel, shape));
+        let drawn = Some((panel, shape, self.legend_rect(rect)));
         let mut close = false;
         let mut axross = false;
         let mut more = false;
@@ -460,7 +497,7 @@ impl App {
                                 Some(Err(_)) => "could not be read",
                                 None => "reading",
                             };
-                            ui.label(RichText::new(&v.name).monospace().strong().color(strong));
+                            ui.label(RichText::new(cut(&v.name, 80)).monospace().strong().color(strong));
                             ui.label(RichText::new(format!("· {kind}")).color(muted));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 close = ui.button("Close (Esc)").clicked();
@@ -523,6 +560,19 @@ impl App {
     }
 }
 
+/// Text that came from a file, as laid out: at most `max` characters
+/// (a backstop over every reader's own cut - a row of a quarter of a
+/// million glyphs once made a vertex buffer past the GPU's limit).
+fn cut(s: &str, max: usize) -> std::borrow::Cow<'_, str> {
+    match s.char_indices().nth(max) {
+        Some((at, _)) => format!("{}…", &s[..at]).into(),
+        None => s.into(),
+    }
+}
+
+/// The most characters of one line of a body laid out.
+const LINE_CHARS: usize = 2000;
+
 /// A grid of details.
 fn details(ui: &mut Ui, view: &View, text: Color32, muted: Color32) {
     egui::Grid::new("afm-viewer-info")
@@ -530,8 +580,11 @@ fn details(ui: &mut Ui, view: &View, text: Color32, muted: Color32) {
         .spacing(vec2(10.0, 2.0))
         .show(ui, |ui| {
             for (k, val) in view.info.iter().filter(|(k, _)| k != "kind") {
-                ui.label(RichText::new(k).color(muted));
-                ui.label(RichText::new(val).monospace().color(text));
+                ui.label(RichText::new(cut(k, 40)).color(muted));
+                ui.add(
+                    egui::Label::new(RichText::new(cut(val, 300)).monospace().color(text))
+                        .truncate(),
+                );
                 ui.end_row();
             }
         });
@@ -551,7 +604,7 @@ fn body(
 ) {
     let note = |ui: &mut Ui| {
         if let Some(n) = &view.note {
-            ui.label(RichText::new(n).italics().color(muted));
+            ui.label(RichText::new(cut(n, 400)).italics().color(muted));
         }
     };
     let line_h = 15.0;
@@ -599,7 +652,7 @@ fn body(
                 ("afm-viewer-text", 0),
                 lines.len(),
                 Box::new(|ui, k| {
-                    let l = &lines[k];
+                    let l = &*cut(&lines[k], LINE_CHARS);
                     let rt = if md {
                         let in_code = lines[..k]
                             .iter()
@@ -679,7 +732,10 @@ fn body(
                 ("afm-viewer-pdf", page),
                 lines.len(),
                 Box::new(|ui, k| {
-                    ui.add(egui::Label::new(RichText::new(&lines[k]).color(text)).extend());
+                    ui.add(
+                        egui::Label::new(RichText::new(cut(&lines[k], LINE_CHARS)).color(text))
+                            .extend(),
+                    );
                 }),
             );
         }
@@ -723,10 +779,17 @@ fn body(
                                 .monospace()
                                 .color(muted),
                         );
-                        ui.label(RichText::new(name).monospace().color(text));
                         if !dir {
                             ui.label(RichText::new(crate::hw::human_bytes(*size)).color(muted));
                         }
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(cut(name, viewer::archive::NAME_CHARS + 24))
+                                    .monospace()
+                                    .color(text),
+                            )
+                            .truncate(),
+                        );
                     });
                 }),
             );
@@ -744,7 +807,7 @@ fn body(
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         for (i, t) in tables.iter().enumerate() {
-                            if ui.selectable_label(i == k, &t.name).clicked() {
+                            if ui.selectable_label(i == k, cut(&t.name, 48)).clicked() {
                                 v.page = i;
                             }
                         }
@@ -807,8 +870,13 @@ fn body(
                 h.len(),
                 Box::new(|ui, k| {
                     ui.add(
-                        egui::Label::new(RichText::new(&h[k]).monospace().size(11.5).color(text))
-                            .extend(),
+                        egui::Label::new(
+                            RichText::new(cut(&h[k], LINE_CHARS))
+                                .monospace()
+                                .size(11.5)
+                                .color(text),
+                        )
+                        .extend(),
                     );
                 }),
             );

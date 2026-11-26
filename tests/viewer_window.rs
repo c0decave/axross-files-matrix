@@ -125,7 +125,7 @@ fn local_files_open_in_the_city_and_close_with_esc() {
     // inspector does not show the same file again
     view(&mut h, "harbour.png");
     h.run_steps(3);
-    let (panel, building) = h
+    let (panel, building, legend) = h
         .state_mut()
         .viewer
         .as_ref()
@@ -135,6 +135,12 @@ fn local_files_open_in_the_city_and_close_with_esc() {
         assert!(
             !panel.intersects(b),
             "the panel {panel:?} over the building {b:?}"
+        );
+    }
+    if let Some(l) = legend {
+        assert!(
+            !panel.intersects(l),
+            "the panel {panel:?} over the legend {l:?}"
         );
     }
     assert!(
@@ -429,6 +435,42 @@ fn a_page_of_millions_of_characters_never_holds_the_window() {
             median < Duration::from_millis(80),
             "{name}: median {median:?}"
         );
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+    }
+}
+
+/// Review 7's crash: a ZIP of 240 entry names of 64 KB of control bytes
+/// opened with V, drawn by the real renderer (wgpu) - the panel's rows
+/// once made a vertex buffer past the GPU's limit and ended the program;
+/// and a 200 KB tgz of 12 000 long names. The window draws on, quickly.
+#[test]
+fn archives_of_hostile_names_are_drawn_by_the_gpu() {
+    if !support::gpu_available() {
+        return;
+    }
+    let s = Scratch::new("viewer-hostile-names");
+    let root = s.0.join("names");
+    std::fs::create_dir_all(&root).unwrap();
+    support::hostile::write_all(&root);
+    let mut o = options(&s);
+    o.paths = vec![root];
+    let mut h = support::harness(o, egui::vec2(1280.0, 800.0));
+    support::settle(&mut h);
+    for name in ["zip-ctrl-names.zip", "tgz-long-ctrl-names.tar.gz"] {
+        assert_eq!(view(&mut h, name), ViewKind::Archive, "{name}");
+        let mut most = Duration::ZERO;
+        for k in 0..30 {
+            if k % 5 == 0 {
+                h.key_press(egui::Key::PageDown);
+            }
+            let t = Instant::now();
+            h.step();
+            let _ = h.render().expect("rendered");
+            most = most.max(t.elapsed());
+        }
+        eprintln!("{name}: drawn, a frame at most {most:?}");
+        assert!(most < Duration::from_secs(2), "{name}: {most:?}");
         h.key_press(egui::Key::Escape);
         h.run_steps(2);
     }

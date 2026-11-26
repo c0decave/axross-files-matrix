@@ -67,7 +67,15 @@ pub struct Camera {
     /// How fast Q / E turn the view now (radians a second; eased like the
     /// velocity: it takes up and lets go over a fraction of a second).
     pub turn_rate: f32,
+    /// The orbit's distance the wheel asked for: approached at most
+    /// [`ZOOM_RATE`] times a second (a wheel spun hard is a steady zoom,
+    /// not the city leaping in and out notch by notch).
+    pub zoom_goal: Option<f32>,
 }
+
+/// How fast the orbit's zoom may go: this many times nearer or farther a
+/// second at most.
+pub const ZOOM_RATE: f32 = 2.0;
 
 pub const WARP_SECONDS: f32 = 0.6;
 /// How fast free flight takes up a new velocity, and lets go of one (s).
@@ -75,9 +83,12 @@ pub const EASE_IN: f32 = 0.12;
 pub const EASE_OUT: f32 = 0.2;
 /// The orbit's farthest zoom: this many world widths (at least 2 km).
 pub const ORBIT_FAR: f32 = 3.0;
-/// How fast Q / E turn the view (radians a second): 80° a second, 140°
-/// with Shift - the same at any speed of flight.
-pub const TURN_RATE: f32 = 80.0 * std::f32::consts::PI / 180.0;
+/// How fast Q / E turn the view (radians a second): 45° a second, 80°
+/// with Shift - the same at any speed of flight. (At 80° a second the
+/// towers' faces near by swept a quarter of the picture against the sky
+/// in 40 ms, a transition by the flash meter, eleven times a second on a
+/// screen of 120 Hz and more.)
+pub const TURN_RATE: f32 = 45.0 * std::f32::consts::PI / 180.0;
 pub const TURN_BOOST: f32 = 1.75;
 const PITCH_LIMIT: f32 = 1.55;
 
@@ -99,6 +110,7 @@ impl Default for Camera {
             flight: None,
             warp: 0.0,
             turn_rate: 0.0,
+            zoom_goal: None,
         }
     }
 }
@@ -198,6 +210,7 @@ impl Camera {
             if f.y < -0.05 {
                 let far = (self.world * ORBIT_FAR).max(2000.0);
                 self.distance = (self.pos.y / -f.y).clamp(5.0, far);
+                self.zoom_goal = None;
                 self.target = self.pos + f * self.distance;
                 self.target.y = self.target.y.max(0.0);
             } else {
@@ -207,6 +220,7 @@ impl Camera {
                 self.yaw = yaw;
                 self.pitch = pitch;
                 self.distance = (self.target - self.pos).length().max(5.0);
+                self.zoom_goal = None;
             }
         }
         self.vel = Vec3::ZERO;
@@ -247,6 +261,7 @@ impl Camera {
             self.yaw = yaw;
             self.pitch = pitch;
             self.distance = (self.target - self.pos).length().max(2.0);
+            self.zoom_goal = None;
         }
         true
     }
@@ -285,6 +300,7 @@ impl Camera {
                     if let Some(t) = f.target {
                         self.target = t;
                         self.distance = (t - self.pos).length().max(2.0);
+                        self.zoom_goal = None;
                     } else {
                         // (orbit round what it looks at: the camera stays)
                         self.target = self.pos + self.forward() * self.distance;
@@ -351,9 +367,18 @@ impl Camera {
                 // (Q / E: round the pivot)
                 self.yaw = wrap_angle(self.yaw + input.orbit[0] * sens + turned);
                 self.pitch = (self.pitch - input.orbit[1] * sens * inv).clamp(-PITCH_LIMIT, 0.2);
+                let far = (self.world * ORBIT_FAR).max(2000.0);
                 if input.scroll != 0.0 {
-                    let far = (self.world * ORBIT_FAR).max(2000.0);
-                    self.distance = (self.distance * 0.88f32.powf(input.scroll)).clamp(2.0, far);
+                    let from = self.zoom_goal.unwrap_or(self.distance);
+                    self.zoom_goal = Some((from * 0.88f32.powf(input.scroll)).clamp(2.0, far));
+                }
+                if let Some(goal) = self.zoom_goal {
+                    let most = ZOOM_RATE.powf(dt.max(0.0));
+                    let k = (goal / self.distance.max(1e-3)).clamp(1.0 / most, most);
+                    self.distance = (self.distance * k).clamp(2.0, far);
+                    if (goal / self.distance - 1.0).abs() < 1e-3 {
+                        self.zoom_goal = None;
+                    }
                 }
                 if input.pan != [0.0, 0.0] {
                     let r = self.right();
@@ -371,7 +396,7 @@ impl Camera {
                     self.target.y = self.target.y.max(0.0);
                 }
                 self.sync_orbit();
-                if input.scroll > 0.0 && !solid(was_at) {
+                if self.distance < was_distance && !solid(was_at) {
                     // (zoomed into a roof - or through a building between
                     // the eye and the point, a notch of the wheel being
                     // tens of metres close in: the zoom stops before it,
@@ -394,6 +419,7 @@ impl Camera {
                             let free = was_distance
                                 + (to - was_distance) * ((s - 1) as f32 / steps as f32);
                             self.distance = free;
+                            self.zoom_goal = None;
                             self.sync_orbit();
                             break;
                         }
@@ -438,6 +464,7 @@ impl Camera {
         let start = self.pos;
         self.vel = Vec3::ZERO;
         self.turn_rate = 0.0;
+        self.zoom_goal = None;
         let path = safe_path(start, end, ceiling);
         let length = (end - start).length();
         let mut seconds = (0.8 + length.max(1.0).log10() * 0.45).clamp(0.8, 3.0);
@@ -457,6 +484,7 @@ impl Camera {
     /// Jumps at once (the teleport), with the warp.
     pub fn teleport(&mut self, pos: Vec3, yaw: f32, pitch: f32, warp: bool) {
         self.flight = None;
+        self.zoom_goal = None;
         self.vel = Vec3::ZERO;
         self.pos = pos;
         self.yaw = wrap_angle(yaw);
@@ -474,6 +502,13 @@ impl Camera {
         }
         if warp {
             self.warp = WARP_SECONDS;
+        }
+    }
+
+    /// The flight under way takes `k` times as long.
+    pub fn slow_down(&mut self, k: f32) {
+        if let Some(f) = self.flight.as_mut() {
+            f.seconds *= k.max(1.0);
         }
     }
 
@@ -736,6 +771,49 @@ mod tests {
     }
 
     #[test]
+    fn a_wheel_spun_hard_is_a_steady_zoom() {
+        // sixty notches in a second: the city comes ZOOM_RATE times nearer
+        // in that second at most (it leapt by 0.88 a notch, a factor of
+        // two thousand), then on to what was asked
+        let mut cam = Camera {
+            world: 100_000.0,
+            ..Camera::default()
+        };
+        cam.set_mode(Mode::Orbit);
+        cam.distance = 5000.0;
+        let d0 = cam.distance;
+        let mut most = 1.0f32;
+        for _ in 0..60 {
+            let before = cam.distance;
+            cam.update(
+                1.0 / 60.0,
+                &Input {
+                    scroll: 1.0,
+                    ..Default::default()
+                },
+                &|_| false,
+            );
+            most = most.max(before / cam.distance);
+        }
+        assert!(
+            d0 / cam.distance <= ZOOM_RATE * 1.01,
+            "{}",
+            d0 / cam.distance
+        );
+        assert!(most <= ZOOM_RATE.powf(1.0 / 60.0) * 1.001);
+        for _ in 0..1200 {
+            cam.update(1.0 / 60.0, &Input::default(), &|_| false);
+        }
+        let asked = d0 * 0.88f32.powi(60);
+        assert!(
+            (cam.distance - asked.max(2.0)).abs() < 1.0,
+            "{} {asked}",
+            cam.distance
+        );
+        assert!(cam.zoom_goal.is_none());
+    }
+
+    #[test]
     fn flight_speed_grows_with_height_and_the_world() {
         let mut cam = Camera {
             mode: Mode::Fly,
@@ -842,7 +920,8 @@ mod tests {
             world: 2500.0,
             ..Default::default()
         };
-        for _ in 0..200 {
+        // (a steady zoom: some seconds of the wheel spun out)
+        for _ in 0..500 {
             cam.update(
                 0.016,
                 &Input {

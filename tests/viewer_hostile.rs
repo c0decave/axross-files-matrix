@@ -11,6 +11,9 @@
 //! One test: the memory is counted for the whole process (a counting
 //! allocator), so the cases run one after another.
 
+#[path = "support/hostile.rs"]
+mod hostile;
+
 use axross_files_matrix::samples;
 use axross_files_matrix::viewer::{self, Body, MemFile, Progress, ViewKind};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -354,6 +357,97 @@ fn hostile_files_are_read_to_their_budgets_and_fuzzed_samples_never_panic() {
     }
     let v = measured("utf16-bom-text", "notes.txt", d).unwrap();
     assert_eq!(v.kind, ViewKind::Text);
+    // UTF-32 with its mark: text; UTF-8's mark before random bytes: hex
+    let v = measured("utf32le-bom", "u.txt", hostile::utf32le_bom()).unwrap();
+    assert_eq!(v.kind, ViewKind::Text);
+    let v = measured("utf8bom-binary", "b.txt", hostile::utf8bom_binary()).unwrap();
+    assert_eq!(v.kind, ViewKind::Hex);
+    // review 7: names of 64 KB of control bytes, 12 000 long names in
+    // 200 KB, a PDF re-scanned from each of three million objects, a PNG
+    // whose colour profile inflates to 400 MB - each name cut, each case
+    // quick and small
+    let v = measured("zip-ctrl-names", "c.zip", hostile::zip_ctrl_names()).unwrap();
+    let Body::Archive { entries } = &v.body else {
+        panic!("{:?}", v.kind)
+    };
+    assert_eq!(entries.len(), 240);
+    for (name, _, _) in entries {
+        assert!(
+            name.chars().count() <= viewer::archive::NAME_CHARS + 24,
+            "{}",
+            name.len()
+        );
+        assert!(name.ends_with("(65535 bytes)"), "{name}");
+    }
+    let t = Instant::now();
+    let before = NOW.load(Ordering::Relaxed);
+    PEAK.store(before, Ordering::Relaxed);
+    let r = measured(
+        "tgz-long-ctrl-names",
+        "t.tgz",
+        hostile::tgz_long_ctrl_names(),
+    );
+    let peak = PEAK.load(Ordering::Relaxed).saturating_sub(before);
+    assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+    assert!(peak < 150 << 20, "{} MB", peak >> 20);
+    if let Ok(v) = &r
+        && let Body::Archive { entries } = &v.body
+    {
+        let chars: usize = entries.iter().map(|e| e.0.len()).sum();
+        assert!(chars <= viewer::archive::NAMES_BYTES, "{chars}");
+    }
+    let t = Instant::now();
+    let _ = measured("pdf-hex-reparse", "h.pdf", hostile::pdf_hex_reparse());
+    assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+    let bomb = hostile::png_iccp_bomb(400);
+    let before = NOW.load(Ordering::Relaxed);
+    PEAK.store(before, Ordering::Relaxed);
+    let v = measured("png-iccp-400m", "i.png", bomb.clone()).unwrap();
+    let peak = PEAK.load(Ordering::Relaxed).saturating_sub(before);
+    assert_eq!(v.kind, ViewKind::Image);
+    assert!(
+        matches!(v.body, Body::Image { .. }),
+        "the picture shown: {:?}",
+        v.note
+    );
+    assert!(peak < 64 << 20, "{} MB", peak >> 20);
+    // (the inspector's preview decodes the same way)
+    let before = NOW.load(Ordering::Relaxed);
+    PEAK.store(before, Ordering::Relaxed);
+    assert!(axross_files_matrix::preview::decode_image(&bomb).is_ok());
+    assert!(PEAK.load(Ordering::Relaxed).saturating_sub(before) < 64 << 20);
+    // a cancel is heard within a moment in every loop, in this process
+    // (macOS and Windows read here)
+    for (name, file, bytes) in [
+        (
+            "tgz-long-ctrl-names",
+            "t.tgz",
+            hostile::tgz_long_ctrl_names(),
+        ),
+        ("pdf-hex-reparse", "h.pdf", hostile::pdf_hex_reparse()),
+        ("zip-ctrl-names", "c.zip", hostile::zip_ctrl_names()),
+    ] {
+        let p = Progress::default();
+        let cancel = p.cancel.clone();
+        let src = MemFile(bytes, "test".into());
+        let t = Instant::now();
+        let stop = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            cancel.store(true, Ordering::Relaxed);
+        });
+        let r = viewer::open_here(&src, file, &p);
+        stop.join().unwrap();
+        eprintln!(
+            "{name}: cancelled after 30 ms, back after {:?}: {}",
+            t.elapsed(),
+            r.is_err()
+        );
+        assert!(
+            t.elapsed() < Duration::from_millis(1500),
+            "{name}: {:?}",
+            t.elapsed()
+        );
+    }
     // the fuzzer: every sample mutated 300 ways (flipped bytes, numbers
     // made huge, cut, a piece repeated), each within its time
     let samples = [

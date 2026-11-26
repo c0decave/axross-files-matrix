@@ -132,7 +132,9 @@ fn sky(dir: vec3<f32>) -> vec3<f32> {
         // (calmer while the view turns: the drops' heads sweep less; a
         // flight ahead leaves the sky as it is)
         let turning = smoothstep(0.3, 1.6, g.flow.w / max(g.lens.x, 1e-3));
-        c += g.rain.rgb * r * 0.55 * fade * g.sky_top.w * (1.0 - 0.5 * turning);
+        // (its glyphs' dots, a few pixels, sweeping by in a turn)
+        let spin = flips(g.flow.w * g.viewport.y / max(g.lens.x, 1e-3), 4.0);
+        c += g.rain.rgb * r * 0.55 * fade * g.sky_top.w * (1.0 - max(0.5 * turning, 0.9 * spin));
     }
     return c;
 }
@@ -244,19 +246,26 @@ fn sweep(world: vec3<f32>) -> f32 {
     return smoothstep(0.3, 1.6, across / max(g.lens.x, 1e-3));
 }
 
-// How fast `world` drifts across the picture in pixels a second, eased:
-// 0 below 20 px/s .. 1 from 120 px/s. Specks of a few pixels sliding by
-// at a pixel or more a frame shimmer (each pixel lit, dark, lit): above
-// that they give way to their mean light - a flight high over the city,
-// far below, is calm.
-fn drift(world: vec3<f32>) -> f32 {
+// How fast `world` moves across the picture, in pixels a second - in
+// every direction of flight: beside it, and straight ahead too (the
+// picture grows out of the point flown towards).
+fn px_speed(world: vec3<f32>) -> f32 {
     let r = world - g.eye.xyz;
     let d = max(length(r), 1.0);
     let dir = r / d;
     let v = g.flow.xyz;
     let across = length(v - dir * dot(v, dir)) / d + g.flow.w;
-    let px = across * g.viewport.y / max(g.lens.x, 1e-3);
-    return smoothstep(20.0, 120.0, px);
+    return across * g.viewport.y / max(g.lens.x, 1e-3);
+}
+
+// How much a detail repeating every `feature` pixels, moving `ps` pixels
+// a second, gives way to its mean light: from one and a half of them
+// passing a point a second (each a rise and a fall: three transitions)
+// to all of it from three and a half (seven: past the rule's six). Fine
+// detail streaming past - lit windows, specks, edges, a far city's
+// outlines - is calm at any frame rate; large faces keep their detail.
+fn flips(ps: f32, feature: f32) -> f32 {
+    return smoothstep(1.5, 3.5, ps / max(feature, 0.5));
 }
 
 // Metres a pixel spans `d` metres away.
@@ -463,7 +472,7 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
     let across_face = face_px(in.local, in.size, n);
     // (how fast this point streams past: see sweep)
     let mv0 = sweep(in.world);
-    let dr = drift(in.world);
+    let ps = px_speed(in.world);
     // (a face of few pixels moving is a speck that flickers - a small
     // window, a dense city: its lit detail calmed the more, the smaller it
     // is on the screen; a large near face only as it streams past)
@@ -503,7 +512,7 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
                 let fine = smoothstep(0.35, 0.9, max(fwidth(across) / cw, fwidth(h) / ch));
                 // (fainter where they stream past fast: specks sweeping by
                 // are no flicker)
-                let far_lit = mix(speckle(across, h, in.seed, p_on * 0.55), p_on * 0.55, dr) * 0.7 * (1.0 - 0.5 * mv);
+                let far_lit = mix(speckle(across, h, in.seed, p_on * 0.55), p_on * 0.55, flips(ps, 3.0)) * 0.7 * (1.0 - 0.5 * mv);
                 var w = mix(win, far_lit, fine);
                 // windows streaming past: their mean light - a wall flown
                 // along is no strobe (lit squares of more than a few pixels
@@ -511,7 +520,10 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
                 // moment the view rests)
                 let px = min(fwidth(across) / cw, fwidth(h) / ch);
                 let big = 1.0 - smoothstep(0.06, 0.2, px);
-                w = mix(w, p_on * 0.15, big * mv * mv);
+                // (and any lit window pattern passing faster than the rule
+                // allows, by the cells' size on the screen)
+                let cell_px = 1.0 / max(max(fwidth(across) / cw, fwidth(h) / ch), 1e-4);
+                w = mix(w, p_on * 0.15, max(big * mv * mv, flips(ps, cell_px)));
                 c += base * w * (0.22 + 0.55 * glow);
                 // darker towards the street, lighter up high: depth
                 c *= 0.55 + 0.6 * in.local.y;
@@ -520,7 +532,8 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
                     let col = floor(across / 0.55);
                     let speed = 1.2 + hash11(col + in.seed * 50.0) * 2.0;
                     let head = fract(-(h / in.size.y) + t * speed * 0.03 * g.grid.w + hash11(col * 1.7 + in.seed));
-                    let tr = pow(head, 10.0) * (1.0 - fine) * (1.0 - mv);
+                    let col_px = 0.55 / max(fwidth(across), 1e-4);
+                    let tr = pow(head, 10.0) * (1.0 - fine) * (1.0 - max(mv, flips(ps, col_px)));
                     c += base * tr * 0.45 * (0.3 + glow);
                 }
             } else {
@@ -531,7 +544,7 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
                 if (bk > 0.0) {
                     let q = in.local.xz * in.size.xz;
                     let dens = 0.18 + 0.3 * glow;
-                    c += base * mix(speckle(q.x, q.y, in.seed + 0.5, dens), dens, dr) * (0.25 + 0.4 * glow) * (1.0 - 0.65 * mv) * bk;
+                    c += base * mix(speckle(q.x, q.y, in.seed + 0.5, dens), dens, flips(ps, 3.0)) * (0.25 + 0.4 * glow) * (1.0 - 0.65 * mv) * bk;
                 }
             }
             edge_gain = select(1.0, 0.75, block) * (0.55 + 1.6 * glow);
@@ -612,7 +625,7 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
             let side = 1.0 - abs(across - 0.5) * 2.0;
             // (close by it fades: a beam, never a white wall; fainter where
             // it streams past fast - beams sweeping by are no flicker)
-            let near = clamp(length(in.world - g.eye.xyz) / 250.0, 0.05, 1.0) * (1.0 - 0.85 * mv);
+            let near = clamp(length(in.world - g.eye.xyz) / 250.0, 0.05, 1.0) * (1.0 - 0.85 * max(mv, flips(ps, across_face * 4.0)));
             // tinted by what was found, its core a little whiter
             let tint = mix(g.highlight.rgb, base, 0.75 - 0.35 * side * side);
             return vec4<f32>(tint * k * breathe * 0.6 * near * (0.25 + 0.75 * side), 1.0);
@@ -653,9 +666,18 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
     // (the edges' glow a little softer where they stream past fast: lit
     // lines sweeping across the picture, not flashing)
     let calm = 1.0 - 0.2 * mv0 - 0.45 * max(mv - mv0, 0.0);
-    c += edge_color * (edge * gain * 1.3 + halo * gain * 0.25) * small * calm;
-    // (what the edges give a face too small to draw them: their average)
-    c += edge_color * gain * 0.08 * (1.0 - small);
+    // (lit outlines streaming past more often than the rule allows - a
+    // dense city below a fast flight or a dive - give way to their
+    // average light over the face: by the face's size on the screen, the
+    // lines' spacing)
+    let keep = 1.0 - 0.85 * flips(ps, across_face);
+    c += edge_color * (edge * gain * 1.3 + halo * gain * 0.25) * small * calm * keep;
+    // (what the edges give a face too small to draw them: their average;
+    // and the lines calmed away from a larger one, spread over it as they
+    // cover it - a couple of pixels of its width - so a face in motion is
+    // as bright as at rest, its outline against the sky no starker)
+    let spread = clamp(6.0 / max(across_face, 1.0), 0.0, 1.0);
+    c += edge_color * gain * 0.08 * ((1.0 - small) + small * (1.0 - keep) * spread);
     // far away, bright points are pressed down (no blown-out specks for the
     // bloom to spread); near, nothing changes
     // (and never more than a bright light: no infinity reaches the bloom)

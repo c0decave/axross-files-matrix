@@ -40,10 +40,14 @@ with real file access. Written in Rust (wgpu and egui), a companion of
   with the system's program
 - **Read-only** - nothing on any disk is changed in this release (file
   operations with pick-up-and-fly come later)
-- **Guarded against flashes** - the picture is measured on the GPU and
-  veiled where it would flash more than three times a second, as in
-  [axross-amp](https://github.com/c0decave/axross-amp)
-  ([Photosensitivity](docs/FLASH_SAFETY.md))
+- **Guarded against flashes** - fine detail streaming past is calmed at
+  the source by its speed on the screen, and the picture as shown is
+  measured on the GPU and veiled where it would still flash more than
+  three times a second, as in
+  [axross-amp](https://github.com/c0decave/axross-amp). The tests hold
+  the picture as shown to an independent meter at 60, 120 and 240 frames
+  a second in three window sizes ([Photosensitivity](docs/FLASH_SAFETY.md):
+  exactly what is measured and what is not claimed)
 
 > **Photosensitivity warning.** The city moves: digital rain, flights, the
 > teleport's warp. The picture is guarded against flashes (WCAG 2.3.1 and
@@ -141,8 +145,17 @@ start is left after five tries, said in Sources (*try again*).
   lines. (A district that changes form grows into its buildings or sinks
   into its block over a third of a second - its block sinking as they
   rise - and high up a district must be a quarter past its threshold
-  before it changes: in flight the changes are gradual.) If you still see
-  flicker, run with `--debug-lod` and send 10 s of its output.
+  before it changes: in flight the changes are gradual.) The flicker high
+  up was found to be shimmer: in a fast flight or a dive, the lit windows,
+  specks and outlines of the city far below stream past a pixel or more a
+  frame and alias - each pixel bright, dark, bright. That is what the fix
+  targets: fine detail gives way to its mean light by how fast it passes
+  on the screen (in every direction of flight, straight ahead too), the
+  names on the buildings fade as they stream past, and a fast view is
+  blended a little with its own slow average - a dive high up at 120
+  frames a second shimmers a twentieth of what it did, at 240 a fifth
+  (`tests/shimmer.rs`). If you still see flicker, run with `--debug-lod`
+  and send 10 s of its output.
 - **The picture dims for a moment**: the flash guard veiled a part of the
   picture that was about to flash ([docs/FLASH_SAFETY.md](docs/FLASH_SAFETY.md)).
 
@@ -212,10 +225,10 @@ it found stays) and read again (*walk again*).
 | Key / mouse | |
 |---|---|
 | W A S D (arrows) | fly forward, left, back, right |
-| Q / E | turn left / right (orbit: round the point), eased in and out |
+| Q / E | turn left / right (orbit: round the point), eased in and out: 45° a second, 80° with Shift |
 | Space / C | up / down (Page Up / Page Down too; Ctrl held alone is down) |
 | Shift | five times as fast, turns faster (the speed grows with the height) |
-| wheel | flight speed factor; in orbit: zoom |
+| wheel | flight speed factor; in orbit: zoom (a steady zoom, at most twice as near or far a second) |
 | right drag | look around (fly) / turn (orbit) |
 | M | capture the mouse to look (Esc lets go) |
 | Esc | let the mouse go, close the Teleport menu, Help, Settings, Sources, give a connect up, clear the choice |
@@ -356,6 +369,8 @@ has the first three as buttons:
 | `is:readonly`, `is:writable`, `is:exec`, `is:device` | what you may read only, change, run; devices, pipes, sockets |
 | `owner:me`, `owner:root`, `owner:system`, `owner:other`, `owner:unknown` | whose it is |
 
+A file system mounted read-only (an ISO, a snapshot, a read-only export
+or bind mount) is read-only for everyone, whatever the modes say.
 Covered: Linux and macOS (the mode's bits; ACLs are not read - a file an
 ACL opens or closes beyond its mode is shown by its mode), Windows (the
 read-only attribute; a folder an ACL denies shows as one that could not be
@@ -426,34 +441,47 @@ the side with more room - the building, its label and its screen stay in
 view; the inspector then says the file is shown in the viewer instead of
 its own preview.
 
-Every decoder takes the bytes as untrusted. Each reading has budgets: 20
-seconds of work, 256 MB kept, a compressed stream stopped at 16 MB (64 MB
+Every decoder takes the bytes as untrusted. Each reading has budgets: 8
+seconds of work, 64 MB kept, a compressed stream stopped at 16 MB (64 MB
 for all of a file's), at most 500 PDF pages with 200 000 characters each
 and 2 million in all, 200 000 PDF objects, a recursion depth for nested
-objects, sizes checked before anything is allocated - and every loop
-looks at the budget and the cancel. A panic in a reader is an error
-shown, not the end of the window. On Linux the readers run in a process
-of their own (the program started again as `--viewer-child`) with a
-limit on its address space (1.5 GB) and its processor time (30 s): a reader that
-would take more ends its own process, the window says so. The panel lays
-out only what is in sight (a PDF page at a time, a database's rows as
-they scroll). A local file is taken by a handle that follows no link
+objects, an archive's entry names cut at 240 characters (and 4 MB of
+names in all), a database's cells at 32 characters, a PNG's colour
+profile and compressed text left out before it is decoded, sizes checked
+before anything is allocated - and the loops look at the budget and the
+cancel object by object and entry by entry, so a cancel is heard within
+a moment in this process too (macOS and Windows read here; the
+inspector's preview everywhere). A panic in a reader is an error shown,
+not the end of the window. On Linux the readers run in a process of
+their own (the program started again as `--viewer-child`) with a limit
+on its address space (1.5 GB) and its processor time (12 s): a reader
+that would take more ends its own process, the window says so. The panel
+lays out only what is in sight (a PDF page at a time, a database's rows
+as they scroll), and every line it shows of a file is cut before it is
+laid out (a name of 64 KB of control bytes once made a row past the
+GPU's limit). A local file is taken by a handle that follows no link
 and opens nothing (`O_PATH | O_NOFOLLOW`), checked by that handle to be
 a regular file, and only then opened for reading through it (Linux;
 non-blocking elsewhere): a pipe or a device swapped in after the walk is
-never read, and nothing is asked of the disk on the window's thread. A remote read stops at a cancel between any two
-calls, and gives up on a server that hands out less than a quarter of
-what was asked several times in a row; an axross that ignores the offset
-(older than 0.15.177) is named, not shown the file's start again.
-Nothing is ever run, nothing written. A hostile corpus (size fields of
-2^64, PDFs of overlapping strings and objects without end, decompression
-bombs, archives of million-entry names) and a fuzzer hold every reader
-to these budgets in the tests. A new file is shown at most twice a
-second and fades in: opening pictures one after another as fast as the
-keys go is no flashing picture (a test holds the whole window's picture,
-the panel included, to the flash meter). Anonymous mode turns it off
-(switching it on closes an open viewer); the demo's files show made-up
-content.
+never read, and nothing is asked of the disk on the window's thread. A
+remote read stops at a cancel between any two calls, and gives up on a
+server that hands out less than a quarter of what was asked several
+times in a row; an axross that ignores the offset (older than 0.15.177)
+is named, not shown the file's start again. Text is told by its byte
+order mark too (UTF-8, UTF-16 and UTF-32; a UTF-8 mark before bytes that
+are no text is hex). Nothing is ever run, nothing written. A hostile
+corpus (size fields of 2^64, PDFs of overlapping strings, of unended
+values and objects without end, decompression bombs, archives of
+million-entry and 64 KB names, a PNG whose profile inflates to 400 MB)
+and a fuzzer hold every reader to these budgets in the tests - on Linux,
+macOS and Windows - and the window draws the hostile archives with the
+GPU in a test. A file the access view says you may not read is not
+shown. A new file is shown at most twice a second and fades in: opening
+pictures one after another as fast as the keys go is no flashing picture
+(a test holds the whole window's picture, the panel included, to the
+flash meter). Anonymous mode turns it off (switching it on closes an
+open viewer); the demo's files show made-up content (its viewer says
+the file's size in the town and the made-up content's).
 
 ### Names in every script
 

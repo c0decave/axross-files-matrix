@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 pub mod fake_mcp;
+pub mod hostile;
 pub mod m11;
 
 use axross_files_matrix::app::{App, StartOptions};

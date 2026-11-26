@@ -7,7 +7,7 @@
 //! picture into egui's pass.
 
 use crate::city::Instance;
-use crate::flash::{FlashGuard, GRID_H, GRID_W};
+use crate::flash::{FlashGuard, Grid, MAX_H, MAX_W};
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor, wgpu};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -196,7 +196,7 @@ const FINAL: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const LUMA: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const BLOOM_LEVELS: usize = 4;
 /// A luminance row padded to wgpu's copy alignment.
-const LUMA_ROW: u32 = ((GRID_W as u32 * 4).div_ceil(256)) * 256;
+const LUMA_ROW: u32 = ((MAX_W as u32 * 4).div_ceil(256)) * 256;
 const STAGING: usize = 3;
 
 const FREE: u8 = 0;
@@ -211,6 +211,8 @@ struct Staging {
     dt: f32,
     /// The view moved in any of them.
     moving: bool,
+    /// The grid it measured.
+    grid: Grid,
 }
 
 struct Targets {
@@ -320,6 +322,24 @@ pub fn msaa_supported(adapter: &wgpu::Adapter) -> bool {
             .get_texture_format_features(*f)
             .flags
             .sample_count_supported(4)
+    })
+}
+
+/// The veil's texture: a cell a texel.
+fn veil_texture(device: &wgpu::Device, grid: Grid) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("afm veil"),
+        size: wgpu::Extent3d {
+            width: grid.w as u32,
+            height: grid.h as u32,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
     })
 }
 
@@ -684,20 +704,7 @@ impl Renderer {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let veil = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("afm veil"),
-            size: wgpu::Extent3d {
-                width: GRID_W as u32,
-                height: GRID_H as u32,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
+        let veil = veil_texture(device, Grid::default());
         let veil_view = view(&veil);
         let dummy = view(&texture(
             device,
@@ -710,13 +717,14 @@ impl Renderer {
             .map(|_| Staging {
                 buffer: device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("afm luma readback"),
-                    size: (LUMA_ROW * GRID_H as u32) as u64,
+                    size: (LUMA_ROW * MAX_H as u32) as u64,
                     usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
                     mapped_at_creation: false,
                 }),
                 state: Arc::new(AtomicU8::new(FREE)),
                 dt: 0.0,
                 moving: false,
+                grid: Grid::default(),
             })
             .collect();
         Renderer {
@@ -857,10 +865,18 @@ impl Renderer {
                 wgpu::TextureUsages::empty(),
             )),
         ];
+        // (the guard's grid: cells of 16 pixels - another picture size,
+        // another grid, the guard and its veil begun anew)
+        let grid = crate::flash::grid_for(size.0, size.1);
+        if self.guard.grid != grid {
+            self.guard = FlashGuard::with_grid(grid);
+            self.veil = veil_texture(device, grid);
+            self.veil_view = view(&self.veil);
+        }
         let luma = texture(
             device,
             "afm luma",
-            (GRID_W as u32, GRID_H as u32),
+            (grid.w as u32, grid.h as u32),
             LUMA,
             wgpu::TextureUsages::COPY_SRC,
         );
@@ -921,19 +937,25 @@ impl Renderer {
                     });
                 }
                 MAPPED => {
-                    let (mut lum, mut red) =
-                        (vec![0f32; GRID_W * GRID_H], vec![0f32; GRID_W * GRID_H]);
+                    let grid = st.grid;
+                    let (gw, gh) = (grid.w, grid.h);
+                    let (mut lum, mut red) = (vec![0f32; gw * gh], vec![0f32; gw * gh]);
                     if let Ok(data) = st.buffer.get_mapped_range(..) {
-                        for y in 0..GRID_H {
-                            for x in 0..GRID_W {
+                        for y in 0..gh {
+                            for x in 0..gw {
                                 let o = y * LUMA_ROW as usize + x * 4;
-                                lum[y * GRID_W + x] = data[o] as f32 / 255.0;
-                                red[y * GRID_W + x] = data[o + 1] as f32 / 255.0 * 320.0;
+                                lum[y * gw + x] = data[o] as f32 / 255.0;
+                                red[y * gw + x] = data[o + 1] as f32 / 255.0 * 320.0;
                             }
                         }
                     }
                     st.buffer.unmap();
                     st.state.store(FREE, Ordering::Release);
+                    // (measured on another grid than the guard's now: a
+                    // picture of the size before)
+                    if grid != self.guard.grid {
+                        continue;
+                    }
                     let dt = st.dt;
                     self.guard.moving = st.moving;
                     self.guard.update(&lum, &red, dt);
@@ -948,12 +970,12 @@ impl Renderer {
                         &bytes,
                         wgpu::TexelCopyBufferLayout {
                             offset: 0,
-                            bytes_per_row: Some(GRID_W as u32),
-                            rows_per_image: Some(GRID_H as u32),
+                            bytes_per_row: Some(gw as u32),
+                            rows_per_image: Some(gh as u32),
                         },
                         wgpu::Extent3d {
-                            width: GRID_W as u32,
-                            height: GRID_H as u32,
+                            width: gw as u32,
+                            height: gh as u32,
                             depth_or_array_layers: 1,
                         },
                     );
@@ -1181,15 +1203,16 @@ impl Renderer {
                         layout: wgpu::TexelCopyBufferLayout {
                             offset: 0,
                             bytes_per_row: Some(LUMA_ROW),
-                            rows_per_image: Some(GRID_H as u32),
+                            rows_per_image: Some(self.guard.grid.h as u32),
                         },
                     },
                     wgpu::Extent3d {
-                        width: GRID_W as u32,
-                        height: GRID_H as u32,
+                        width: self.guard.grid.w as u32,
+                        height: self.guard.grid.h as u32,
                         depth_or_array_layers: 1,
                     },
                 );
+                st.grid = self.guard.grid;
                 st.dt = self.pending_dt;
                 st.moving = self.pending_moving;
                 self.pending_dt = 0.0;

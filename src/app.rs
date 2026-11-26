@@ -339,6 +339,14 @@ pub fn view_motion(
     before + (now - before) * (1.0 - (-dt / tau).exp())
 }
 
+/// How far the picture as shown is blended with its own slow average for
+/// a view moving `motion` fast (0..1, [`view_motion`]): from none below
+/// 0.12 (a slow drift, a flight at an ordinary pace near the ground) to
+/// 0.55 from 0.42 (a turn with Q or E, a fast flight).
+pub fn motion_blend(motion: f32) -> f32 {
+    0.55 * crate::math::smoothstep((motion - 0.12) / 0.3)
+}
+
 /// How the view moves (for the city's shader to calm what streams past):
 /// the eye's velocity (m/s) and how fast the view turns (radians a
 /// second), from the camera `last` frame and now, `dt` seconds apart;
@@ -366,8 +374,10 @@ pub fn view_flow(
     }
     let now = [moved.x / dt, moved.y / dt, moved.z / dt, turn / dt];
     let speed = |f: &[f32; 4]| vec3(f[0], f[1], f[2]).length() * 0.01 + f[3];
+    // (it follows a motion that starts at once - the calming is there in
+    // the first frames of a turn or a dive - and lets go slowly)
     let tau = if speed(&now) >= speed(&before) {
-        0.25
+        0.04
     } else {
         0.5
     };
@@ -466,7 +476,7 @@ pub const TOUR: [(&str, &str); 6] = [
     ),
     (
         "search",
-        "Search by name: every *.mkv lights up - N flies to the next",
+        "Search by name: every *.mkv lights up - N flies to the next one",
     ),
     (
         "system",
@@ -1006,6 +1016,12 @@ pub struct App {
     /// Where the islands' titles stand on the screen (the hover's tip
     /// keeps off them).
     title_rects: Vec<Rect>,
+    /// The last frame's view and projection and its time: how fast each
+    /// label moves on the screen.
+    labels_before: Option<(crate::math::Mat4, f32)>,
+    /// The flight's speed as said (the bar, the wheel's note): new digits
+    /// four times a second at most - changing every frame they flicker.
+    speed_shown: std::cell::Cell<(f32, f32)>,
     /// The open question, if one is shown.
     pub open_ask: Option<OpenAsk>,
     /// An Open's check under way: since when, and whether its slowness was
@@ -1233,6 +1249,8 @@ impl App {
             stuck_said: false,
             speed_said: None,
             title_rects: Vec::new(),
+            labels_before: None,
+            speed_shown: std::cell::Cell::new((0.0, -10.0)),
             open_ask: None,
             open_waiting: None,
             trust_type: false,
@@ -1310,6 +1328,18 @@ impl App {
             Some(step) => self.frames as f32 * step,
             None => self.started.elapsed().as_secs_f32(),
         }
+    }
+
+    /// The flight's speed to say: the last said, for a quarter of a second.
+    fn speed_said_now(&self) -> f32 {
+        let (v, at) = self.speed_shown.get();
+        let now = self.time();
+        if now - at >= 0.25 || now < at {
+            let v = self.camera.flight_speed();
+            self.speed_shown.set((v, now));
+            return v;
+        }
+        v
     }
 
     fn toast(&mut self, text: String) {
@@ -1430,7 +1460,7 @@ impl App {
             Some(_) => false,
         };
         let step = tour.step;
-        let since = *tour.since.get_or_insert(now);
+        tour.since.get_or_insert(now);
         if begin {
             tour.since = Some(now);
             match TOUR[step].0 {
@@ -1451,8 +1481,10 @@ impl App {
             if let Some(t) = self.tour.as_mut() {
                 t.since = Some(now);
             }
-        } else if TOUR[step].0 == "search" && ((now - since) / 4.5).fract() < 0.02 {
-            self.next_hit(false);
+            // (the tour's flights slower still than reduced motion's: a
+            // dive between the towers to a search hit streams their lit
+            // windows past - at 60 frames a second and more, too fast)
+            self.camera.slow_down(1.5);
         }
     }
 
@@ -4084,6 +4116,11 @@ impl App {
                 backend: backend.id.clone(),
                 path: isl.tree.remote_path_bytes(root, node),
             }),
+            // (a made-up file the access view says you may not read: no
+            // content either)
+            IslandSource::Demo { .. } if n.perm.known() && !n.perm.can(crate::tree::Perm::READ) => {
+                None
+            }
             // (the demo's home and NAS: their sample content from the
             // demo's server)
             IslandSource::Demo { .. } => self.opts.mcp_client.clone().map(|client| Where::Remote {
@@ -4376,7 +4413,16 @@ impl App {
                 self.test_pattern[2],
             ],
             look: self.far_look(),
-            lens: [2.0 * (self.camera.fov_y * 0.5).tan(), self.motion, 0.0, 0.0],
+            // (z: how far the picture as shown is blended with its slow
+            // average while the view moves fast - the large shapes of a
+            // fast turn or flight sweep the picture less sharply; none at
+            // rest or in a flight at the ordinary speed)
+            lens: [
+                2.0 * (self.camera.fov_y * 0.5).tan(),
+                self.motion,
+                motion_blend(self.motion),
+                0.0,
+            ],
             flow: self.flow,
         };
         (frustum, g)
@@ -5471,7 +5517,7 @@ impl App {
                 let text = format!(
                     "speed ×{:.1} · {:.0} m/s here",
                     self.camera.speed / 25.0,
-                    self.camera.flight_speed()
+                    self.speed_said_now()
                 );
                 let painter = ui.painter_at(rect);
                 let galley = painter.layout_no_wrap(
@@ -5886,9 +5932,11 @@ impl App {
         let mode = self.size_mode();
         // (the scale of the island looked at - or the city's)
         let scale = self.city_scale().or_else(|| {
+            // (the nearest of the files' islands: /dev, /proc and /sys say
+            // their own scale at their tallest)
             self.islands
                 .iter()
-                .filter(|i| i.hw.is_none())
+                .filter(|i| i.hw.is_none() && !matches!(i.source, IslandSource::System { .. }))
                 .filter_map(|i| i.city.as_ref())
                 .filter_map(|c| c.layout.scale.map(|s| (c, s)))
                 .min_by(|a, b| {
@@ -6013,6 +6061,28 @@ impl App {
             return;
         }
         let vp = self.camera.proj(aspect).mul(&self.camera.view());
+        let now = self.time();
+        let before = self.labels_before.replace((vp, now));
+        // (a label's speed on the screen, pixels a second, from where the
+        // last frame's view put the same point)
+        let speed = |at: Vec3, here: Pos2| -> f32 {
+            let Some((prev, then)) = before else {
+                return 0.0;
+            };
+            let dt = now - then;
+            if dt <= 0.0 || dt > 0.25 || self.cut {
+                return 0.0;
+            }
+            let q = prev.transform([at.x, at.y, at.z, 1.0]);
+            if q[3] <= 0.1 {
+                return 0.0;
+            }
+            let there = Pos2::new(
+                rect.left() + (q[0] / q[3] * 0.5 + 0.5) * rect.width(),
+                rect.top() + (0.5 - q[1] / q[3] * 0.5) * rect.height(),
+            );
+            (here - there).length() / dt
+        };
         let mut cands = self.frame_set.labels.clone();
         cands.sort_by(|a, b| {
             let ka = (a.kind == LabelKind::Island) as u8;
@@ -6103,9 +6173,16 @@ impl App {
                 let own = (self.settings.size_per_island
                     || matches!(isl.source, IslandSource::System { .. }))
                 .then(|| {
-                    c.layout
-                        .scale
-                        .map(|s| format!(" · its own scale: {}", scale_text(self.size_mode(), s)))
+                    c.layout.scale.map(|s| {
+                        // (its tallest is said already: the scale's step only)
+                        let words = scale_text(self.size_mode(), s);
+                        let step = words
+                            .split(" · tallest")
+                            .next()
+                            .unwrap_or(&words)
+                            .to_string();
+                        format!(" · its own scale: {step}")
+                    })
                 })
                 .flatten()
                 .unwrap_or_default();
@@ -6123,7 +6200,9 @@ impl App {
                     at - vec2(0.0, galley.size().y * 0.5 + 4.0),
                     galley.size() + vec2(8.0, 4.0),
                 );
-                if taken.iter().any(|o| o.intersects(r)) {
+                // (never one right on another: islands side by side far off
+                // would stack their tallest labels into a column)
+                if taken.iter().any(|o| o.expand(10.0).intersects(r)) {
                     continue;
                 }
                 painter.rect_filled(r, 2.0, Color32::from_rgba_unmultiplied(0, 20, 8, 200));
@@ -6267,6 +6346,19 @@ impl App {
                 continue;
             }
 
+            // (the names of districts and buildings streaming past: their
+            // letters are fine detail - faded by how often a letter's
+            // width passes a point a second, as the city's shader fades
+            // lit windows; at rest, whole)
+            let fade = if c.kind == LabelKind::Island {
+                1.0
+            } else {
+                1.0 - flips(speed(c.at, at), size * 0.6)
+            };
+            if fade < 0.04 {
+                continue;
+            }
+            let color = color.gamma_multiply(fade);
             taken.push(cover);
             drawn.insert(key);
             if c.kind == LabelKind::Island {
@@ -6289,9 +6381,13 @@ impl App {
                 );
             } else {
                 // (a dark shadow: readable over lit towers)
-                painter.galley(r.min + vec2(4.0, 2.0), galley.clone(), Color32::BLACK);
+                painter.galley_with_override_text_color(
+                    r.min + vec2(4.0, 2.0),
+                    galley.clone(),
+                    Color32::BLACK.gamma_multiply(fade),
+                );
             }
-            painter.galley(r.min + vec2(3.0, 1.0), galley, color);
+            painter.galley_with_override_text_color(r.min + vec2(3.0, 1.0), galley, color);
         }
         drop(cities);
         // (the plots' protocol signs after the titles: kept clear of them)
@@ -6711,7 +6807,7 @@ impl App {
                 }
                 if wide {
                     ui.label(RichText::new(match self.camera.mode {
-                        Mode::Fly => format!("fly {:.0} m/s", self.camera.flight_speed()),
+                        Mode::Fly => format!("fly {:.0} m/s", self.speed_said_now()),
                         Mode::Orbit => "orbit".into(),
                     }).color(t.muted));
                 }
@@ -6967,13 +7063,18 @@ impl App {
             }
             Content::Hex(text) => {
                 ui.label(RichText::new("binary: the first bytes").color(t.muted));
+                // (the dump's lines whole in the panel: the letters as
+                // small as needed - a monospace glyph is about 0.6 of its
+                // size wide)
+                let widest = text.lines().map(|l| l.chars().count()).max().unwrap_or(1);
+                let size = (ui.available_width() / (widest as f32 * 0.62)).clamp(7.5, 11.0);
                 egui::ScrollArea::both()
                     .id_salt("preview")
                     .max_height(480.0)
                     .show(ui, |ui| {
                         ui.add(
                             egui::Label::new(
-                                RichText::new(text).monospace().size(11.0).color(t.text),
+                                RichText::new(text).monospace().size(size).color(t.text),
                             )
                             .extend(),
                         );
@@ -8422,6 +8523,15 @@ pub fn scale_text(mode: crate::layout::SizeMode, s: crate::layout::Scale) -> Str
     }
 }
 
+/// How much a detail repeating every `feature` pixels, moving `ps`
+/// pixels a second, gives way (as the city's shader's `flips`): from one
+/// and a half of them passing a point a second to all from three and a
+/// half (seven transitions: past the flash rule's six).
+pub fn flips(ps: f32, feature: f32) -> f32 {
+    let t = ((ps / feature.max(0.5) - 1.5) / 2.0).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// A round height (1, 2 or 5 times a power of ten) near `m` metres.
 pub fn nice_metres(m: f32) -> f32 {
     if m.is_nan() || m <= 0.0 || !m.is_finite() {
@@ -9032,8 +9142,12 @@ mod tests {
         }
         // 30 m/s along -z, eased in
         assert!((f[2] + 30.0).abs() < 1.0 && f[0].abs() < 1e-3, "{f:?}");
+        // (a motion is followed within a few frames - the calming of fine
+        // detail is there as a dive or a turn starts - and let go slowly)
         let first = view_flow([0.0; 4], Some(still), &moved, 1.0 / 30.0, false);
-        assert!(first[2] > -30.0 * 0.2, "never at once: {first:?}");
+        assert!(first[2] < -30.0 * 0.4 && first[2] > -30.0, "{first:?}");
+        let after = view_flow(f, Some(still), &cam, 1.0 / 30.0, false);
+        assert!(after[2] < -30.0 * 0.8, "a stop eased: {after:?}");
         let mut turned = cam.clone();
         turned.yaw += 0.05;
         let t = view_flow([0.0; 4], Some(still), &turned, 1.0 / 30.0, false);
@@ -9043,6 +9157,21 @@ mod tests {
         jumped.pos.x += 5000.0;
         assert_eq!(view_flow(f, Some(still), &jumped, 1.0 / 30.0, false), f);
         assert_eq!(view_flow(f, Some(still), &moved, 1.0 / 30.0, true), f);
+    }
+
+    #[test]
+    fn a_fast_view_is_blended_with_its_slow_average_a_slow_one_not() {
+        assert_eq!(motion_blend(0.0), 0.0);
+        assert_eq!(motion_blend(0.1), 0.0);
+        // (Q held: 45 degrees a second, a motion of about 0.37)
+        assert!(motion_blend(0.37) > 0.45);
+        assert!((motion_blend(1.0) - 0.55).abs() < 1e-6);
+        let mut last = 0.0;
+        for k in 0..=100 {
+            let b = motion_blend(k as f32 / 100.0);
+            assert!(b >= last);
+            last = b;
+        }
     }
 
     #[test]

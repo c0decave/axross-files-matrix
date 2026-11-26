@@ -142,6 +142,10 @@ pub fn hex_dump(b: &[u8], max: usize) -> String {
 /// one that would take more than [`IMAGE_ALLOC`] to decode is refused
 /// before anything is allocated.
 pub fn decode_image(bytes: &[u8]) -> Result<(egui::ColorImage, [u32; 2]), image::ImageError> {
+    // (a PNG's ancillary chunks - a colour profile, compressed text - are
+    // left out before decoding: an iCCP chunk of 2 MB inflates to 2 GB)
+    let essential = png_essentials(bytes);
+    let bytes = essential.as_deref().unwrap_or(bytes);
     let reader = || {
         image::ImageReader::new(std::io::Cursor::new(bytes))
             .with_guessed_format()
@@ -177,6 +181,59 @@ pub fn decode_image(bytes: &[u8]) -> Result<(egui::ColorImage, [u32; 2]), image:
     Ok((ci, size))
 }
 
+/// The most characters of a line of a preview laid out (a line of 64 KB
+/// of escaped control bytes is a quarter of a million glyphs).
+pub const LINE_CHARS: usize = 4000;
+
+/// `text` with every line cut at `max` characters; whether any was.
+pub fn cut_lines(text: &str, max: usize) -> (String, bool) {
+    let mut cut = false;
+    let lines: Vec<String> = text
+        .split('\n')
+        .map(|l| match l.char_indices().nth(max) {
+            Some((at, _)) => {
+                cut = true;
+                format!("{}…", &l[..at])
+            }
+            None => l.to_string(),
+        })
+        .collect();
+    (lines.join("\n"), cut)
+}
+
+/// A PNG with only the chunks that make its picture (IHDR, PLTE, tRNS,
+/// IDAT, IEND); None if it is no PNG or needs nothing left out.
+pub fn png_essentials(bytes: &[u8]) -> Option<Vec<u8>> {
+    const SIG: &[u8] = b"\x89PNG\r\n\x1a\n";
+    if !bytes.starts_with(SIG) {
+        return None;
+    }
+    let mut out = SIG.to_vec();
+    let mut at = SIG.len();
+    let mut dropped = false;
+    while at + 12 <= bytes.len() {
+        let len = u32::from_be_bytes(bytes[at..at + 4].try_into().ok()?) as usize;
+        let end = at.checked_add(12)?.checked_add(len)?;
+        let kind = &bytes[at + 4..at + 8];
+        let keep = matches!(kind, b"IHDR" | b"PLTE" | b"tRNS" | b"IDAT" | b"IEND");
+        if end > bytes.len() {
+            // (cut short: what is there, as it is - the decoder says)
+            out.extend_from_slice(&bytes[at..]);
+            break;
+        }
+        if keep {
+            out.extend_from_slice(&bytes[at..end]);
+        } else {
+            dropped = true;
+        }
+        at = end;
+        if kind == b"IEND" {
+            break;
+        }
+    }
+    dropped.then_some(out)
+}
+
 fn classify(bytes: &[u8], name: &str, total: u64) -> (Content, bool) {
     if bytes.is_empty() {
         return (Content::Empty, false);
@@ -198,11 +255,13 @@ fn classify(bytes: &[u8], name: &str, total: u64) -> (Content, bool) {
     let truncated = total > shown.len() as u64 || bytes.len() > shown.len();
     if looks_like_text(shown) {
         let (text, cut) = safe_text_lines(shown, TEXT_LINES);
-        (Content::Text(text), truncated || cut)
+        let (text, long) = cut_lines(&text, LINE_CHARS);
+        (Content::Text(text), truncated || cut || long)
     } else if let Some(utf8) = other_text(shown) {
         // (UTF-16 or Latin-1: shown as the text it is, not as hex)
         let (text, cut) = safe_text_lines(utf8.as_bytes(), TEXT_LINES);
-        (Content::Text(text), truncated || cut)
+        let (text, long) = cut_lines(&text, LINE_CHARS);
+        (Content::Text(text), truncated || cut || long)
     } else {
         (Content::Hex(hex_dump(shown, 4096)), truncated)
     }
@@ -225,7 +284,29 @@ pub fn other_text(b: &[u8]) -> Option<String> {
             .collect()
     };
     let reads = |t: &str| !t.is_empty() && looks_like_text(t.replace('\0', "\u{fffd}").as_bytes());
-    let candidate = if b.starts_with(&[0xff, 0xfe]) {
+    let utf32 = |bytes: &[u8], le: bool| -> String {
+        bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| {
+                let v = if le {
+                    u32::from_le_bytes(*c)
+                } else {
+                    u32::from_be_bytes(*c)
+                };
+                char::from_u32(v).unwrap_or('\u{fffd}')
+            })
+            .collect()
+    };
+    let candidate = if b.starts_with(&[0xff, 0xfe, 0, 0]) {
+        Some(utf32(&b[4..], true))
+    } else if b.starts_with(&[0, 0, 0xfe, 0xff]) {
+        Some(utf32(&b[4..], false))
+    } else if b.starts_with(&[0xef, 0xbb, 0xbf]) {
+        // (UTF-8's mark: UTF-8 text, or nothing - never Latin-1 of bytes)
+        None
+    } else if b.starts_with(&[0xff, 0xfe]) {
         Some(utf16(&b[2..], true))
     } else if b.starts_with(&[0xfe, 0xff]) {
         Some(utf16(&b[2..], false))
@@ -787,7 +868,8 @@ mod tests {
         std::fs::write(&text, "x".repeat(100_000)).unwrap();
         let p = load(&Where::Local(text.clone()), "a.txt", 100_000, false);
         match p.content {
-            Content::Text(t) => assert_eq!(t.len(), TEXT_BYTES),
+            // (one line of 100 000: cut where it is laid out)
+            Content::Text(t) => assert_eq!(t.chars().count(), LINE_CHARS + 1),
             other => panic!("{other:?}"),
         }
         assert!(p.truncated);

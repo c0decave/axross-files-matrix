@@ -18,19 +18,37 @@ flash, and what is not claimed:
 - **No saturated red.** No building colour is saturated red (a test checks
   the theme); folders that cannot be read are amber.
 - **Static scanlines.** They never move or flicker.
-- **Calm where it streams past.** Each point of the city is calmed by how
-  fast it crosses the picture (from the eye's velocity and the view's
-  turn): window specks, lit windows, the code on the towers, the search
-  beams and a little of the edges' glow where they stream past fast -
-  near things beside a flight, everything in a fast turn - while the
-  skyline ahead, the edges and the rain keep their light in a flight
-  straight on. Fine specks (a far wall's lit windows, a far block's roof)
-  drifting across the picture at more than about a pixel a frame give
-  way to their mean light: high over the city, far below is calm. No
-  motion blur: the picture in flight is as sharp as at
-  rest. The view's motion is eased in and out over a quarter and a half
-  second, so the calming itself never flickers. Flights end away from the
-  towers and ease in and out; the orbit's zoom stops over a roof.
+- **Calm where it streams past, at any frame rate.** A detail repeating
+  every few pixels - lit windows, the specks of far walls and roofs, the
+  code on the towers, the edges' glow, the search pillars, the rain's
+  glyphs in a turn - flashes each pixel it passes over as often as it
+  passes: its speed on the screen in pixels a second over its size in
+  pixels. The city's shader works that out for every point (from the
+  eye's velocity and the view's turn, in every direction of flight - also
+  straight ahead, where the picture grows out of the point flown towards)
+  and gives the detail way to its mean light from one and a half passes
+  a second, wholly from three and a half (seven transitions: past the
+  rule's six). Near large faces keep their detail; a dense city below a
+  fast flight or a dive keeps its colours and its average light, not its
+  sparkle. This is measured in pixels a second, so it holds the same at
+  60, 120 or 240 frames a second - a display shows what is on the screen
+  each time it refreshes, and fine detail streaming past at 30 frames a
+  second is sampled too coarsely to show what a 60 Hz screen shows. The
+  view's motion is followed within a few frames as it starts (the calming
+  is there from the first frames of a dive or a turn) and let go over
+  half a second. And while the view moves (a turn with Q or E, a flight
+  past things near by, the wheel - not a slow drift), the picture as
+  shown is blended with its own slow average (a third of a second; from
+  nothing to 55 % as the motion grows): the large shapes - the towers'
+  faces and outlines against the sky - sweep each pixel less sharply, a
+  little like motion blur. Without it a turn at 120 frames a second swept
+  a quarter of a field in 40 ms eleven times a second by the meter; with
+  it, none. Q and
+  E turn 45° a second (80° with Shift). Flights end away from the towers and
+  ease in and out; the orbit's zoom stops over a roof and goes at most twice as near or
+  far a second, however hard the wheel is spun (a steady zoom, not the
+  city leaping notch by notch); the demo's tour
+  flies slower than reduced motion does, one flight to a search hit.
 - **Changes of look blended.** The heights (skyline, logarithmic, true
   size) and the colours (by type, by access) change over 1.2 s, heights
   and colours blended - never a jump of the whole picture - and at most
@@ -58,9 +76,11 @@ flash, and what is not claimed:
 
 As axross-amp's, at the output (`src/flash.rs`, `src/render/post.wgsl`):
 
-- The picture as shown is measured on the GPU on a grid of 48 x 27 cells:
-  each cell's mean relative luminance over its area (16 x 16 taps) and
-  saturated-red value (WCAG's definitions), read back two frames later.
+- The picture as shown is measured on the GPU on a grid of cells of 16 x
+  16 pixels in any window (80 x 50 at 1280 x 800, 40 x 27 at the smallest
+  window, 640 x 420; from 2560 x 1600 on the cells grow): each cell's mean
+  relative luminance over its pixels and saturated-red value (WCAG's
+  definitions), read back two frames later.
 - Each cell is followed with hysteresis: a transition is a swing of 0.1 or
   more whose darker end is below 0.8 (or 20 in the red value).
 - A *field* is a third of the picture each way (a 10° view when the city
@@ -91,54 +111,110 @@ As axross-amp's, at the output (`src/flash.rs`, `src/render/post.wgsl`):
 ## Measured
 
 `tests/flash.rs` renders the window frame by frame and holds the frames to
-an independent meter (`tests/support/m11.rs`, from axross-amp: at most six
-transitions in any second in any field): a boosted flight low over a dense
-city, a fast orbit, teleports pressed every frame, the search pillars and
-the highlight - and a picture that flashes on purpose at 7.5 Hz, which the
-meter must catch without the guard and which the guard must bring within
-the rule. Flashing test pictures (`test_picture` in post.wgsl) go
-through the whole pipeline at 60 frames a second, each one seen by the
-meter without the guard and held within the rule with it: checkerboards
-reversing with 2 to 24 checks across (240 to 20 pixels in the test's
-480 x 300 window) at 4 to 30 Hz, two halves in turn, a square, the whole
-picture at 4 and 20 Hz, saturated red, a half-strength strobe - and a
-strobe, a square and a checkerboard behind a boosted flight. And the
-guard must stay out of ordinary use: flying (also boosted and along a
-wall in a street), a next-hit flight, teleports, an orbit drag of 90° a
-second, Home, the wheel a notch a frame in and out, and the mouse thrown
-about (120° a second, turning back every 0.3 s, with a nod), a steady
-turn with Q and with Shift+E (80° and 140° a second), the heights grown
-into true size and back and the colours switched by access and by type
-twice a second (each change blended over 1.2 s, never a jump), at 30 frames a
-second with 20 000 and 200 000 files in a window of 1280 x 800 and at 60
-in one of 480 x 300 (60 frames a second at 1280 x 800 and 2 million
-files: `AFM_BIG=1`, slower, not part of every run) - no frame veiled,
-but where the picture itself, unguarded, flashes by the meter: in the
-480 x 300 window at 60 frames a second the lit windows of a boosted
-flight, of the wheel and of the Q turn stream across fields of a few
-hundred pixels and the meter counts 27 to 31 transitions a second in a
-field - there the guard may veil (the boosted flight 77 of 180 frames,
-the wheel 241 of 360), as is its job. A flight at the ordinary speed keeps at least 85 % of the
-contrast and of the bright pixels the same view has standing still.
+an independent meter (`tests/support/m11.rs`, from axross-amp: in any
+second, at most six transitions of a field - a third of the picture each
+way - where a quarter of its pixels swing by 0.1 or more in luminance one
+way within 40 ms; and saturated red the same).
+
+**What a screen shows.** Real screens refresh 60 to 240 times a second,
+and fine detail streaming past is sampled at that rate: at 30 frames a
+second a boosted flight read C 1 where at 60 it read 31 (review 7). So the
+picture as shown - veiled or not - is held to the meter at 60, 120 and
+240 frames a second, in the default window (1280 x 800), the smallest the
+program allows (640 x 420) and half a 1366 x 768 laptop's screen
+(683 x 700), for a flight high over 200 000 files (W), a boosted flight
+(Shift+W), Q and Shift+E held, the wheel spun a notch every sixtieth of a
+second, a teleport every 1.5 s - and the demo's tour (its first 30 s,
+offered at the first start) at 60, 120 and 240 in the default window and
+at 60 in the two small ones. Every case is within the rule as shown
+(C at most six):
+
+| Scene | Window | 60 Hz | 120 Hz | 240 Hz |
+|---|---|---|---|---|
+| flight (W) | 1280 x 800 | C 0 | C 0 | C 0 |
+| flight (W) | 640 x 420 | C 0 | C 0 | C 0 |
+| flight (W) | 683 x 700 | C 0 | C 0 | C 0 |
+| boosted (Shift+W) | 1280 x 800 | C 0 | C 0 | C 0 |
+| boosted (Shift+W) | 640 x 420 | C 0 | C 0 | C 0 |
+| boosted (Shift+W) | 683 x 700 | C 0 | C 0 | C 0 |
+| Q held | 1280 x 800 | C 0 | C 0 | C 6 |
+| Q held | 640 x 420 | C 0 | C 0 | C 1 |
+| Q held | 683 x 700 | C 0 | C 0 | C 1 |
+| Shift+E held | 1280 x 800 | C 0 | C 0 | C 1 |
+| Shift+E held | 640 x 420 | C 0 | C 1 | C 2 |
+| Shift+E held | 683 x 700 | C 0 | C 0 | C 1 |
+| the wheel | 1280 x 800 | C 0 | C 1 | C 2 |
+| the wheel | 640 x 420 | C 0 | C 1 | C 1 |
+| the wheel | 683 x 700 | C 0 | C 0 | C 0 |
+| teleports | 1280 x 800 | C 1 | C 1 | C 1 |
+| teleports | 640 x 420 | C 1 | C 1 | C 1 |
+| teleports | 683 x 700 | C 1 | C 1 | C 1 |
+| the demo's tour | 1280 x 800 | C 1 | C 1 | C 5 |
+| the demo's tour | 640 x 420 | C 1 | - | - |
+| the demo's tour | 683 x 700 | C 1 | - | - |
+
+(C: the most field transitions in any second as shown; the rule allows
+six. Nothing was veiled in any of these runs: the calming keeps the
+picture within the rule, the guard stays out. Q held at 240 Hz in the
+default window reads 6 and the tour at 240 Hz 5: within the rule, at its
+edge. Before the calming, review 7 read at 60 Hz: a boosted flight 31,
+Q held 19 - 30 in the smallest window - the tour 12.)
+
+The same scenes at 30 frames a second (with 20 000, 200 000 and, with
+`AFM_BIG=1`, 2 million files; also at 60 in the smallest window), the
+orbit dragged 90° a second, Home, the mouse thrown about (120° a second,
+turning back every 0.3 s, with a nod), a next-hit flight, the heights
+grown into true size and back and the colours switched twice a second
+(and P held: a change every 0.15 s, held to two a second) are metered as
+shown too, and must not be veiled where the picture unguarded is within
+the rule. A flight keeps at least half the mean light and 40 % of the
+contrast the same view has standing still (its fine sparkle traded for
+its average light: about 0.6 and 0.5 in the test).
+
+**The guard's own tests.** A picture that flashes on purpose at 7.5 Hz
+must be caught. Flashing test pictures (`test_picture` in post.wgsl) go
+through the whole pipeline at 60 frames a second in the smallest window,
+each one seen by the meter without the guard and held within the rule
+with it: checkerboards reversing with 2 to 24 checks across (320 to 27
+pixels) at 4 to 30 Hz, two halves in turn, a square, the whole picture at
+4 and 20 Hz, saturated red, a half-strength strobe - and a strobe, a
+square and a checkerboard behind a boosted flight. A checkerboard of
+single 16-pixel cells reversing at 7.5 Hz is caught on the default
+window's grid (80 x 50 cells), as on the smallest one.
+
+**Shimmer.** `tests/shimmer.rs` dives high over 200 000 files at 1920 x
+1080 with four samples a pixel (OpenGL, the owner's API) and counts the
+pixels of the view below that turn bright and back (or dark and back)
+within two frames: at 120 frames a second 1.32 % of them a frame before
+the calming, 0.07 % after (the 8 x 8 cells that do it: 9 601 and 154); at
+240, 0.14 % and 0.03 % (1 966 and 11 cells).
+
+**The strict per-pixel reading.** The meter's P - the share of a field
+whose pixels each swing more than six times in some second, not at the
+same time - counts a pixel that lit windows pass often, with no flash of
+the field; it is reported, not held (C, the rule's concurrent reading, is
+held). Over the tour it read 0.73 to 0.92 before the calming; now 0.02
+at 30 frames a second and 0.1 to 0.44 at 60 to 240.
 
 ## Not claimed
 
-The tests cover the scenes above at a few window sizes, on Mesa's software
-renderer. The guard sees the picture in cells of a 48th of its width: a
-pattern finer than that (checks of a few pixels) evens out inside a cell
-and is not seen - the city draws none that flashes; such a pattern is the
-meter's to find in a test, not the guard's. While the view moves, the guard
-lines each field of the last frame up with this one (a shift of up to
-three cells each way) and counts only the cells the shift does not explain:
-so a pattern of checks narrower than about eight cells (a sixth of the
-picture's width) reversing behind a moving view can look like motion to it
-- while the view is still it is caught at any size from a cell up. In a
-small window (480 x 300) at 60 frames a second, brisk motion - a boosted
-flight, the wheel, a Q turn - streams the city's fine lit windows across
-the picture so fast that the meter, pixel by pixel, counts more than six
-transitions a second in a field; the guard, cell by cell, sees motion
-there and veils it only sometimes (not the Q turn), so such motion in
-a small window is not claimed to be within the rule.
+The tests cover the scenes above, rendered by Mesa's software renderer
+(llvmpipe) and read by the meter from the rendered frames - not a real
+GPU, not a real screen. The guard sees the picture in cells of 16 pixels
+(larger from 2560 x 1600 on): a pattern finer than that (checks of a few
+pixels) evens out inside a cell and is not seen by it - the city draws
+none that flashes (its fine detail is calmed by its speed); such a
+pattern is the meter's to find in a test. While the view moves, the
+guard lines each field of the last frame up with this one (a shift of up
+to three cells each way) and counts only the cells the shift does not
+explain: a pattern of checks narrower than about eight cells reversing
+behind a moving view can look like motion to it - while the view is
+still it is caught at any size from a cell up. The guard treats dense
+detail streaming past as motion (by design: lit things moving across are
+no flash); that such motion stays within the rule is the calming's work
+and is what the tests above measure, at the frame rates and window sizes
+named - a faster turn, a larger screen than 2560 x 1600 or a frame rate
+other than these is not measured.
 
 A monitor's brightness, a very large screen at close range or a GPU that
 renders differently are not measured. If you or anyone watching

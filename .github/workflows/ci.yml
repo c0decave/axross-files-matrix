@@ -98,14 +98,26 @@ jobs:
           set -o pipefail
           cargo test --no-fail-fast 2>&1 | tee target/test-output.log \
             || { python3 scripts/test_failures.py target/test-output.log; exit 1; }
-      - name: "Tests (no GPU on these runners: the picture tests are skipped)"
+      # (macOS and Windows read files for the viewer in the program's own
+      # process: the hostile corpus, its fuzzer and the readers' tests run
+      # there too; the window's picture tests need a GPU these runners
+      # lack)
+      - name: "Tests (no GPU on these runners: the readers' tests, not the pictures)"
         if: runner.os != 'Linux'
         shell: bash
         run: |
           set -o pipefail
           PYTHON=$(command -v python3 || command -v python)
-          cargo test --no-fail-fast --lib --bins 2>&1 | tee target/test-output.log \
+          cargo test --no-fail-fast --lib --bins --test viewer --test viewer_hostile --test viewer_child --test cache 2>&1 | tee target/test-output.log \
             || { "$PYTHON" scripts/test_failures.py target/test-output.log; exit 1; }
+      - name: The crate as crates.io would take it (packaged, its size checked)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cargo package --locked --no-verify
+          size=$(stat -c %s target/package/axross-files-matrix-*.crate)
+          echo "package: $size bytes"
+          test "$size" -lt 10000000
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

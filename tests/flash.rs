@@ -14,8 +14,9 @@ use egui_kittest::Harness;
 use support::m11::{M11, Reading};
 use support::{Scratch, harness, options, settle};
 
-const W: f32 = 480.0;
-const H: f32 = 300.0;
+/// The smallest window the program allows.
+const W: f32 = 640.0;
+const H: f32 = 420.0;
 const FPS: f32 = 30.0;
 
 fn measure(
@@ -327,25 +328,10 @@ fn halves_squares_red_and_flashes_in_flight_are_caught() {
 /// What a scenario of ordinary use does each frame (`k` from 0).
 type Act = fn(&mut Harness<'static, App>, usize, f32);
 
-/// Frames in which the guard veiled any part of the picture while `act`
-/// ran for `seconds` (after two calm seconds), in a window of `size`
-/// at `fps` (every frame rendered, as the guard sees them).
-fn veiled(
-    files: usize,
-    fps: f32,
-    size: egui::Vec2,
-    name: &str,
-    seconds: f32,
-    setup: Act,
-    act: Act,
-) -> usize {
-    let guard = std::env::var_os("AFM_NO_GUARD").is_none();
-    let meter = std::env::var_os("AFM_VEIL_METER").is_some();
-    veiled_with(files, fps, size, name, seconds, setup, act, guard, meter).0
-}
-
-/// [`veiled`], the guard on or off, and the meter's reading of what was
-/// shown when asked for.
+/// Frames in which the guard (on or off) veiled any part of the picture
+/// while `act` ran for `seconds` (after two calm seconds), in a window of
+/// `size` at `fps` (every frame rendered, as the guard sees them), and the
+/// meter's reading of what was shown when asked for.
 #[allow(clippy::too_many_arguments)]
 fn veiled_with(
     files: usize,
@@ -531,6 +517,12 @@ fn wheel(h: &mut Harness<'static, App>, k: usize, fps: f32) {
     if k < (1.0 * fps) as usize {
         return;
     }
+    // (a notch every sixtieth of a second, whatever the frame rate: a
+    // wheel spun hard - a screen at 120 Hz does not turn it faster)
+    let every = (fps / 60.0).round().max(1.0) as usize;
+    if !k.is_multiple_of(every) {
+        return;
+    }
     let mid = h.ctx.content_rect().center();
     h.hover_at(mid);
     let dir = if ((k as f32 / fps / 0.8) as usize).is_multiple_of(2) {
@@ -571,14 +563,14 @@ fn over_the_roofs(h: &mut Harness<'static, App>, _: usize, _: f32) {
 }
 
 fn turn_left(h: &mut Harness<'static, App>, k: usize, _: f32) {
-    // Q held: a steady spin (80 degrees a second)
+    // Q held: a steady spin (45 degrees a second)
     if k == 0 {
         h.key_down(egui::Key::Q);
     }
 }
 
 fn turn_right_fast(h: &mut Harness<'static, App>, k: usize, _: f32) {
-    // Shift+E held: the faster spin (140 degrees a second)
+    // Shift+E held: the faster spin (80 degrees a second)
     if k == 0 {
         h.event(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
         h.key_down(egui::Key::E);
@@ -692,7 +684,12 @@ fn ordinary_use_is_never_veiled_in(files: usize, fps: f32, size: egui::Vec2) {
         {
             continue;
         }
-        let v = veiled(files, fps, size, name, seconds, setup, act);
+        // (what is shown - veiled or not - held to the meter always)
+        let guard = std::env::var_os("AFM_NO_GUARD").is_none();
+        let (v, shown) = veiled_with(files, fps, size, name, seconds, setup, act, guard, true);
+        if let Some(r) = shown.filter(|r| r.fails()) {
+            bad.push(format!("{name}: as shown C {:?}", r.c));
+        }
         if v > 0 {
             // (veiled: only where the picture, unguarded, flashes by the
             // independent meter - then the veil is the guard's job)
@@ -714,9 +711,8 @@ fn ordinary_use_is_never_veiled_in(files: usize, fps: f32, size: egui::Vec2) {
 
 #[test]
 fn ordinary_use_is_never_veiled_in_a_small_window_200k_60fps() {
-    // (a small window: each cell of the guard's grid a few pixels - where
-    // a thrown mouse and the wheel came closest)
-    ordinary_use_is_never_veiled_in(200_000, 60.0, egui::vec2(480.0, 300.0));
+    // (the smallest window the program allows)
+    ordinary_use_is_never_veiled_in(200_000, 60.0, egui::vec2(640.0, 420.0));
 }
 
 #[test]
@@ -797,10 +793,10 @@ fn look_of(img: &image::RgbaImage) -> (f32, f32, f32) {
     )
 }
 
-/// A flight at the ordinary speed keeps the city's look: in flight the
-/// picture keeps at least 85 % of the contrast and of the bright pixels it
-/// has standing still at the same place (what streams past near is calmed;
-/// the skyline ahead, the edges' glow and the rain are not).
+/// A flight keeps the city's look: in flight the picture keeps at least
+/// half its mean light and 40 % of the contrast it has standing still at
+/// the same place (what streams past is calmed to its mean light - no dark
+/// or grey picture in motion).
 #[test]
 fn flight_keeps_the_look_of_the_city() {
     if !support::gpu_available() {
@@ -886,9 +882,15 @@ fn flight_keeps_the_look_of_the_city() {
             "{name}: motion {motion:.2}; in flight against still: mean x{:.2}, contrast x{contrast:.2}, bright pixels x{bright:.2}",
             a.0 / b.0.max(1e-6)
         );
-        if held && (contrast < 0.85 || bright < 0.85) {
+        // (fast motion trades the fine sparkle - lit windows, specks, the
+        // outlines' glow - for its mean light, and blends the picture a
+        // little with its slow average: at 120 frames a second that
+        // sparkle flashed by the meter. The city keeps its light and
+        // half its contrast: no dark or grey mush)
+        let mean = a.0 / b.0.max(1e-6);
+        if held && (contrast < 0.4 || mean < 0.5) {
             bad.push(format!(
-                "{name}: contrast x{contrast:.2}, bright x{bright:.2}"
+                "{name}: mean x{mean:.2}, contrast x{contrast:.2}, bright x{bright:.2}"
             ));
         }
     }
@@ -1141,4 +1143,213 @@ fn the_demo_is_never_veiled() {
         }
     }
     assert!(bad.is_empty(), "{bad:?}");
+}
+
+/// What a display at `fps` frames a second shows, held to the meter
+/// whether the guard veils or not (the picture as shown): ordinary use -
+/// a flight, a boosted flight, Q and Shift+E held, the wheel, teleports -
+/// over a city of 200 000 files in a window of `size`. Real screens run
+/// at 60 to 240 Hz: fine detail streaming past at 30 frames a second is
+/// sampled too coarsely to show what they show. AFM_RATES_ONLY=boost,...
+/// runs some; AFM_RATES_SECONDS the metered seconds (3).
+fn shown_within_the_rule_at(fps: f32, size: egui::Vec2) {
+    if !support::gpu_available() {
+        return;
+    }
+    let s = Scratch::new(&format!("rates-{fps}-{}", size.x));
+    std::fs::create_dir_all(s.0.join("config")).unwrap();
+    std::fs::write(s.0.join("config/settings.json"), br#"{"hint_seen": true}"#).unwrap();
+    let mut opts = options(&s);
+    opts.synthetic = Some(200_000);
+    opts.hardware = false;
+    opts.fixed_lod = false;
+    opts.flash_guard = true;
+    opts.step = Some(1.0 / fps);
+    let mut h = harness(opts, size);
+    settle(&mut h);
+    let only = std::env::var("AFM_RATES_ONLY").ok();
+    let seconds: f32 = std::env::var("AFM_RATES_SECONDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3.0);
+    let scenarios: [(&str, Act, Act); 6] = [
+        ("fly", high_over_the_city, fly),
+        ("boost", high_over_the_city, boost),
+        ("turn-q", over_the_roofs, turn_left),
+        ("turn-shift-e", in_a_street, turn_right_fast),
+        ("wheel", first_view, wheel),
+        ("teleports", first_view, teleports),
+    ];
+    let mut bad = Vec::new();
+    for (name, setup, act) in scenarios {
+        if only
+            .as_deref()
+            .is_some_and(|o| !o.split(',').any(|x| x == name))
+        {
+            continue;
+        }
+        // (from rest, nothing held)
+        for k in [egui::Key::W, egui::Key::Q, egui::Key::E] {
+            h.key_up(k);
+        }
+        h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+        h.state_mut()
+            .camera
+            .set_mode(axross_files_matrix::camera::Mode::Orbit);
+        h.state_mut().overview(false);
+        h.state_mut().camera.vel = axross_files_matrix::math::Vec3::ZERO;
+        setup(&mut h, 0, fps);
+        for _ in 0..(1.0 * fps) as usize {
+            h.step();
+            let _ = h.render();
+        }
+        let mut m = M11::new(size.x as usize, size.y as usize, fps);
+        let frames = ((seconds + if name == "wheel" { 1.0 } else { 0.0 }) * fps) as usize;
+        let mut veiled = 0;
+        for k in 0..frames {
+            act(&mut h, k, fps);
+            h.step();
+            let img = h.render().expect("rendered");
+            if img.width() as f32 == size.x && img.height() as f32 == size.y {
+                m.push_rgba(&img);
+            }
+            // (AFM_RATES_SHOTS=DIR: three frames in a row, to look at)
+            if let Some(dir) = std::env::var_os("AFM_RATES_SHOTS")
+                && (frames / 2..frames / 2 + 3).contains(&k)
+            {
+                let dir = std::path::PathBuf::from(dir);
+                std::fs::create_dir_all(&dir).unwrap();
+                img.save(dir.join(format!("{name}-{}-{fps}-{k}.png", size.x)))
+                    .unwrap();
+            }
+            veiled += h.state_mut().guard_veiling() as usize;
+        }
+        let r = m.reading();
+        eprintln!(
+            "RATES {name} {}x{} {fps} fps: veiled {veiled} of {frames}; as shown C {:?} P {:.2} F {:?}{}",
+            size.x,
+            size.y,
+            r.c,
+            r.p[0],
+            r.f,
+            if r.fails() { " FAILS" } else { "" }
+        );
+        if r.fails() {
+            bad.push(format!("{name}: C {:?}", r.c));
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "{}x{} at {fps} fps: {bad:?}",
+        size.x,
+        size.y
+    );
+}
+
+/// The demo's tour (offered at the first start), its first 30 s as a
+/// display at `fps` shows it, held to the meter.
+fn the_tour_within_the_rule_at(fps: f32, size: egui::Vec2) {
+    if !support::gpu_available() {
+        return;
+    }
+    let s = Scratch::new(&format!("rates-tour-{fps}-{}", size.x));
+    std::fs::create_dir_all(s.0.join("config")).unwrap();
+    std::fs::write(s.0.join("config/settings.json"), br#"{"hint_seen": true}"#).unwrap();
+    let mut opts = options(&s);
+    opts.demo = true;
+    opts.demo_scale = 0.3;
+    opts.flash_guard = true;
+    opts.fixed_lod = false;
+    opts.step = Some(1.0 / fps);
+    let mut h = harness(opts, size);
+    settle(&mut h);
+    let seconds: f32 = std::env::var("AFM_TOUR_SECONDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(30.0);
+    let mut m = M11::new(size.x as usize, size.y as usize, fps);
+    let mut veiled = 0;
+    let frames = (seconds * fps) as usize;
+    for _ in 0..frames {
+        h.step();
+        let img = h.render().expect("rendered");
+        if img.width() as f32 == size.x && img.height() as f32 == size.y {
+            m.push_rgba(&img);
+        }
+        veiled += h.state_mut().guard_veiling() as usize;
+    }
+    let r = m.reading();
+    eprintln!(
+        "RATES tour {}x{} {fps} fps: veiled {veiled} of {frames}; as shown C {:?} P {:.2} F {:?}{}",
+        size.x,
+        size.y,
+        r.c,
+        r.p[0],
+        r.f,
+        if r.fails() { " FAILS" } else { "" }
+    );
+    assert!(!r.fails(), "the tour at {fps} fps, {size:?}: {r:?}");
+}
+
+const DEFAULT_WINDOW: egui::Vec2 = egui::vec2(1280.0, 800.0);
+/// The smallest window the program allows.
+const SMALLEST: egui::Vec2 = egui::vec2(640.0, 420.0);
+/// Half a 1366 x 768 laptop's screen.
+const HALF_SCREEN: egui::Vec2 = egui::vec2(683.0, 700.0);
+
+#[test]
+fn ordinary_use_at_60_hz_default_window() {
+    shown_within_the_rule_at(60.0, DEFAULT_WINDOW);
+}
+#[test]
+fn ordinary_use_at_60_hz_smallest_window() {
+    shown_within_the_rule_at(60.0, SMALLEST);
+}
+#[test]
+fn ordinary_use_at_60_hz_half_screen() {
+    shown_within_the_rule_at(60.0, HALF_SCREEN);
+}
+#[test]
+fn ordinary_use_at_120_hz_default_window() {
+    shown_within_the_rule_at(120.0, DEFAULT_WINDOW);
+}
+#[test]
+fn ordinary_use_at_120_hz_smallest_window() {
+    shown_within_the_rule_at(120.0, SMALLEST);
+}
+#[test]
+fn ordinary_use_at_120_hz_half_screen() {
+    shown_within_the_rule_at(120.0, HALF_SCREEN);
+}
+#[test]
+fn ordinary_use_at_240_hz_default_window() {
+    shown_within_the_rule_at(240.0, DEFAULT_WINDOW);
+}
+#[test]
+fn ordinary_use_at_240_hz_smallest_window() {
+    shown_within_the_rule_at(240.0, SMALLEST);
+}
+#[test]
+fn ordinary_use_at_240_hz_half_screen() {
+    shown_within_the_rule_at(240.0, HALF_SCREEN);
+}
+#[test]
+fn the_tour_at_60_hz() {
+    the_tour_within_the_rule_at(60.0, DEFAULT_WINDOW);
+}
+#[test]
+fn the_tour_at_120_hz() {
+    the_tour_within_the_rule_at(120.0, DEFAULT_WINDOW);
+}
+#[test]
+fn the_tour_at_240_hz() {
+    the_tour_within_the_rule_at(240.0, DEFAULT_WINDOW);
+}
+#[test]
+fn the_tour_at_60_hz_smallest_window() {
+    the_tour_within_the_rule_at(60.0, SMALLEST);
+}
+#[test]
+fn the_tour_at_60_hz_half_screen() {
+    the_tour_within_the_rule_at(60.0, HALF_SCREEN);
 }

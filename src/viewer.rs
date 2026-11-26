@@ -121,7 +121,14 @@ pub fn sniff(head: &[u8], name: &str) -> ViewKind {
         crate::preview::looks_like_text(&h[..h.len().min(8192)])
             || crate::preview::other_text(&h[..h.len().min(8192)]).is_some()
     };
-    let bom = at(0, b"\xef\xbb\xbf") || at(0, b"\xff\xfe") || at(0, b"\xfe\xff");
+    // (UTF-8's mark before bytes that are no text: no text either)
+    if at(0, b"\xef\xbb\xbf") && !crate::preview::looks_like_text(&h[3..h.len().min(8192)]) {
+        return ViewKind::Hex;
+    }
+    let bom = at(0, b"\xef\xbb\xbf")
+        || at(0, b"\xff\xfe")
+        || at(0, b"\xfe\xff")
+        || at(0, b"\0\0\xfe\xff");
     if bom && textual(h) {
         return text_kind(name);
     }
@@ -399,8 +406,8 @@ impl Bytes for MemFile {
 
 /// How long the readers may work on one file (the reading of its bytes
 /// not counted), and what they may keep of it.
-pub const PARSE_TIME: Duration = Duration::from_secs(20);
-pub const MAX_RETAINED: usize = 256 << 20;
+pub const PARSE_TIME: Duration = Duration::from_secs(8);
+pub const MAX_RETAINED: usize = 64 << 20;
 
 /// A loading's cancel flag, its progress (bytes read so far), the
 /// readers' deadline and what they have kept (their budget).
@@ -1161,6 +1168,17 @@ pub mod pdf {
                     i = skip_literal(b, i);
                     nums = [None, None];
                 }
+                // a hex string is skipped whole too (`<` alone; `<<` is a
+                // dictionary): an " obj" inside it starts nothing
+                b'<' if b.get(i + 1) != Some(&b'<') => {
+                    i = find(b, b">", i + 1).map_or(b.len(), |e| e + 1);
+                    nums = [None, None];
+                }
+                b'<' => {
+                    // (`<<`: both brackets at once - the second is no hex)
+                    i += 2;
+                    nums = [None, None];
+                }
                 b'0'..=b'9' => {
                     let s = i;
                     while i < b.len() && b[i].is_ascii_digit() {
@@ -1182,6 +1200,8 @@ pub mod pdf {
                         && num < u32::MAX as u64
                     {
                         nums = [None, None];
+                        // (the cancel and the deadline heard object by object)
+                        p.check()?;
                         let mut q = P {
                             b,
                             at: i,
@@ -1189,6 +1209,10 @@ pub mod pdf {
                             scan: SCAN,
                         };
                         let Some(dict) = q.value(0) else {
+                            // (what it read is no object's start: past it -
+                            // an unended value is read once, not again from
+                            // each " obj" inside it)
+                            i = q.at.max(i);
                             continue;
                         };
                         p.take(OBJECT_BYTES - q.left)?;
@@ -2130,6 +2154,32 @@ pub mod archive {
 
     /// The most entries listed.
     pub const MAX_ENTRIES: usize = 20_000;
+    /// The most characters of an entry's name kept (the rest said by its
+    /// length): a name of 64 KB of control bytes is no row of 262 140
+    /// glyphs.
+    pub const NAME_CHARS: usize = 240;
+    /// The most bytes of names kept over a whole listing.
+    pub const NAMES_BYTES: usize = 4 << 20;
+
+    /// An entry's name as shown: control characters escaped, cut at
+    /// [`NAME_CHARS`] with its length said; counted against the reading's
+    /// budget (and the cancel heard).
+    pub fn entry_name(raw: &[u8], total: &mut usize, p: &Progress) -> Result<String, String> {
+        p.check()?;
+        // (four bytes a character at most: no more is escaped than kept)
+        let head = &raw[..raw.len().min(NAME_CHARS * 4)];
+        let text = crate::preview::safe_text(head);
+        let mut name: String = text.chars().take(NAME_CHARS).collect();
+        if name.len() < text.len() || head.len() < raw.len() {
+            name.push_str(&format!("… ({} bytes)", raw.len()));
+        }
+        *total += name.len();
+        if *total > NAMES_BYTES {
+            return Err("its names are too long to list: a damaged or hostile archive".into());
+        }
+        p.take(name.len() + 32)?;
+        Ok(name)
+    }
 
     pub fn read_list(
         src: &dyn Bytes,
@@ -2148,7 +2198,7 @@ pub mod archive {
                 size.unwrap_or(super::MAX_FILE).min(super::MAX_FILE),
                 p,
             )?;
-            let (e, more) = tar(&b);
+            let (e, more) = tar(&b, p)?;
             return Ok((
                 e,
                 vec![("format".into(), "TAR".into())],
@@ -2170,7 +2220,7 @@ pub mod archive {
                 ));
             };
             if inner.get(257..262) == Some(b"ustar") {
-                let (e, more) = tar(&inner);
+                let (e, more) = tar(&inner, p)?;
                 return Ok((
                     e,
                     vec![("format".into(), "TAR in gzip".into())],
@@ -2241,6 +2291,7 @@ pub mod archive {
         let cd = read(src, cd_off, cd_size, p)?;
         let mut out = Vec::new();
         let mut at = 0usize;
+        let mut names = 0usize;
         while at + 46 <= cd.len() && out.len() < MAX_ENTRIES {
             if cd[at..at + 4] != *b"PK\x01\x02" {
                 break;
@@ -2252,8 +2303,8 @@ pub mod archive {
             let Some(name) = cd.get(at + 46..at + 46 + nlen) else {
                 break;
             };
-            let name = crate::preview::safe_text(name);
-            let dir = name.ends_with('/');
+            let dir = name.ends_with(b"/");
+            let name = entry_name(name, &mut names, p)?;
             out.push((name, usize_, dir));
             at += 46 + nlen + elen + clen;
         }
@@ -2276,30 +2327,37 @@ pub mod archive {
         u64::from_str_radix(s.trim_matches(|c: char| c == '\0' || c == ' '), 8).unwrap_or(0)
     }
 
-    /// A tar's entries (whether the listing stopped short).
-    pub fn tar(b: &[u8]) -> (Vec<(String, u64, bool)>, bool) {
+    /// A tar's entries (whether the listing stopped short); the names
+    /// counted, the cancel and the deadline heard entry by entry.
+    #[allow(clippy::type_complexity)]
+    pub fn tar(b: &[u8], p: &Progress) -> Result<(Vec<(String, u64, bool)>, bool), String> {
         let mut out = Vec::new();
         let mut at = 0usize;
-        let mut long: Option<String> = None;
+        let mut long: Option<Vec<u8>> = None;
+        let mut names = 0usize;
         while out.len() < MAX_ENTRIES {
+            p.check()?;
             // (every header-made offset checked: a size near 2^64 ends it)
             let Some(h) = at.checked_add(512).and_then(|e| b.get(at..e)) else {
                 break;
             };
             if h.iter().all(|&c| c == 0) {
-                return (out, false);
+                return Ok((out, false));
             }
             let size = octal(&h[124..136]);
             let kind = h[156];
-            let mut name = String::from_utf8_lossy(&h[..100])
-                .trim_end_matches('\0')
-                .to_string();
+            let trim = |x: &[u8]| -> Vec<u8> {
+                let end = x.iter().position(|&c| c == 0).unwrap_or(x.len());
+                x[..end].to_vec()
+            };
+            let mut name = trim(&h[..100]);
             if &h[257..262] == b"ustar" {
-                let prefix = String::from_utf8_lossy(&h[345..500])
-                    .trim_end_matches('\0')
-                    .to_string();
+                let prefix = trim(&h[345..500]);
                 if !prefix.is_empty() {
-                    name = format!("{prefix}/{name}");
+                    let mut full = prefix;
+                    full.push(b'/');
+                    full.extend_from_slice(&name);
+                    name = full;
                 }
             }
             let data = at + 512;
@@ -2310,18 +2368,10 @@ pub mod archive {
             if kind == b'L' {
                 long = b
                     .get(data..data.saturating_add((size as usize).min(4096)))
-                    .map(|x| {
-                        String::from_utf8_lossy(x)
-                            .trim_end_matches('\0')
-                            .to_string()
-                    });
+                    .map(trim);
             } else if !matches!(kind, b'x' | b'g') {
                 let name = long.take().unwrap_or(name);
-                out.push((
-                    crate::preview::safe_text(name.as_bytes()),
-                    size,
-                    kind == b'5',
-                ));
+                out.push((entry_name(&name, &mut names, p)?, size, kind == b'5'));
             }
             at = match data.checked_add(blocks) {
                 Some(n) => n,
@@ -2329,7 +2379,7 @@ pub mod archive {
             };
         }
         let more = at.checked_add(512).is_some_and(|e| e <= b.len()) || out.len() >= MAX_ENTRIES;
-        (out, more)
+        Ok((out, more))
     }
 }
 
@@ -2345,7 +2395,7 @@ pub mod sqlite {
     const MAX_PAGES: usize = 4000;
     const VALUE_MAX: usize = 64 * 1024;
     pub const MAX_COLUMNS: usize = 64;
-    pub const CELL_CHARS: usize = 256;
+    pub const CELL_CHARS: usize = 32;
     pub const MAX_TABLES: usize = 64;
 
     struct Db<'a> {
@@ -2665,7 +2715,7 @@ pub mod sqlite {
             if v.first().map(String::as_str) != Some("table") || v.len() < 5 {
                 continue;
             }
-            let name = v[1].clone();
+            let name: String = v[1].chars().take(200).collect();
             if name.starts_with("sqlite_") {
                 continue;
             }
@@ -2729,7 +2779,7 @@ pub mod child {
     pub const FLAG: &str = "--viewer-child";
     /// What the readers' process may take: address space, processor time.
     pub const MEMORY: u64 = 1536 << 20;
-    pub const CPU_SECONDS: u64 = 30;
+    pub const CPU_SECONDS: u64 = 12;
     /// The most its answer may be (a picture's pixels and the rest).
     const ANSWER_MAX: usize = 256 << 20;
 
@@ -2921,7 +2971,7 @@ pub mod child {
             out
         });
         // waits: a cancel, or past its time, ends it
-        let deadline = std::time::Instant::now() + PARSE_TIME + Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + PARSE_TIME + Duration::from_secs(5);
         let status = loop {
             match proc_.try_wait() {
                 Ok(Some(st)) => break Some(st),

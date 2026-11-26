@@ -413,6 +413,23 @@ fn alloc_of(m: &std::fs::Metadata) -> u64 {
     m.len()
 }
 
+/// Whether the file system `path` is on is mounted read-only (an ISO, a
+/// snapshot, a read-only export or bind mount).
+#[cfg(unix)]
+pub fn read_only_fs(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: a NUL-ended path and a zeroed struct statvfs fills
+    let mut v: libc::statvfs = unsafe { std::mem::zeroed() };
+    (unsafe { libc::statvfs(c.as_ptr(), &mut v) } == 0) && v.f_flag & libc::ST_RDONLY != 0
+}
+#[cfg(not(unix))]
+pub fn read_only_fs(_: &Path) -> bool {
+    false
+}
+
 /// The entries of a local folder are handed on in pieces of this many: a
 /// folder of millions streams like a tree of them.
 const PIECE: usize = 8192;
@@ -433,6 +450,7 @@ fn read_local(
     let mut out = Vec::new();
     let mut seen = 0usize;
     let mut cut = false;
+    let ro = read_only_fs(path);
     for e in std::fs::read_dir(path)? {
         let Ok(e) = e else { continue };
         if seen >= cap {
@@ -460,7 +478,11 @@ fn read_local(
                 if kind == Kind::Dir { 0 } else { alloc_of(m) },
                 mtime_of(m),
                 kind == Kind::Dir && device.is_some_and(|d| d != device_of(m)),
-                perm_of(m, kind),
+                if ro {
+                    perm_of(m, kind).on_read_only()
+                } else {
+                    perm_of(m, kind)
+                },
             ),
             // (its metadata denied: nothing can be said - on Windows an
             // ACL that denies)
@@ -605,6 +627,12 @@ mod deep {
         let dir = Dir(dir);
         // SAFETY: the stream's own descriptor
         let dfd = unsafe { libc::dirfd(dir.0) };
+        // (a file system mounted read-only: nothing written there)
+        // SAFETY: an open descriptor and a zeroed struct fstatvfs fills
+        let ro = {
+            let mut v: libc::statvfs = unsafe { std::mem::zeroed() };
+            (unsafe { libc::fstatvfs(dfd, &mut v) } == 0) && v.f_flag & libc::ST_RDONLY != 0
+        };
         let mut out = Vec::new();
         let mut seen = 0usize;
         loop {
@@ -656,13 +684,14 @@ mod deep {
             let foreign = ok && kind == Kind::Dir && device.is_some_and(|d| d != st.st_dev as u64);
             #[allow(clippy::unnecessary_cast)]
             let perm = if ok {
-                crate::tree::Perm::unix(
+                let p = crate::tree::Perm::unix(
                     st.st_mode as u32,
                     st.st_uid as u32,
                     st.st_gid as u32,
                     kind,
                     crate::tree::Me::current(),
-                )
+                );
+                if ro { p.on_read_only() } else { p }
             } else {
                 crate::tree::Perm::default()
             };
@@ -1472,6 +1501,37 @@ pub fn walk_blocking_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_read_only_mount_is_written_by_nobody() {
+        // the mode may say "rw", the mount says no
+        let p = Perm::plain(true, false);
+        assert!(p.can(Perm::WRITE));
+        assert!(!p.on_read_only().can(Perm::WRITE));
+        assert!(p.on_read_only().can(Perm::READ));
+        // (a read-only mount of this machine, where there is one: its
+        // entries listed with no write)
+        let Some(ro) = ["/usr/lib", "/etc", "/proc/sys", "/sys"]
+            .iter()
+            .map(Path::new)
+            .find(|p| read_only_fs(p))
+        else {
+            eprintln!("no read-only mount here: only the rule checked");
+            return;
+        };
+        let mut found = Vec::new();
+        read_local(ro, 200, None, |f, _| {
+            found.extend(f);
+            true
+        })
+        .unwrap();
+        assert!(!found.is_empty());
+        assert!(
+            found.iter().all(|f| !f.perm.can(Perm::WRITE)),
+            "{}",
+            ro.display()
+        );
+    }
     use crate::testdir::Scratch;
     use serde_json::json;
     use std::ffi::OsStr;

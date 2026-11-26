@@ -24,14 +24,87 @@
 //! black) - and the veil lifts a second after the danger has passed,
 //! slowly.
 
-/// The grid's cells across and down (the luminance texture's size).
+/// A cell's side in the picture's pixels: the guard sees a small window
+/// as finely as a large one (a pattern of checks a cell wide is seen in
+/// any window; a cell a 48th of the width was 13 pixels at the smallest
+/// window and 40 at 1080p).
+pub const CELL_PX: u32 = 16;
+/// The most cells across and down (2560 x 1600 at 16 pixels; a larger
+/// picture's cells are larger), and the fewest.
+pub const MAX_W: usize = 160;
+pub const MAX_H: usize = 100;
+const MIN_W: usize = 24;
+const MIN_H: usize = 14;
+/// The grid of the tests (and before the first picture).
 pub const GRID_W: usize = 48;
 pub const GRID_H: usize = 27;
-/// A field: a third of the picture each way, moved by a twelfth.
-const FIELD_W: usize = GRID_W / 3;
-const FIELD_H: usize = GRID_H / 3;
-const STRIDE_W: usize = GRID_W / 12;
-const STRIDE_H: usize = GRID_H / 9;
+
+/// The cells across and down for a picture of `w` x `h` pixels (the
+/// luminance shader works the same out of the viewport: keep them alike).
+pub fn grid_for(w: u32, h: u32) -> Grid {
+    Grid {
+        w: (w.div_ceil(CELL_PX) as usize).clamp(MIN_W, MAX_W),
+        h: (h.div_ceil(CELL_PX) as usize).clamp(MIN_H, MAX_H),
+    }
+}
+
+/// The guard's grid: its cells across and down; a field a third of the
+/// picture each way, moved by a twelfth across and a ninth down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Grid {
+    pub w: usize,
+    pub h: usize,
+}
+
+impl Grid {
+    pub fn n(&self) -> usize {
+        self.w * self.h
+    }
+    fn fw(&self) -> usize {
+        self.w / 3
+    }
+    fn fh(&self) -> usize {
+        self.h / 3
+    }
+    fn origins(&self) -> Vec<(usize, usize)> {
+        let (sw, sh) = ((self.w / 12).max(1), (self.h / 9).max(1));
+        let (fw, fh) = (self.fw(), self.fh());
+        (0..=(self.h - fh) / sh)
+            .flat_map(|fy| (0..=(self.w - fw) / sw).map(move |fx| (fx * sw, fy * sh)))
+            .collect()
+    }
+    /// For each cell, the field whose middle is nearest.
+    fn nearest(&self) -> Vec<usize> {
+        let fields = self.origins();
+        let (fw, fh) = (self.fw() as f32, self.fh() as f32);
+        (0..self.n())
+            .map(|i| {
+                let (x, y) = ((i % self.w) as f32 + 0.5, (i / self.w) as f32 + 0.5);
+                fields
+                    .iter()
+                    .enumerate()
+                    .min_by(|a, b| {
+                        let d = |f: &(usize, usize)| {
+                            let cx = f.0 as f32 + fw * 0.5 - x;
+                            let cy = f.1 as f32 + fh * 0.5 - y;
+                            cx * cx + cy * cy
+                        };
+                        d(a.1).total_cmp(&d(b.1))
+                    })
+                    .map_or(0, |(k, _)| k)
+            })
+            .collect()
+    }
+}
+
+impl Default for Grid {
+    fn default() -> Grid {
+        Grid {
+            w: GRID_W,
+            h: GRID_H,
+        }
+    }
+}
 /// WCAG's thresholds.
 const STEP: f32 = 0.1;
 const DARK: f32 = 0.8;
@@ -130,6 +203,11 @@ struct Field {
 /// The guard's state.
 #[derive(Clone, Debug)]
 pub struct FlashGuard {
+    /// Its grid (another picture size: begun anew), its fields' origins
+    /// and each cell's nearest field.
+    pub grid: Grid,
+    origins: Vec<(usize, usize)>,
+    nearest: Vec<usize>,
     lum: Vec<Track>,
     red: Vec<Track>,
     fields: Vec<Field>,
@@ -157,19 +235,22 @@ impl Default for FlashGuard {
     }
 }
 
-fn field_origins() -> impl Iterator<Item = (usize, usize)> {
-    (0..=(GRID_H - FIELD_H) / STRIDE_H).flat_map(|fy| {
-        (0..=(GRID_W - FIELD_W) / STRIDE_W).map(move |fx| (fx * STRIDE_W, fy * STRIDE_H))
-    })
-}
-
 impl FlashGuard {
     pub fn new() -> FlashGuard {
+        FlashGuard::with_grid(Grid::default())
+    }
+
+    /// A guard for a grid of `grid` cells.
+    pub fn with_grid(grid: Grid) -> FlashGuard {
+        let origins = grid.origins();
         FlashGuard {
+            grid,
+            nearest: grid.nearest(),
+            fields: vec![Field::default(); origins.len()],
+            origins,
             lum: Vec::new(),
             red: Vec::new(),
-            fields: vec![Field::default(); field_origins().count()],
-            veil: vec![0.0; GRID_W * GRID_H],
+            veil: vec![0.0; grid.n()],
             time: 0.0,
             prev_lum: Vec::new(),
             prev_red: Vec::new(),
@@ -189,7 +270,10 @@ impl FlashGuard {
     /// One measured frame (`lum` and `red` per cell, row by row), `dt`
     /// seconds after the last; the veil per cell.
     pub fn update(&mut self, lum: &[f32], red: &[f32], dt: f32) -> &[f32] {
-        let n = GRID_W * GRID_H;
+        let grid = self.grid;
+        let (gw, gh) = (grid.w, grid.h);
+        let (fw, fh) = (grid.fw(), grid.fh());
+        let n = grid.n();
         if lum.len() < n || red.len() < n {
             return &self.veil;
         }
@@ -214,29 +298,35 @@ impl FlashGuard {
         // field - a change it explains is motion, one it does not is in
         // place)
         let shifts = if self.moving {
-            motion_shifts(&lum[..n], &self.prev_lum)
+            motion_shifts(
+                &lum[..n],
+                &self.prev_lum,
+                grid,
+                &self.origins,
+                &self.nearest,
+            )
         } else {
-            vec![(0, 0); GRID_W * GRID_H]
+            vec![(0, 0); n]
         };
         // (and the zoom that lines the whole picture up best: the wheel, a
         // flight straight ahead - the picture grows or shrinks about its
         // middle, which no shift of a field explains near the middle)
         let zoom = if self.moving {
-            motion_zoom(&lum[..n], &self.prev_lum)
+            motion_zoom(&lum[..n], &self.prev_lum, grid)
         } else {
             None
         };
         let moved = |prev: &[f32], now: &[f32], i: usize| -> f32 {
             let (dx, dy) = shifts[i];
-            let (x, y) = ((i % GRID_W) as i32 - dx, (i / GRID_W) as i32 - dy);
-            let j = if x >= 0 && y >= 0 && (x as usize) < GRID_W && (y as usize) < GRID_H {
-                y as usize * GRID_W + x as usize
+            let (x, y) = ((i % gw) as i32 - dx, (i / gw) as i32 - dy);
+            let j = if x >= 0 && y >= 0 && (x as usize) < gw && (y as usize) < gh {
+                y as usize * gw + x as usize
             } else {
                 i
             };
             let shifted = (now[i] - prev[j]).abs();
             match zoom {
-                Some(z) => shifted.min((now[i] - zoomed(prev, i, z)).abs()),
+                Some(z) => shifted.min((now[i] - zoomed(prev, i, z, grid)).abs()),
                 None => shifted,
             }
         };
@@ -257,17 +347,17 @@ impl FlashGuard {
         self.prev_lum.copy_from_slice(&lum[..n]);
         self.prev_red.copy_from_slice(&red[..n]);
         let mut target = vec![0.0f32; n];
-        for (k, (x0, y0)) in field_origins().enumerate() {
+        for (k, &(x0, y0)) in self.origins.iter().enumerate() {
             let mut up = [0usize; 2];
             let mut down = [0usize; 2];
             let mut up_now = [0usize; 2];
             let mut down_now = [0usize; 2];
             let mut sum = 0.0f32;
-            for y in y0..y0 + FIELD_H {
-                for x in x0..x0 + FIELD_W {
-                    sum += lum[y * GRID_W + x];
+            for y in y0..y0 + fh {
+                for x in x0..x0 + fw {
+                    sum += lum[y * gw + x];
                     for (j, tracks) in [&self.lum, &self.red].into_iter().enumerate() {
-                        let t = &tracks[y * GRID_W + x];
+                        let t = &tracks[y * gw + x];
                         if now - t.when <= AT_ONCE {
                             if t.which > 0 {
                                 up[j] += 1;
@@ -285,7 +375,7 @@ impl FlashGuard {
                     }
                 }
             }
-            let cells = (FIELD_W * FIELD_H) as f32;
+            let cells = (fw * fh) as f32;
             let f = &mut self.fields[k];
             f.times.retain(|t| now - t <= 1.0);
             let mean = sum / cells;
@@ -365,9 +455,9 @@ impl FlashGuard {
                 f.level = 0.0;
             }
             if f.level > 0.0 {
-                for y in y0..y0 + FIELD_H {
-                    for x in x0..x0 + FIELD_W {
-                        let c = &mut target[y * GRID_W + x];
+                for y in y0..y0 + fh {
+                    for x in x0..x0 + fw {
+                        let c = &mut target[y * gw + x];
                         *c = c.max(f.level);
                     }
                 }
@@ -375,7 +465,7 @@ impl FlashGuard {
         }
         // (soft edges: the veil fades out over two cells round a field,
         // and a little inside it - never a hard-edged block)
-        let target = soften(&target);
+        let target = soften(&target, grid);
         // the veil comes at once and goes over about two seconds
         for (v, t) in self.veil.iter_mut().zip(target) {
             *v = if t > *v { t } else { (*v - dt * 0.5).max(t) };
@@ -398,9 +488,18 @@ impl FlashGuard {
 /// that of the field whose middle is nearest (a flight streams the
 /// picture outwards, a turn shifts it whole). A cell that changed by as
 /// much after the shift as before it changed where it is.
-fn motion_shifts(now: &[f32], prev: &[f32]) -> Vec<(i32, i32)> {
+fn motion_shifts(
+    now: &[f32],
+    prev: &[f32],
+    grid: Grid,
+    fields: &[(usize, usize)],
+    nearest: &[usize],
+) -> Vec<(i32, i32)> {
     const REACH: i32 = 3;
-    let fields: Vec<(usize, usize)> = field_origins().collect();
+    let (gw, gh, fw, fh) = (grid.w, grid.h, grid.fw(), grid.fh());
+    // (a large field's rows sampled every other: as good a fit, half the
+    // work)
+    let step = if fw * fh > 200 { 2 } else { 1 };
     let best: Vec<(i32, i32)> = fields
         .iter()
         .map(|&(x0, y0)| {
@@ -409,17 +508,17 @@ fn motion_shifts(now: &[f32], prev: &[f32]) -> Vec<(i32, i32)> {
             let cost = |dx: i32, dy: i32| -> f32 {
                 let (mut sum, mut k) = (0.0f32, 0usize);
                 let xa = (x0 as i32).max(dx) as usize;
-                let xb = ((x0 + FIELD_W) as i32).min(GRID_W as i32 + dx) as usize;
+                let xb = ((x0 + fw) as i32).min(gw as i32 + dx) as usize;
                 if xb <= xa {
                     return f32::MAX;
                 }
-                for y in y0..y0 + FIELD_H {
+                for y in (y0..y0 + fh).step_by(step) {
                     let py = y as i32 - dy;
-                    if py < 0 || py as usize >= GRID_H {
+                    if py < 0 || py as usize >= gh {
                         continue;
                     }
-                    let row = &now[y * GRID_W + xa..y * GRID_W + xb];
-                    let p0 = py as usize * GRID_W + (xa as i32 - dx) as usize;
+                    let row = &now[y * gw + xa..y * gw + xb];
+                    let p0 = py as usize * gw + (xa as i32 - dx) as usize;
                     let prow = &prev[p0..p0 + (xb - xa)];
                     sum += row
                         .iter()
@@ -428,7 +527,7 @@ fn motion_shifts(now: &[f32], prev: &[f32]) -> Vec<(i32, i32)> {
                         .sum::<f32>();
                     k += xb - xa;
                 }
-                if k * 2 < FIELD_W * FIELD_H {
+                if k * 2 * step < fw * fh {
                     f32::MAX
                 } else {
                     sum / k as f32
@@ -450,21 +549,22 @@ fn motion_shifts(now: &[f32], prev: &[f32]) -> Vec<(i32, i32)> {
             if best.1 < still * 0.7 { best.0 } else { (0, 0) }
         })
         .collect();
-    nearest_field().iter().map(|&k| best[k]).collect()
+    nearest.iter().map(|&k| best[k]).collect()
 }
 
 /// The last frame's value at cell `i` were the picture grown by `z` about
 /// its middle (bilinear between cells).
-fn zoomed(prev: &[f32], i: usize, z: f32) -> f32 {
-    let (cx, cy) = (GRID_W as f32 * 0.5, GRID_H as f32 * 0.5);
-    let x = ((i % GRID_W) as f32 + 0.5 - cx) / z + cx - 0.5;
-    let y = ((i / GRID_W) as f32 + 0.5 - cy) / z + cy - 0.5;
+fn zoomed(prev: &[f32], i: usize, z: f32, grid: Grid) -> f32 {
+    let (gw, gh) = (grid.w, grid.h);
+    let (cx, cy) = (gw as f32 * 0.5, gh as f32 * 0.5);
+    let x = ((i % gw) as f32 + 0.5 - cx) / z + cx - 0.5;
+    let y = ((i / gw) as f32 + 0.5 - cy) / z + cy - 0.5;
     let (x0, y0) = (x.floor(), y.floor());
     let (fx, fy) = (x - x0, y - y0);
     let at = |xx: f32, yy: f32| {
-        let xx = xx.clamp(0.0, GRID_W as f32 - 1.0) as usize;
-        let yy = yy.clamp(0.0, GRID_H as f32 - 1.0) as usize;
-        prev[yy * GRID_W + xx]
+        let xx = xx.clamp(0.0, gw as f32 - 1.0) as usize;
+        let yy = yy.clamp(0.0, gh as f32 - 1.0) as usize;
+        prev[yy * gw + xx]
     };
     let top = at(x0, y0) * (1.0 - fx) + at(x0 + 1.0, y0) * fx;
     let bottom = at(x0, y0 + 1.0) * (1.0 - fx) + at(x0 + 1.0, y0 + 1.0) * fx;
@@ -474,10 +574,10 @@ fn zoomed(prev: &[f32], i: usize, z: f32) -> f32 {
 /// The zoom (about the picture's middle, from a sixth smaller to a sixth
 /// larger) that explains the change from the last frame much better than
 /// none, if one does.
-fn motion_zoom(now: &[f32], prev: &[f32]) -> Option<f32> {
+fn motion_zoom(now: &[f32], prev: &[f32], grid: Grid) -> Option<f32> {
     let cost = |z: f32| -> f32 {
         (0..now.len())
-            .map(|i| (now[i] - zoomed(prev, i, z)).abs())
+            .map(|i| (now[i] - zoomed(prev, i, z, grid)).abs())
             .sum::<f32>()
     };
     let still = cost(1.0);
@@ -488,47 +588,23 @@ fn motion_zoom(now: &[f32], prev: &[f32]) -> Option<f32> {
     (best.1 < still * 0.7).then_some(best.0)
 }
 
-/// For each cell, the field whose middle is nearest (worked out once).
-fn nearest_field() -> &'static [usize] {
-    static NEAREST: std::sync::OnceLock<Vec<usize>> = std::sync::OnceLock::new();
-    NEAREST.get_or_init(|| {
-        let fields: Vec<(usize, usize)> = field_origins().collect();
-        (0..GRID_W * GRID_H)
-            .map(|i| {
-                let (x, y) = ((i % GRID_W) as f32 + 0.5, (i / GRID_W) as f32 + 0.5);
-                fields
-                    .iter()
-                    .enumerate()
-                    .min_by(|a, b| {
-                        let d = |f: &(usize, usize)| {
-                            let cx = f.0 as f32 + FIELD_W as f32 * 0.5 - x;
-                            let cy = f.1 as f32 + FIELD_H as f32 * 0.5 - y;
-                            cx * cx + cy * cy
-                        };
-                        d(a.1).total_cmp(&d(b.1))
-                    })
-                    .map_or(0, |(k, _)| k)
-            })
-            .collect()
-    })
-}
-
 /// A veil's cells with soft edges: the larger of 80 % of a cell's own
 /// level and its neighbourhood's mean (five cells each way).
-fn soften(target: &[f32]) -> Vec<f32> {
+fn soften(target: &[f32], grid: Grid) -> Vec<f32> {
+    let (gw, gh) = (grid.w, grid.h);
     let blur = |src: &[f32], dx: usize, dy: usize| -> Vec<f32> {
         let mut out = vec![0.0f32; src.len()];
-        for y in 0..GRID_H {
-            for x in 0..GRID_W {
+        for y in 0..gh {
+            for x in 0..gw {
                 let (mut sum, mut n) = (0.0, 0.0);
                 for k in -2i32..=2 {
                     let (xx, yy) = (x as i32 + k * dx as i32, y as i32 + k * dy as i32);
-                    if xx >= 0 && yy >= 0 && (xx as usize) < GRID_W && (yy as usize) < GRID_H {
-                        sum += src[yy as usize * GRID_W + xx as usize];
+                    if xx >= 0 && yy >= 0 && (xx as usize) < gw && (yy as usize) < gh {
+                        sum += src[yy as usize * gw + xx as usize];
                         n += 1.0;
                     }
                 }
-                out[y * GRID_W + x] = sum / n;
+                out[y * gw + x] = sum / n;
             }
         }
         out
@@ -740,11 +816,13 @@ mod tests {
         let prev: Vec<f32> = (0..GRID_W * GRID_H)
             .map(|i| (i * 41 % 97) as f32 / 97.0)
             .collect();
-        let _ = motion_shifts(&now, &prev);
+        let grid = Grid::default();
+        let (origins, nearest) = (grid.origins(), grid.nearest());
+        let _ = motion_shifts(&now, &prev, grid, &origins, &nearest);
         let t = std::time::Instant::now();
         for _ in 0..20 {
-            std::hint::black_box(motion_shifts(&now, &prev));
-            std::hint::black_box(motion_zoom(&now, &prev));
+            std::hint::black_box(motion_shifts(&now, &prev, grid, &origins, &nearest));
+            std::hint::black_box(motion_zoom(&now, &prev, grid));
         }
         let each = t.elapsed().as_secs_f64() * 1000.0 / 20.0;
         eprintln!("telling motion: {each:.3} ms a frame");
@@ -908,7 +986,66 @@ mod tests {
     fn the_grid_is_cut_evenly() {
         assert_eq!(GRID_W % 12, 0);
         assert_eq!(GRID_H % 9, 0);
-        assert_eq!(field_origins().count(), 9 * 7);
+        assert_eq!(Grid::default().origins().len(), 9 * 7);
         assert_eq!(FlashGuard::new().veil_bytes().len(), GRID_W * GRID_H);
+    }
+
+    #[test]
+    fn a_cell_is_sixteen_pixels_in_any_window() {
+        // the smallest window, half a laptop's screen, the default, 1080p
+        for (w, h, gw, gh) in [
+            (640, 420, 40, 27),
+            (683, 700, 43, 44),
+            (1280, 800, 80, 50),
+            (1920, 1080, 120, 68),
+        ] {
+            let g = grid_for(w, h);
+            assert_eq!((g.w, g.h), (gw, gh), "{w}x{h}");
+            // (every field a third each way, about 9 x 7 of them)
+            let n = g.origins().len();
+            assert!((40..=120).contains(&n), "{w}x{h}: {n} fields");
+            let guard = FlashGuard::with_grid(g);
+            assert_eq!(guard.veil_bytes().len(), g.w * g.h);
+        }
+        // (beyond 2560 x 1600 the cells grow; below the smallest, fewer
+        // than 24 x 14 never)
+        assert_eq!(grid_for(3840, 2160), Grid { w: MAX_W, h: MAX_H });
+        assert_eq!(grid_for(100, 100), Grid { w: 24, h: 14 });
+    }
+
+    #[test]
+    fn a_fine_pattern_reversing_is_caught_in_a_large_grid_too() {
+        // a checkerboard of a cell (16 pixels) reversing at 7.5 Hz in the
+        // default window's grid: caught; still and slow: not
+        let grid = grid_for(1280, 800);
+        let on = |t: f32| ((t * 15.0 + 1e-3) as u32) % 2 == 1;
+        let mut g = FlashGuard::with_grid(grid);
+        for k in 0..120 {
+            let t = k as f32 / 60.0;
+            let lum: Vec<f32> = (0..grid.n())
+                .map(|i| {
+                    if (i % grid.w + i / grid.w).is_multiple_of(2) == on(t) {
+                        0.6
+                    } else {
+                        0.05
+                    }
+                })
+                .collect();
+            g.update(&lum, &vec![0.0; grid.n()], 1.0 / 60.0);
+        }
+        assert!(g.engaged > 0);
+        let t = std::time::Instant::now();
+        let mut g = FlashGuard::with_grid(grid);
+        g.moving = true;
+        for k in 0..60 {
+            let lum: Vec<f32> = (0..grid.n())
+                .map(|i| if (i % grid.w + k) % 20 < 3 { 0.4 } else { 0.03 })
+                .collect();
+            g.update(&lum, &vec![0.0; grid.n()], 1.0 / 60.0);
+        }
+        assert_eq!(g.engaged, 0, "lit things passing are motion");
+        let each = t.elapsed().as_secs_f64() * 1000.0 / 60.0;
+        eprintln!("the guard at 1280 x 800, moving: {each:.2} ms a frame");
+        assert!(each < if cfg!(debug_assertions) { 200.0 } else { 6.0 });
     }
 }

@@ -198,6 +198,13 @@ fn fs_final(in: FullOut) -> @location(0) vec4<f32> {
     } else {
         o = raw_at(in.uv);
     }
+    // a fast turn or flight: the picture a little towards its slow average
+    // (the large shapes sweeping across it change each pixel less sharply)
+    let mb = g.lens.z;
+    if (mb > 0.001) {
+        let slow = textureSampleLevel(t2, s, in.uv, 0.0).rgb;
+        o = mix(o, slow, mb);
+    }
     // the flash guard's veil: towards the picture's own slow average
     // (a third of a second: what flickers is held still), dimmed by at
     // most 40 % - never black: the city stays in sight where it is calmed
@@ -248,8 +255,8 @@ const LUMA_TAPS: i32 = 16;
 
 @fragment
 fn fs_luma(in: FullOut) -> @location(0) vec4<f32> {
-    // (the grid's size: crate::flash::GRID_W x GRID_H)
-    let cells = vec2<f32>(48.0, 27.0);
+    // (the grid's size: cells of 16 pixels, as crate::flash::grid_for)
+    let cells = clamp(ceil(g.viewport.xy / 16.0), vec2<f32>(24.0, 14.0), vec2<f32>(160.0, 100.0));
     let base = floor(in.pos.xy) / cells;
     let n = f32(LUMA_TAPS);
     var l = 0.0;
