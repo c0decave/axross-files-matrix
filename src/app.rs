@@ -318,6 +318,21 @@ pub fn view_motion(
     dt: f32,
     cut: bool,
 ) -> f32 {
+    view_motion_rising(before, last, cam, clearance, dt, cut, 0.25)
+}
+
+/// [`view_motion`], rising over `up` seconds (the motion's blend follows a
+/// turn or a flight within a few frames as it starts - lagging, the first
+/// frames of a turn swept the picture unblended).
+pub fn view_motion_rising(
+    before: f32,
+    last: Option<(Vec3, f32, f32)>,
+    cam: &crate::camera::Camera,
+    clearance: f32,
+    dt: f32,
+    cut: bool,
+    up: f32,
+) -> f32 {
     let Some((pos, yaw, pitch)) = last else {
         return 0.0;
     };
@@ -335,7 +350,7 @@ pub fn view_motion(
     // (eased both ways - over a quarter of a second up, half a second
     // down: what the motion tones down changes slowly itself, never a
     // flicker of its own when a flight starts, stops or stutters)
-    let tau = if now >= before { 0.25 } else { 0.5 };
+    let tau = if now >= before { up } else { 0.5 };
     before + (now - before) * (1.0 - (-dt / tau).exp())
 }
 
@@ -928,6 +943,8 @@ pub struct App {
     pub sources_open: bool,
     pub help_open: bool,
     pub ask_mode_open: bool,
+    /// Vivid motion's warning, waiting for its answer.
+    pub vivid_ask: bool,
     toast: Option<(String, Instant)>,
     pub times: FrameTimes,
     /// The last frame's parts (milliseconds): picking under the pointer,
@@ -986,6 +1003,11 @@ pub struct App {
     morphing: bool,
     /// Districts between block and buildings (chosen again, drawn on).
     forming: bool,
+    /// How fast the view moves, as the motion's blend follows it (a turn
+    /// at once, travel eased in; held half a second).
+    blend_motion: f32,
+    /// Until when the blend holds (the window's clock).
+    blend_held: f32,
     /// `--debug-lod`'s counts.
     lod_debug: LodDebug,
     /// When the look last changed, and a change waiting for its turn.
@@ -1198,6 +1220,7 @@ impl App {
             sources_open: false,
             help_open: false,
             ask_mode_open: false,
+            vivid_ask: false,
             toast: None,
             times: FrameTimes::default(),
             parts: FrameParts::default(),
@@ -1232,6 +1255,8 @@ impl App {
             budget_collapse: 0.0,
             morphing: false,
             forming: false,
+            blend_motion: 0.0,
+            blend_held: 0.0,
             lod_debug: LodDebug::default(),
             look_last: -10.0,
             look_pending: None,
@@ -1484,7 +1509,7 @@ impl App {
             // (the tour's flights slower still than reduced motion's: a
             // dive between the towers to a search hit streams their lit
             // windows past - at 60 frames a second and more, too fast)
-            self.camera.slow_down(1.5);
+            self.camera.slow_down(2.0);
         }
     }
 
@@ -3990,6 +4015,11 @@ impl App {
         self.camera.pitch = pitch;
         self.camera.target = target;
         self.camera.distance = (pos - target).length();
+        // (the view set at once, as a teleport sets it: a cut - no motion,
+        // no blend with the place left)
+        self.cut = true;
+        self.blend_motion = 0.0;
+        self.blend_held = 0.0;
     }
 
     /// The world box of an island's node.
@@ -4420,8 +4450,13 @@ impl App {
             lens: [
                 2.0 * (self.camera.fov_y * 0.5).tan(),
                 self.motion,
-                motion_blend(self.motion),
-                0.0,
+                if self.vivid() {
+                    0.0
+                } else {
+                    motion_blend(self.blend_motion)
+                },
+                // (w: vivid motion - the shader's calming of fine detail off)
+                if self.vivid() { 1.0 } else { 0.0 },
             ],
             flow: self.flow,
         };
@@ -4507,7 +4542,79 @@ impl App {
 
     /// A dialog that takes the keys is open.
     fn modal_open(&self) -> bool {
-        self.open_ask.is_some() || self.ask_mode_open
+        self.open_ask.is_some() || self.ask_mode_open || self.vivid_ask
+    }
+
+    /// Vivid motion in effect: the setting on, and Reduce motion off (it
+    /// wins).
+    pub fn vivid(&self) -> bool {
+        self.settings.vivid_motion && !self.settings.reduce_motion
+    }
+
+    /// Vivid motion asked for: on only after its warning is confirmed
+    /// ([`App::answer_vivid`]); off at once.
+    pub fn ask_vivid(&mut self, on: bool) {
+        if on {
+            if !self.settings.vivid_motion {
+                self.vivid_ask = true;
+            }
+        } else {
+            self.vivid_ask = false;
+            self.settings.vivid_motion = false;
+            let _ = settings::save(&self.settings_path, &self.settings);
+        }
+    }
+
+    /// The warning's answer: yes turns Vivid motion on (and keeps it).
+    pub fn answer_vivid(&mut self, yes: bool) {
+        if !self.vivid_ask {
+            return;
+        }
+        self.vivid_ask = false;
+        if yes {
+            self.settings.vivid_motion = true;
+            let _ = settings::save(&self.settings_path, &self.settings);
+            self.toast("Vivid motion: full sparkle in flight (outside the flash guarantee; the guard stays on)".into());
+        }
+    }
+
+    /// Vivid motion's warning, while it waits for an answer.
+    fn vivid_dialog(&mut self, ctx: &egui::Context) {
+        if !self.vivid_ask {
+            return;
+        }
+        let t = self.theme;
+        let mut answer = None;
+        egui::Modal::new(egui::Id::unique("afm-vivid")).show(ctx, |ui| {
+            ui.set_max_width(460.0);
+            ui.label(
+                RichText::new("Vivid motion - photosensitivity warning")
+                    .strong()
+                    .color(t.warn),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                "Vivid motion keeps the city's full sparkle - lit windows, glowing \
+                 edges, the names - while you fly and turn, with the faster turn and \
+                 zoom. It may flash on fast motion at high refresh rates. The flash \
+                 guard stays active and dims real flashes, but this mode is outside \
+                 the tested guarantee (docs/FLASH_SAFETY.md). If you or anyone \
+                 watching has epilepsy or is sensitive to flashing light, keep the \
+                 calm look.",
+            );
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("Keep the calm look").clicked() {
+                    answer = Some(false);
+                }
+                if ui.button("I understand - turn on Vivid motion").clicked() {
+                    answer = Some(true);
+                }
+            });
+        });
+        if let Some(a) = answer {
+            self.answer_vivid(a);
+        }
     }
 
     fn keys(&mut self, ctx: &egui::Context) {
@@ -5297,6 +5404,7 @@ impl App {
             let cities = self.cities();
             let solid = |p: Vec3| city::solid(&cities, p);
             let mut cam = self.camera.clone();
+            cam.vivid = self.vivid();
             let before = cam.pos;
             cam.update(dt, &input, &solid);
             // (the keys always do something - or say why not)
@@ -5356,10 +5464,40 @@ impl App {
             dt,
             self.cut,
         );
+        // (the blend: a turn followed within a few frames as it starts - its
+        // first frames swept the picture unblended - travel as the view's
+        // motion eases in (a zoom or a flight that sets off quickly would
+        // pump the picture between sharp and blended); held half a second
+        // before it lets go, so a pause or a turn back does not pump it)
+        let turning = self.last_cam.map_or(0.0, |(_, yaw, pitch)| {
+            if dt > 0.0 && !self.cut {
+                let turn = crate::camera::wrap_angle(self.camera.yaw - yaw).abs()
+                    + (self.camera.pitch - pitch).abs();
+                // (more than a third of a radian in a frame - ten a second
+                // at 30 frames: a jump - a teleport, the view set - not a
+                // turn)
+                if turn > 0.35 {
+                    0.0
+                } else {
+                    crate::math::smoothstep((turn / dt - 0.25) / 1.25)
+                }
+            } else {
+                0.0
+            }
+        });
+        let blend = self.motion.max(turning);
+        let now = self.time();
+        if blend >= self.blend_motion {
+            self.blend_motion = blend;
+            self.blend_held = now + 0.5;
+        } else if now > self.blend_held {
+            self.blend_motion += (blend - self.blend_motion) * (1.0 - (-dt / 0.5).exp());
+        }
         self.flow = view_flow(self.flow, self.last_cam, &self.camera, dt, self.cut);
         if self.test_still {
             self.flow = [0.0; 4];
             self.motion = 0.0;
+            self.blend_motion = 0.0;
         }
         self.last_cam = Some((self.camera.pos, self.camera.yaw, self.camera.pitch));
         if let Some((p, y, pi)) = self.queued_teleport
@@ -6350,7 +6488,7 @@ impl App {
             // letters are fine detail - faded by how often a letter's
             // width passes a point a second, as the city's shader fades
             // lit windows; at rest, whole)
-            let fade = if c.kind == LabelKind::Island {
+            let fade = if c.kind == LabelKind::Island || self.vivid() {
                 1.0
             } else {
                 1.0 - flips(speed(c.at, at), size * 0.6)
@@ -8047,6 +8185,7 @@ impl App {
         let mut mode =
             UpdateMode::from_key(&self.settings.update_mode).unwrap_or(UpdateMode::Notify);
         let mut clear_cache = false;
+        let mut ask_vivid = None;
         let width = 400.0_f32.min(ctx.content_rect().width() - 24.0);
         egui::Window::new("Settings")
             .open(&mut open)
@@ -8208,6 +8347,20 @@ impl App {
                     &mut s.reduce_motion,
                     "Reduce motion (no warp, still rain, slower flights)",
                 );
+                // (on only through its warning; Reduce motion wins)
+                let mut vivid = s.vivid_motion;
+                if ui
+                    .add_enabled(
+                        !s.reduce_motion,
+                        egui::Checkbox::new(
+                            &mut vivid,
+                            "Vivid motion (full sparkle in flight - asks first: photosensitivity)",
+                        ),
+                    )
+                    .changed()
+                {
+                    ask_vivid = Some(vivid);
+                }
                 ui.horizontal(|ui| {
                     ui.label("GPU:");
                     let current = crate::gpu::Preference::from_key(&s.gpu);
@@ -8331,6 +8484,9 @@ impl App {
             }
             self.world_version += 1;
             let _ = settings::save(&self.settings_path, &self.settings);
+        }
+        if let Some(on) = ask_vivid {
+            self.ask_vivid(on);
         }
     }
 
@@ -8909,6 +9065,7 @@ impl App {
         self.teleport_window(&ctx);
         self.sources_window(&ctx);
         self.settings_window(&ctx);
+        self.vivid_dialog(&ctx);
         self.help_window(&ctx);
         self.ask_mode_window(&ctx);
         self.open_ask_window(&ctx);

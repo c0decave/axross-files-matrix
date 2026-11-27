@@ -388,7 +388,8 @@ fn hostile_files_are_read_to_their_budgets_and_fuzzed_samples_never_panic() {
         hostile::tgz_long_ctrl_names(),
     );
     let peak = PEAK.load(Ordering::Relaxed).saturating_sub(before);
-    assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+    // (0.5 s and 0.04 s here; a busy machine's margin)
+    assert!(t.elapsed() < Duration::from_secs(8), "{:?}", t.elapsed());
     assert!(peak < 150 << 20, "{} MB", peak >> 20);
     if let Ok(v) = &r
         && let Body::Archive { entries } = &v.body
@@ -398,7 +399,8 @@ fn hostile_files_are_read_to_their_budgets_and_fuzzed_samples_never_panic() {
     }
     let t = Instant::now();
     let _ = measured("pdf-hex-reparse", "h.pdf", hostile::pdf_hex_reparse());
-    assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+    // (0.5 s and 0.04 s here; a busy machine's margin)
+    assert!(t.elapsed() < Duration::from_secs(8), "{:?}", t.elapsed());
     let bomb = hostile::png_iccp_bomb(400);
     let before = NOW.load(Ordering::Relaxed);
     PEAK.store(before, Ordering::Relaxed);

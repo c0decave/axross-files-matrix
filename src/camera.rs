@@ -71,7 +71,13 @@ pub struct Camera {
     /// [`ZOOM_RATE`] times a second (a wheel spun hard is a steady zoom,
     /// not the city leaping in and out notch by notch).
     pub zoom_goal: Option<f32>,
+    /// Vivid motion (the setting): the faster turn and an orbit's zoom at
+    /// once, notch by notch.
+    pub vivid: bool,
 }
+
+/// Vivid motion's turn: 80° a second, 140° with Shift.
+pub const VIVID_TURN_RATE: f32 = 80.0 * std::f32::consts::PI / 180.0;
 
 /// How fast the orbit's zoom may go: this many times nearer or farther a
 /// second at most.
@@ -111,6 +117,7 @@ impl Default for Camera {
             warp: 0.0,
             turn_rate: 0.0,
             zoom_goal: None,
+            vivid: false,
         }
     }
 }
@@ -315,8 +322,13 @@ impl Camera {
         let inv = if self.invert_y { -1.0 } else { 1.0 };
         // Q / E: the turn eased in and out like the movement (quicker to
         // start than to stop: no jerk at either end)
-        let want =
-            input.turn.clamp(-1.0, 1.0) * TURN_RATE * if input.boost { TURN_BOOST } else { 1.0 };
+        let want = input.turn.clamp(-1.0, 1.0)
+            * if self.vivid {
+                VIVID_TURN_RATE
+            } else {
+                TURN_RATE
+            }
+            * if input.boost { TURN_BOOST } else { 1.0 };
         let tau = if want != 0.0 { EASE_IN } else { EASE_OUT };
         self.turn_rate += (want - self.turn_rate) * (1.0 - (-dt / tau).exp());
         if want == 0.0 && self.turn_rate.abs() < 0.01 {
@@ -373,7 +385,12 @@ impl Camera {
                     self.zoom_goal = Some((from * 0.88f32.powf(input.scroll)).clamp(2.0, far));
                 }
                 if let Some(goal) = self.zoom_goal {
-                    let most = ZOOM_RATE.powf(dt.max(0.0));
+                    // (vivid motion: as far as asked at once)
+                    let most = if self.vivid {
+                        f32::MAX
+                    } else {
+                        ZOOM_RATE.powf(dt.max(0.0))
+                    };
                     let k = (goal / self.distance.max(1e-3)).clamp(1.0 / most, most);
                     self.distance = (self.distance * k).clamp(2.0, far);
                     if (goal / self.distance - 1.0).abs() < 1e-3 {

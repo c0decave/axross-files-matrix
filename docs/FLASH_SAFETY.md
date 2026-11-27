@@ -39,7 +39,10 @@ flash, and what is not claimed:
   half a second. And while the view moves (a turn with Q or E, a flight
   past things near by, the wheel - not a slow drift), the picture as
   shown is blended with its own slow average (a third of a second; from
-  nothing to 55 % as the motion grows): the large shapes - the towers'
+  nothing to 55 % as the motion grows - a turn's blend there in a few
+  frames, travel's eased in, either held half a second before it lets
+  go, so a pause or a turn back does not pump the picture between sharp
+  and blended): the large shapes - the towers'
   faces and outlines against the sky - sweep each pixel less sharply, a
   little like motion blur. Without it a turn at 120 frames a second swept
   a quarter of a field in 40 ms eleven times a second by the meter; with
@@ -137,28 +140,27 @@ at 60 in the two small ones. Every case is within the rule as shown
 | boosted (Shift+W) | 1280 x 800 | C 0 | C 0 | C 0 |
 | boosted (Shift+W) | 640 x 420 | C 0 | C 0 | C 0 |
 | boosted (Shift+W) | 683 x 700 | C 0 | C 0 | C 0 |
-| Q held | 1280 x 800 | C 0 | C 0 | C 6 |
-| Q held | 640 x 420 | C 0 | C 0 | C 1 |
-| Q held | 683 x 700 | C 0 | C 0 | C 1 |
-| Shift+E held | 1280 x 800 | C 0 | C 0 | C 1 |
-| Shift+E held | 640 x 420 | C 0 | C 1 | C 2 |
-| Shift+E held | 683 x 700 | C 0 | C 0 | C 1 |
-| the wheel | 1280 x 800 | C 0 | C 1 | C 2 |
-| the wheel | 640 x 420 | C 0 | C 1 | C 1 |
+| Q held | 1280 x 800 | C 0 | C 0 | C 0 |
+| Q held | 640 x 420 | C 0 | C 0 | C 0 |
+| Q held | 683 x 700 | C 0 | C 0 | C 0 |
+| Shift+E held | 1280 x 800 | C 0 | C 0 | C 0 |
+| Shift+E held | 640 x 420 | C 0 | C 1 | C 1 |
+| Shift+E held | 683 x 700 | C 0 | C 0 | C 0 |
+| the wheel | 1280 x 800 | C 0 | C 0 | C 0 |
+| the wheel | 640 x 420 | C 0 | C 0 | C 0 |
 | the wheel | 683 x 700 | C 0 | C 0 | C 0 |
 | teleports | 1280 x 800 | C 1 | C 1 | C 1 |
 | teleports | 640 x 420 | C 1 | C 1 | C 1 |
 | teleports | 683 x 700 | C 1 | C 1 | C 1 |
-| the demo's tour | 1280 x 800 | C 1 | C 1 | C 5 |
+| the demo's tour | 1280 x 800 | C 1 | C 1 | C 1 |
 | the demo's tour | 640 x 420 | C 1 | - | - |
 | the demo's tour | 683 x 700 | C 1 | - | - |
 
 (C: the most field transitions in any second as shown; the rule allows
-six. Nothing was veiled in any of these runs: the calming keeps the
-picture within the rule, the guard stays out. Q held at 240 Hz in the
-default window reads 6 and the tour at 240 Hz 5: within the rule, at its
-edge. Before the calming, review 7 read at 60 Hz: a boosted flight 31,
-Q held 19 - 30 in the smallest window - the tour 12.)
+six - every case reads one at most. Nothing was veiled in any of these
+runs: the calming keeps the picture within the rule, the guard stays out.
+Before the calming, review 7 read at 60 Hz: a boosted flight 31, Q held
+19 - 30 in the smallest window - the tour 12.)
 
 The same scenes at 30 frames a second (with 20 000, 200 000 and, with
 `AFM_BIG=1`, 2 million files; also at 60 in the smallest window), the
@@ -186,8 +188,8 @@ window's grid (80 x 50 cells), as on the smallest one.
 1080 with four samples a pixel (OpenGL, the owner's API) and counts the
 pixels of the view below that turn bright and back (or dark and back)
 within two frames: at 120 frames a second 1.32 % of them a frame before
-the calming, 0.07 % after (the 8 x 8 cells that do it: 9 601 and 154); at
-240, 0.14 % and 0.03 % (1 966 and 11 cells).
+the calming, 0.04 % after (the 8 x 8 cells that do it: 9 601 and 25); at
+240, 0.14 % and 0.005 % (1 966 and 33 cells).
 
 **The strict per-pixel reading.** The meter's P - the share of a field
 whose pixels each swing more than six times in some second, not at the
@@ -195,6 +197,26 @@ same time - counts a pixel that lit windows pass often, with no flash of
 the field; it is reported, not held (C, the rule's concurrent reading, is
 held). Over the tour it read 0.73 to 0.92 before the calming; now 0.02
 at 30 frames a second and 0.1 to 0.44 at 60 to 240.
+
+## Vivid motion: outside the guarantee
+
+*Settings › Vivid motion* (off by default) is for those who want the
+city's full sparkle in flight: the calming of fine detail by its speed is
+off, the names keep their light as they stream past, the picture is not
+blended with its slow average in motion, Q and E turn 80° a second (140°
+with Shift) and the orbit's zoom goes notch by notch. That is what review
+7 measured before the calming: at 60 frames a second and more, fast
+motion over a dense city reads past the rule by the meter (a boosted
+flight C 31, Q held 19 at 60 Hz). **Vivid motion is outside the claimed
+guarantee.** It is turned on only after a photosensitivity warning is
+confirmed (a test holds that the checkbox alone does not turn it on), it
+is kept in the settings like any other, and *Reduce motion* overrides it
+(a test). The guard stays active: in vivid motion a test holds that it
+still catches and veils, within the rule, checkerboards reversing, two
+halves in turn, the whole picture and a square flashing - still and
+behind a boosted flight. What the guard does not veil - dense detail
+streaming past, which it takes for motion by design - is what vivid
+motion lets through.
 
 ## Not claimed
 

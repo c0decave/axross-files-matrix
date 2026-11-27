@@ -22,7 +22,7 @@ struct Globals {
     params: vec4<f32>,       // x: write linear, y: exposure, z: veil on, w: frame dt
     debug: vec4<f32>,       // x: the tests' flashing signal
     look: vec4<f32>,        // x: most a far roof is raised (0: never), y: how fast, z: the haze's height (m), w: most fog a box gets
-    lens: vec4<f32>,        // x: 2 tan(fov / 2) (metres a pixel = distance * x / height), y: how fast the view moves (0 still .. 1 fast)
+    lens: vec4<f32>,        // x: 2 tan(fov / 2) (metres a pixel = distance * x / height), y: how fast the view moves (0 still .. 1 fast), z: the motion's blend, w: vivid motion (1)
     flow: vec4<f32>,        // xyz: the eye's velocity (m/s), w: how fast the view turns (rad/s)
 };
 
@@ -265,7 +265,8 @@ fn px_speed(world: vec3<f32>) -> f32 {
 // detail streaming past - lit windows, specks, edges, a far city's
 // outlines - is calm at any frame rate; large faces keep their detail.
 fn flips(ps: f32, feature: f32) -> f32 {
-    return smoothstep(1.5, 3.5, ps / max(feature, 0.5));
+    // (vivid motion, the setting: none - outside the flash guarantee)
+    return smoothstep(1.5, 3.5, ps / max(feature, 0.5)) * (1.0 - g.lens.w);
 }
 
 // Metres a pixel spans `d` metres away.

@@ -52,7 +52,8 @@ with real file access. Written in Rust (wgpu and egui), a companion of
 > **Photosensitivity warning.** The city moves: digital rain, flights, the
 > teleport's warp. The picture is guarded against flashes (WCAG 2.3.1 and
 > 2.3.2: at most three flashes a second, no saturated red flashes), but it
-> is not guaranteed safe for everyone. *Settings › Reduce motion* stops the
+> is not guaranteed safe for everyone - and the setting *Vivid motion*
+> (off unless you confirm its warning) is outside that guarantee. *Settings › Reduce motion* stops the
 > rain and the warp. If you or anyone watching has epilepsy or feels
 > unwell, stop.
 
@@ -152,8 +153,8 @@ start is left after five tries, said in Sources (*try again*).
   targets: fine detail gives way to its mean light by how fast it passes
   on the screen (in every direction of flight, straight ahead too), the
   names on the buildings fade as they stream past, and a fast view is
-  blended a little with its own slow average - a dive high up at 120
-  frames a second shimmers a twentieth of what it did, at 240 a fifth
+  blended a little with its own slow average - a dive high up shimmers
+  about a thirtieth of what it did at 120 and 240 frames a second
   (`tests/shimmer.rs`). If you still see flicker, run with `--debug-lod`
   and send 10 s of its output.
 - **The picture dims for a moment**: the flash guard veiled a part of the
@@ -547,8 +548,18 @@ the system's own trees, sizes on the disk or by length, the heights
 colours (by type, by access), axross's server and its command, the walk
 cache (its size and age, whether removable, network and remote islands are
 kept, a button that clears it), the look (labels, rain, bloom, scanlines,
-smooth edges, frames a second while idle, reduce motion), the mouse,
-updates. A file that cannot be read is set aside, not fatal. The walk
+smooth edges, frames a second while idle, reduce motion, vivid motion),
+the mouse, updates.
+
+**Vivid motion** (*Settings*, off by default) keeps the city's full
+sparkle in flight - lit windows, glowing edges, the names - with no blend
+of the picture in motion, the faster turn (80° a second) and the zoom
+notch by notch. It may flash on fast motion at high refresh rates, so it
+is turned on only after a photosensitivity warning is confirmed; the
+flash guard stays active and dims real flashes, but vivid motion is
+outside the measured guarantee ([docs/FLASH_SAFETY.md](docs/FLASH_SAFETY.md)).
+Reduce motion overrides it; anonymous mode and the demo leave it as it
+is. A file that cannot be read is set aside, not fatal. The walk
 cache lives in the cache folder (`~/.cache/axross-files-matrix/`), a
 folder and files only you can read.
 

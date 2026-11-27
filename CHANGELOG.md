@@ -366,7 +366,8 @@ The first release: the MVP of the spec.
   not drawn (no such parts in the program: axross's viewers are offered).
   The panel is opaque and stands beside its building, never over it nor
   over the legend; the inspector then points to it instead of its own
-  preview, and its hex dump fits the panel. A file the access view says
+  preview, and its hex dump fits the panel; a picture's panel is as tall
+  as the picture and its details. A file the access view says
   you may not read is not shown (in the demo's made-up town too). A new view at
   most twice a second, faded in (the flash meter holds the window's
   picture, the panel included). Off in anonymous mode (F9 closes an open
@@ -446,11 +447,19 @@ The first release: the MVP of the spec.
   teleports over 200 000 files, and the demo's tour, at 60, 120 and 240
   frames a second in the default window, the smallest (640 x 420) and
   half a laptop's screen (683 x 700): at 60 a boosted flight read C 31 and
-  Q held 19 before (the rule: 6), the tour 12. A dive high up shimmers a
-  twentieth of what it did at 120 frames a second and a fifth at 240
-  (`tests/shimmer.rs`, 1080p, OpenGL: 1.32 % of the view below flipping
-  and back a frame before, 0.07 % after). The tour's flights are slower and its search step makes one
+  Q held 19 before (the rule: 6), the tour 12; now every case reads 1 at
+  most. A dive high up shimmers about a thirtieth of what it did at 120
+  and 240 frames a second (`tests/shimmer.rs`, 1080p, OpenGL: 1.32 % of
+  the view below flipping and back a frame at 120 before, 0.04 % after). The tour's flights are slower and its search step makes one
   flight, not one every few seconds.
+- **Vivid motion** (Settings, off by default): the full sparkle in flight
+  - no calming of fine detail by its speed, the names unfaded, no blend
+  of the picture in motion, the faster turn (80°, 140° with Shift) and the
+  zoom notch by notch - turned on only after a photosensitivity warning
+  is confirmed, kept like any setting, overridden by Reduce motion, left
+  alone by anonymous mode and the demo. Outside the flash guarantee
+  (docs/FLASH_SAFETY.md); the guard stays active and a test holds that it
+  still catches strobes and checkerboards in it.
 - **Calm high up**: a district near the threshold between a block and
   its buildings keeps its form until it is a tenth past it - a quarter
   from 2 km up (no flipping from frame to frame); a district that changes
@@ -532,8 +541,7 @@ The first release: the MVP of the spec.
   districts a frame the popping changes about a tenth of a per cent of
   the view below - the 3 % of strongly changing pixels in such a flight
   are the city's motion. Review 7 reproduced it as shimmer in a dive at
-  120 frames a second; the calming above cuts that to a twentieth (to a
-  fifth at 240). `--debug-lod` shows what
+  120 frames a second; the calming above cuts that to about a thirtieth. `--debug-lod` shows what
   happens where it is still seen (send 10 s of its output).
 - **The viewer** shows no PDF page as drawn, plays no sound or video, and
   decodes PNG and JPEG only (GIF, WebP, HEIC, TIFF are named and offered

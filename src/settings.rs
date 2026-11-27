@@ -115,6 +115,11 @@ pub struct Settings {
     pub msaa: bool,
     /// Less motion: no warp streaks, slower camera flights, still rain.
     pub reduce_motion: bool,
+    /// Vivid motion: the city's fine detail and the names keep their full
+    /// sparkle in flight, no blend with the slow average, the faster turn
+    /// and zoom - outside the flash guarantee (docs/FLASH_SAFETY.md).
+    /// Turned on only after a warning is confirmed; Reduce motion wins.
+    pub vivid_motion: bool,
     /// Which GPU: "auto", "high" (a dedicated one) or "low" (an integrated
     /// one) - at the next start.
     pub gpu: String,
@@ -181,6 +186,7 @@ impl Default for Settings {
             idle_fps: 8,
             msaa: true,
             reduce_motion: false,
+            vivid_motion: false,
             gpu: "auto".into(),
             bookmarks: vec![None; 9],
             update_mode: "notify".into(),

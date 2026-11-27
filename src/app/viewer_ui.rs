@@ -413,7 +413,20 @@ impl App {
             .clamp(320.0, 900.0)
             .min(room.max(320.0))
             .min(rect.width() - 24.0);
-        let h = (rect.height() * 0.76).min(rect.height() - 24.0);
+        let mut h = (rect.height() * 0.76).min(rect.height() - 24.0);
+        // (a picture: the panel as tall as it and its details, no empty
+        // space below it)
+        if let Some(Ok(view)) = v.view.as_ref()
+            && let Body::Image { size, .. } = &view.body
+            && size[0] > 0
+            && size[1] > 0
+        {
+            let inner = w - 24.0;
+            let picture = (inner * size[1] as f32 / size[0] as f32).min(size[1] as f32 * 4.0);
+            let rows = view.info.iter().filter(|(k, _)| k != "kind").count() as f32;
+            let wanted = 64.0 + rows * 20.0 + picture + 48.0;
+            h = h.min(wanted.max(220.0));
+        }
         let x = if left_side {
             rect.left() + 12.0
         } else {

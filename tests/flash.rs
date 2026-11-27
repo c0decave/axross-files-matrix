@@ -194,10 +194,16 @@ const fn pat(name: &'static str, which: f32, a: f32, b: f32, hz: f32) -> Pattern
     }
 }
 
-fn pattern_run(p: &Pattern, fps: f32, guard: bool, seconds: f32) -> (Reading, usize) {
-    let s = Scratch::new(&format!("pat-{}-{guard}", p.name));
+fn pattern_run(p: &Pattern, fps: f32, guard: bool, seconds: f32, vivid: bool) -> (Reading, usize) {
+    let s = Scratch::new(&format!("pat-{}-{guard}-{vivid}", p.name));
     std::fs::create_dir_all(s.0.join("config")).unwrap();
-    std::fs::write(s.0.join("config/settings.json"), br#"{"hint_seen": true}"#).unwrap();
+    // (vivid motion as the settings keep it, once confirmed)
+    let settings: &[u8] = if vivid {
+        br#"{"hint_seen": true, "vivid_motion": true}"#
+    } else {
+        br#"{"hint_seen": true}"#
+    };
+    std::fs::write(s.0.join("config/settings.json"), settings).unwrap();
     let mut opts = options(&s);
     opts.synthetic = Some(if p.moving { 20_000 } else { 2000 });
     opts.hardware = false;
@@ -251,6 +257,10 @@ fn pattern_run(p: &Pattern, fps: f32, guard: bool, seconds: f32) -> (Reading, us
 /// Each picture: the meter must see it flash without the guard, and the
 /// guard must keep what is shown within the rule (from its second second).
 fn patterns_are_caught(list: &[Pattern], fps: f32) {
+    patterns_are_caught_as(list, fps, false);
+}
+
+fn patterns_are_caught_as(list: &[Pattern], fps: f32, vivid: bool) {
     if !support::gpu_available() {
         return;
     }
@@ -263,8 +273,8 @@ fn patterns_are_caught(list: &[Pattern], fps: f32) {
         {
             continue;
         }
-        let (off, _) = pattern_run(p, fps, false, 1.5);
-        let (on, veiled) = pattern_run(p, fps, true, 2.5);
+        let (off, _) = pattern_run(p, fps, false, 1.5, vivid);
+        let (on, veiled) = pattern_run(p, fps, true, 2.5, vivid);
         eprintln!(
             "{} at {fps} fps: guard off C {:?}, on C {:?} (P {:.2}), veiled {veiled} frames",
             p.name, off.c, on.c, on.p[0]
@@ -296,6 +306,30 @@ fn checkerboards_reversing_are_caught() {
         ],
         60.0,
     );
+}
+
+/// Vivid motion (the setting, outside the claimed guarantee) keeps the
+/// guard: a strobe, a square, checkerboards and halves - still and behind
+/// a boosted flight - are caught and veiled within the rule as in the
+/// calm look.
+#[test]
+fn vivid_motion_keeps_the_guard() {
+    let mut list = vec![
+        pat("vivid-checks-4-7.5Hz", 2.0, 4.0, 0.0, 7.5),
+        pat("vivid-checks-12-10Hz", 2.0, 12.0, 0.0, 10.0),
+        pat("vivid-halves-7.5Hz", 5.0, 1.0, 0.5, 7.5),
+        pat("vivid-whole-4Hz", 0.0, 0.0, 0.0, 4.0),
+        pat("vivid-square-25%-10Hz", 1.0, 0.5, 0.25, 10.0),
+    ];
+    for (name, which, a, b, hz) in [
+        ("vivid-flight+whole-4Hz", 0.0, 0.0, 0.0, 4.0),
+        ("vivid-flight+checks-6-7.5Hz", 2.0, 6.0, 0.0, 7.5),
+    ] {
+        let mut p = pat(name, which, a, b, hz);
+        p.moving = true;
+        list.push(p);
+    }
+    patterns_are_caught_as(&list, 60.0, true);
 }
 
 /// Two halves in turn, a square, red, a part-strength strobe - and

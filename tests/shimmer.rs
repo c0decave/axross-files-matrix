@@ -174,7 +174,7 @@ fn a_dive_high_over_the_city_does_not_shimmer() {
     for fps in rates.split(',').filter_map(|f| f.parse::<f32>().ok()) {
         let (share, _) = dive(fps, w, hgt, seconds);
         // (before the calming: 1.32 % at 120 frames a second here - 1.73 %
-        // in review 7 - and 0.14 % at 240; after it 0.07 % and 0.03 %)
+        // in review 7 - and 0.14 % at 240; after it 0.04 % and 0.005 %)
         assert!(share < 0.002, "{fps} fps: {:.4} %", share * 100.0);
     }
 }

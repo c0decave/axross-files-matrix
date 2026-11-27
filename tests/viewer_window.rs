@@ -15,6 +15,13 @@ use egui_kittest::kittest::Queryable;
 use std::time::{Duration, Instant};
 use support::{Scratch, options};
 
+/// One test at a time: anonymous mode is the program's (one test turns it
+/// on and off; the viewer is off while it is on, for every window).
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn files(s: &Scratch) -> std::path::PathBuf {
     let root = s.0.join("things");
     std::fs::create_dir_all(&root).unwrap();
@@ -96,8 +103,10 @@ fn view(h: &mut Harness<'static, App>, name: &str) -> ViewKind {
 
 #[test]
 fn local_files_open_in_the_city_and_close_with_esc() {
+    let _one = serial();
     let s = Scratch::new("viewer-local");
     let root = files(&s);
+    std::fs::write(root.join("panorama.png"), samples::png(960, 200, 2)).unwrap();
     let mut o = options(&s);
     o.paths = vec![root];
     let mut h = Harness::builder()
@@ -148,6 +157,12 @@ fn local_files_open_in_the_city_and_close_with_esc() {
             .next()
             .is_some()
     );
+    // a wide picture: the panel as tall as the picture and its details,
+    // no empty space below it
+    view(&mut h, "panorama.png");
+    h.run_steps(3);
+    let (panel, _, _) = h.state_mut().viewer.as_ref().and_then(|v| v.drawn).unwrap();
+    assert!(panel.height() < 800.0 * 0.5, "{panel:?}");
     // the PDF's pages turn with the arrow keys
     view(&mut h, "report.pdf");
     h.run_steps(2);
@@ -188,6 +203,7 @@ fn local_files_open_in_the_city_and_close_with_esc() {
 
 #[test]
 fn the_demo_s_remote_files_open_through_its_server() {
+    let _one = serial();
     let s = Scratch::new("viewer-demo");
     let mut o = options(&s);
     o.demo = true;
@@ -256,6 +272,7 @@ fn the_demo_s_remote_files_open_through_its_server() {
 /// and a sound, local - and remote (the demo's server).
 #[test]
 fn pictures_of_the_viewer() {
+    let _one = serial();
     if std::env::var_os("AFM_SHOTS").is_none() || !support::gpu_available() {
         eprintln!("SKIPPED: AFM_SHOTS=DIR (and a GPU) takes the pictures");
         return;
@@ -326,6 +343,7 @@ fn pictures_of_the_viewer() {
 /// the composed picture (the panel included) is held to the meter.
 #[test]
 fn opening_pictures_fast_is_no_flashing() {
+    let _one = serial();
     if !support::gpu_available() {
         return;
     }
@@ -388,6 +406,7 @@ fn opening_pictures_fast_is_no_flashing() {
 /// in, then half a second a frame).
 #[test]
 fn a_page_of_millions_of_characters_never_holds_the_window() {
+    let _one = serial();
     let s = Scratch::new("viewer-heavy");
     let root = s.0.join("heavy");
     std::fs::create_dir_all(&root).unwrap();
@@ -446,6 +465,7 @@ fn a_page_of_millions_of_characters_never_holds_the_window() {
 /// and a 200 KB tgz of 12 000 long names. The window draws on, quickly.
 #[test]
 fn archives_of_hostile_names_are_drawn_by_the_gpu() {
+    let _one = serial();
     if !support::gpu_available() {
         return;
     }
