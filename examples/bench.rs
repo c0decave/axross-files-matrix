@@ -204,6 +204,7 @@ fn main() {
                         moving: true,
                         bloom: true,
                         sky: true,
+                        overlay: Default::default(),
                     };
                     let t = Instant::now();
                     let mut enc =

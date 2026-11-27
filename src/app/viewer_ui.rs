@@ -13,8 +13,16 @@ type RowFn<'a> = dyn FnMut(&mut Ui, usize) + 'a;
 /// most every half second (and fades in) - opening one picture after
 /// another as fast as the keys allow is no flashing picture.
 pub const SWAP_GAP: f32 = 0.5;
-/// How long a new content fades in.
+/// How long a new content fades in (and a jump of it cross-fades).
 pub const FADE: f32 = 0.3;
+/// The most often the content jumps - a scroll or a page by the keys or
+/// the buttons: what a held key asks for adds up, and is shown half a
+/// second apart (as a new file is), each jump cross-faded from what was
+/// shown (FADE). A file of stripes scrolled at a key's repeat reverses at
+/// most twice a second, never sharply - a reversal counts as two
+/// transitions (half the panel brightening while half darkens): four in a
+/// second, within the rule's six (and the flash guard sees the panel too).
+pub const JUMP_GAP: f32 = 0.5;
 
 /// The viewer's state.
 pub struct ViewerUi {
@@ -33,6 +41,9 @@ pub struct ViewerUi {
     pub page: usize,
     /// Lines down (the keys' scrolling).
     pub scroll: f32,
+    /// Where the keys and buttons ask to go (lines down, the page), not
+    /// shown yet ([`JUMP_GAP`]).
+    pub pending: Option<(f32, usize)>,
     /// A text's next window being read.
     pub loading_more: bool,
     /// Where the panel, the building and the legend were drawn last (the
@@ -157,6 +168,7 @@ impl App {
             shown_at: now,
             page: 0,
             scroll: 0.0,
+            pending: None,
             loading_more: false,
             drawn: None,
         });
@@ -294,26 +306,50 @@ impl App {
             .collect()
         });
         let pages = self.viewer_pages();
+        let now = self.time();
         let Some(v) = self.viewer.as_mut() else {
             return;
         };
-        for k in pressed {
+        // (what the keys ask adds up to where the last asked: shown at
+        // most every JUMP_GAP)
+        let (mut scroll, mut page) = v.pending.unwrap_or((v.scroll, v.page));
+        for k in &pressed {
             match k {
-                Key::ArrowUp => v.scroll = (v.scroll - 1.0).max(0.0),
-                Key::ArrowDown => v.scroll += 1.0,
-                Key::PageUp => v.scroll = (v.scroll - 30.0).max(0.0),
-                Key::PageDown => v.scroll += 30.0,
-                Key::Home => v.scroll = 0.0,
-                Key::End => v.scroll = f32::MAX,
+                Key::ArrowUp => scroll = (scroll.min(1e9) - 1.0).max(0.0),
+                Key::ArrowDown => scroll = scroll.min(1e9) + 1.0,
+                Key::PageUp => scroll = (scroll.min(1e9) - 30.0).max(0.0),
+                Key::PageDown => scroll = scroll.min(1e9) + 30.0,
+                Key::Home => scroll = 0.0,
+                Key::End => scroll = f32::MAX,
                 Key::ArrowLeft => {
-                    v.page = v.page.saturating_sub(1);
-                    v.scroll = 0.0;
+                    page = page.saturating_sub(1);
+                    scroll = 0.0;
                 }
                 Key::ArrowRight => {
-                    v.page = (v.page + 1).min(pages.saturating_sub(1));
-                    v.scroll = 0.0;
+                    page = (page + 1).min(pages.saturating_sub(1));
+                    scroll = 0.0;
                 }
                 _ => {}
+            }
+        }
+        if !pressed.is_empty() && (scroll, page) != (v.scroll, v.page) {
+            v.pending = Some((scroll, page));
+        }
+        if self.viewer_jumps_free {
+            // (the tests': every key at once - the guard alone)
+            if let Some((sc, pg)) = v.pending.take() {
+                (v.scroll, v.page) = (sc, pg);
+            }
+            return;
+        }
+        if let Some((sc, pg)) = v.pending {
+            if now - self.viewer_jump_at >= JUMP_GAP {
+                (v.scroll, v.page) = (sc, pg);
+                v.pending = None;
+                self.viewer_jump_at = now;
+                self.viewer_fade_start = true;
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(30));
             }
         }
     }
@@ -493,7 +529,7 @@ impl App {
         // (the view lent out while the panel is drawn: the panel changes
         // its page and scrolling)
         let shown = v.view.take();
-        egui::Area::new(egui::Id::unique("afm-viewer"))
+        let area = egui::Area::new(egui::Id::unique("afm-viewer"))
             .fixed_pos(panel.min)
             .order(egui::Order::Foreground)
             .show(&ctx, |ui| {
@@ -545,6 +581,7 @@ impl App {
                     });
             });
         v.view = shown;
+        self.viewer_layer = Some(area.response.layer_id);
         if close {
             self.close_viewer();
         }
@@ -716,7 +753,8 @@ fn body(
             details(ui, view, text, muted);
             ui.horizontal(|ui| {
                 if ui.button("◀").clicked() {
-                    v.page = v.page.saturating_sub(1);
+                    let (_, at) = v.pending.unwrap_or((v.scroll, v.page));
+                    v.pending = Some((0.0, at.saturating_sub(1)));
                 }
                 ui.label(
                     RichText::new(format!(
@@ -727,7 +765,8 @@ fn body(
                     .color(muted),
                 );
                 if ui.button("▶").clicked() {
-                    v.page = (v.page + 1).min(pages.len().saturating_sub(1));
+                    let (_, at) = v.pending.unwrap_or((v.scroll, v.page));
+                    v.pending = Some((0.0, (at + 1).min(pages.len().saturating_sub(1))));
                 }
             });
             note(ui);
@@ -821,7 +860,7 @@ fn body(
                     ui.horizontal(|ui| {
                         for (i, t) in tables.iter().enumerate() {
                             if ui.selectable_label(i == k, cut(&t.name, 48)).clicked() {
-                                v.page = i;
+                                v.pending = Some((0.0, i));
                             }
                         }
                         ui.label(RichText::new("(← →)").color(muted));

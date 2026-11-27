@@ -30,16 +30,19 @@ pub enum Start {
 /// The child's mark (set by the parent; never by hand).
 pub const CHILD: &str = "AXROSS_FILES_MATRIX_DETACHED";
 /// The pipe's end the child writes "ok" to once its window is up.
-#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) const READY_FD: &str = "AXROSS_FILES_MATRIX_READY_FD";
 
 /// Where a detached program writes what it says: `~/.cache/axross-files-matrix/
 /// axross-files-matrix.log` (macOS: `~/Library/Caches/axross-files-matrix/axross-files-matrix.log`; or
-/// the temporary directory's).
+/// a folder of the user's own in the temporary directory).
 pub fn log_path() -> PathBuf {
+    // (no cache folder: the user's own under the temporary one - a log in
+    // a shared one could be a link another user put there)
     dirs::cache_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("axross-files-matrix")
+        .map_or_else(
+            || crate::cache::private_temp("axross-files-matrix"),
+            |d| d.join("axross-files-matrix"),
+        )
         .join("axross-files-matrix.log")
 }
 
@@ -91,15 +94,23 @@ pub fn signal_ready() {
 pub fn spawn(args: &[std::ffi::OsString]) -> Start {
     use std::io::Read;
     use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
     use std::os::unix::process::CommandExt;
     let log = log_path();
-    if let Some(dir) = log.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let out = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log);
+    // (the user's own folder, the log only theirs, never through a link)
+    let private = log
+        .parent()
+        .is_none_or(|dir| crate::cache::make_private_dir(dir).is_ok());
+    let out = if private {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&log)
+    } else {
+        Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+    };
     let Ok(out) = out else {
         eprintln!(
             "axross-files-matrix: cannot write its log {} - started in the foreground",

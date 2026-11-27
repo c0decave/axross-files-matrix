@@ -10,6 +10,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 
+/// An updater's error as shown and logged: in anonymous mode only what
+/// kind of trouble it is - its words name the folder the program is
+/// installed in, the one it keeps a download in (a home folder).
+fn shown(e: &str) -> String {
+    crate::app::shown_reason(e)
+}
+
 #[derive(Clone, Debug)]
 pub enum Stage {
     Idle,
@@ -340,7 +347,10 @@ impl Updater {
         self.stage = match done {
             Done::NotNow(why) => {
                 self.last_check = Some((std::time::SystemTime::now(), true));
-                eprintln!("axross-files-matrix: the update check waits ({why})");
+                eprintln!(
+                    "axross-files-matrix: the update check waits ({})",
+                    shown(&why)
+                );
                 Stage::Idle
             }
             // (Off chosen while it was asked: nothing more)
@@ -370,7 +380,8 @@ impl Updater {
                     {
                         format!(
                             "axross-files-matrix {v} is out; it cannot be put in place by itself: \
-                             {why} (Options › Check for updates…)"
+                             {} (Options › Check for updates…)",
+                            shown(why)
                         )
                     } else {
                         format!("axross-files-matrix {v} is out: Options › Check for updates…")
@@ -381,7 +392,10 @@ impl Updater {
             Done::Checked(Ok(release)) => Stage::UpToDate(release.version),
             Done::Checked(Err(e)) if quiet => {
                 self.last_check = Some((std::time::SystemTime::now(), true));
-                eprintln!("axross-files-matrix: the update check failed: {e}");
+                eprintln!(
+                    "axross-files-matrix: the update check failed: {}",
+                    shown(&e)
+                );
                 Stage::Idle
             }
             Done::Checked(Err(e)) => Stage::Failed(e),
@@ -398,8 +412,11 @@ impl Updater {
                 Stage::Ready(installed)
             }
             Done::Downloaded(Err(e)) if quiet => {
-                eprintln!("axross-files-matrix: the update was not installed: {e}");
-                self.notice = Some(format!("The update was not installed: {e}"));
+                eprintln!(
+                    "axross-files-matrix: the update was not installed: {}",
+                    shown(&e)
+                );
+                self.notice = Some(format!("The update was not installed: {}", shown(&e)));
                 Stage::Failed(e)
             }
             Done::Restarted(Ok(())) => {
@@ -498,7 +515,7 @@ impl Updater {
                 ui.set_max_width(420.0);
                 ui.label(format!("This is axross-files-matrix {}.", Version::current()));
                 if let Some(why) = self.install.why_not() {
-                    ui.label(format!("Not updated here: {why}."));
+                    ui.label(format!("Not updated here: {}.", shown(&why)));
                     ui.hyperlink_to("The releases on GitHub", update::RELEASES_PAGE);
                     return;
                 }
@@ -537,7 +554,9 @@ impl Updater {
                         ui.label(format!("The latest release is {v}: nothing to update."));
                     }
                     Stage::Failed(e) => {
-                        ui.label(RichText::new(format!("The update failed: {e}")).strong());
+                        ui.label(
+                            RichText::new(format!("The update failed: {}", shown(e))).strong(),
+                        );
                         ui.label("The program is as it was.");
                     }
                     _ => {}
@@ -665,5 +684,11 @@ mod anonymous_tests {
         let code = &src[..src.find("#[cfg(test)]").unwrap_or(src.len())];
         assert!(!code.contains(".display()"), "a path shown as it is");
         assert!(code.matches("crate::anon::path(").count() >= 4);
+        // (and every error said or logged through `shown`: an error names
+        // the folders too)
+        for line in code.lines().filter(|l| l.contains("eprintln!")) {
+            assert!(!line.contains("{e}") && !line.contains("{why}"), "{line}");
+        }
+        assert!(!code.contains("failed: {e}") && !code.contains("installed: {e}"));
     }
 }

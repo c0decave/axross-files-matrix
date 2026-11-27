@@ -52,14 +52,22 @@ The first release: the MVP of the spec.
   every island's move run off the window's thread; an island that does not
   move is not rebuilt.
 - **Streaming walks**: one thread per island and a few readers, the city
-  growing as entries arrive; symbolic links listed, never followed;
-  permission errors marked; folders of any size read whole, in pieces;
-  any depth; a limit of 8 million entries in all, said on the status line
-  when reached; names that are no UTF-8 or hold newlines kept and shown
-  escaped (`\xNN`). The mounts, the machine and the folders given are
+  growing as entries arrive; symbolic links listed, never followed (a
+  folder read later is opened without following a link, and only if it is
+  still the folder the walk saw - its device and inode); permission errors
+  marked; folders of any size read whole, in pieces; 1024 levels deep (a
+  folder below is shown as not entered: deeper than any tree people keep -
+  a loop of `mkdir` or a hostile archive makes tens of thousands - and
+  each batch's totals are added bottom-up once, so a chain that deep never
+  holds the window); a limit of 8 million entries in all, said on the
+  status line when reached; names that are no UTF-8 or hold newlines kept
+  and shown escaped (`\xNN`), and so are mount points in islands' titles. The mounts, the machine and the folders given are
   looked at on a thread of their own: a dead mount never keeps the window
   from coming. The last walk of each island is cached (checksummed, every
-  field checked when read back; a folder and files only you can read;
+  field checked when read back - a name no walk gives, `..` or one with a
+  `/`, refuses the file; a folder and files only you can read, and none
+  read that another user could have written; never in the temporary
+  folder, where the system names no cache folder nothing is cached;
   pruned by size and age, cleared from the settings; removable, network
   and remote islands only when a setting says so), so the city stands at
   once on the next start while the new walk runs - and stays, marked, when
@@ -132,13 +140,21 @@ The first release: the MVP of the spec.
   falls through), in the file manager (runs nothing), or with the system's
   default program - programs, scripts, desktop entries, shortcuts,
   executables, links and anything on removable or network media only after
-  a question that says what may happen. Never through a shell; a path never
-  read as an option.
+  a question that says what may happen (a web page under another name -
+  one that starts with `<!--` or a tag such as `<head>`, `<body>`,
+  `<meta>` - too). Never through a shell; a path never read as an
+  option (Windows's explorer gets it whole, a comma in it no longer cuts
+  it); an Open still being checked when anonymous mode comes on goes no
+  further.
 - **Read-only**: nothing on any disk is changed; the write mode is
   visibly off; "read-only or write?" before the flight can be asked (only
   read-only can be chosen in this release).
 - **Settings** in the configuration folder, read robustly (a file that is
-  no JSON is set aside, values out of range are brought back).
+  no JSON is set aside, values out of range are brought back); a file or
+  folder another user owns or others may write to is not read (it could
+  name the server's command) and never written into; without a home the
+  folder is one of the user's own in the temporary folder, never a shared
+  one (the update's downloads and the background copy's log too).
 - **Small windows**: below 1000 points the bar's buttons go into a menu,
   the READ-ONLY badge always stays; the status line is cut short with the
   rest in its tooltip; every window scrolls. Keys work with a button in
@@ -155,10 +171,14 @@ The first release: the MVP of the spec.
   missing; no answer is held as a generic JSON tree (four million tiny
   objects cost about their own size). Every string a server sends is cut
   and escaped; a saved connection whose name is blank or holds control,
-  invisible or bidirectional characters is left out (and counted). Calls
+  invisible (every format character, separators, variation selectors,
+  tags) or bidirectional characters is left out (and counted). Calls
   without file data take answers of at most 8 MiB. The server runs under
-  a guard of its process group: its own children end with it, also when
-  this program is killed.
+  a guard of its process group (on Windows in a job object): its own
+  children end with it, also when this program is killed, and a server
+  that never answers is ended and reaped with its whole group (a start
+  that timed out left two running before); its last words in an error are
+  escaped.
 - **A preview never waits on a dead file**: each on a thread of its own,
   one that does not answer is left behind after five seconds; a request
   that finds three threads busy for 300 ms gets a fresh one.
@@ -279,7 +299,11 @@ The first release: the MVP of the spec.
   read; landmarks (a terabyte file, a folder sixty deep, tens of thousands
   of tiny files, a corner that changed a moment ago and glows), a few files
   that keep changing, a tour with captions that any key takes over, a DEMO
-  badge. The same seed, the same town.
+  badge. The same seed, the same town. It runs on settings of its own,
+  in memory, never written: nothing of the user's folders, spots, server
+  command or axross shown, read or run, the GPU's model not named, the
+  settings file left as it was (a canary test fills every place the
+  settings can name and looks for it in every text the demo shows).
 - **Heights in three modes** (B, the legend, Settings): the skyline (as
   before), logarithmic (every tenfold a step) and true size (the height
   linear in the bytes: 10 GB a thousand times as high as 10 MB; one scale
@@ -352,7 +376,8 @@ The first release: the MVP of the spec.
   overlapping strings, unended hex strings, streams without end, object
   streams of duplicates, decompression bombs, a million-entry archive,
   240 names of 64 KB of control bytes, 12 000 long names in 200 KB, a
-  PNG's 400 MB profile) and a fuzzer hold every reader to its budget in
+  PNG's 400 MB profile, a database whose overflow pages point back at
+  themselves) and a fuzzer hold every reader to its budget in
   the tests, on Linux, macOS and Windows; a cancel is heard within
   milliseconds in-process. The panel lays out only what is in sight and
   cuts every line of a file before it is laid out; the window draws the
@@ -360,7 +385,13 @@ The first release: the MVP of the spec.
   once ended the program: a vertex buffer past wgpu's limit). Local files are opened without
   following a link or blocking and checked by their open handle (a fifo
   or device swapped in is never read; nothing asked of the disk on the
-  window's thread); remote reads stop at a cancel between calls and give
+  window's thread; on Linux a file on proc, sysfs, debugfs and the like
+  reached through a folder swapped for a link is refused by its open
+  handle; a file the window's process judged text is opened as text,
+  never sniffed again there); a file's own words - a PDF's title and
+  text, a song's tags - are shown as safe text (no control or bidi
+  characters); UTF-16 and UTF-32 text read the same past the first
+  megabyte; remote reads stop at a cancel between calls and give
   up on a server that hands out too little at a time; an axross that
   ignores the offset is named. Sound and video are not played and PDFs
   not drawn (no such parts in the program: axross's viewers are offered).
@@ -369,8 +400,11 @@ The first release: the MVP of the spec.
   preview, and its hex dump fits the panel; a picture's panel is as tall
   as the picture and its details. A file the access view says
   you may not read is not shown (in the demo's made-up town too). A new view at
-  most twice a second, faded in (the flash meter holds the window's
-  picture, the panel included). Off in anonymous mode (F9 closes an open
+  most twice a second, faded in; a scroll or page by the keys at most
+  twice a second, cross-faded; the panel drawn into the city's picture,
+  measured and veiled by the flash guard with it (the flash meter holds
+  held keys on stripes of text, Markdown, hex, PDF pages and tables, and
+  the wheel). Off in anonymous mode (F9 closes an open
   one); the demo's server serves made-up content of each kind, its sizes
   included (its archives open).
 - **`--debug-lod`**: the level of detail's numbers over the view and once
@@ -386,8 +420,9 @@ The first release: the MVP of the spec.
   (stable for the session, from a random key, keeping a file's kind) or
   hidden; a server's or system's error only as the kind of trouble; search,
   preview, the viewer and Open off while it is on (switching it on closes
-  an open viewer and the Open dialog; F9 works in any dialog or text
-  field); `--dump-city --anonymous` too. A test fills a tree, a
+  an open viewer and the Open dialog, an Open still being checked goes no
+  further, a cleared field's undo brings nothing back; F9 works in any
+  dialog or text field); `--dump-city --anonymous` too. A test fills a tree, a
   machine, saved connections, the server's errors, the configured command,
   the GPU's name and a file open in the viewer with a canary word, opens
   every window and panel and looks for the word in every text the window
@@ -457,7 +492,9 @@ The first release: the MVP of the spec.
   of the picture in motion, the faster turn (80°, 140° with Shift) and the
   zoom notch by notch - turned on only after a photosensitivity warning
   is confirmed, kept like any setting, overridden by Reduce motion, left
-  alone by anonymous mode and the demo. Outside the flash guarantee
+  alone by anonymous mode (off in the demo, whose settings are its own),
+  a *VIVID* badge in the bar while it is on (a click turns it off).
+  Outside the flash guarantee
   (docs/FLASH_SAFETY.md); the guard stays active and a test holds that it
   still catches strobes and checkerboards in it.
 - **Calm high up**: a district near the threshold between a block and
@@ -478,9 +515,15 @@ The first release: the MVP of the spec.
   the dedicated one is asked for before the graphics start - NVIDIA's own
   driver through PRIME render offload, a Mesa driver through `DRI_PRIME`
   (variables the user set stand; a window that cannot be made so is made
-  again without them) - and the help window and `--adapters` say what
-  was found and used, and when OpenGL is used though Vulkan is there or
-  would be with its driver.
+  again without them; the variables the program set are not handed to the
+  programs it opens nor to axross's server) - and the help window and
+  `--adapters` say what was found and used (`--adapters` choosing as the
+  window does, with the saved setting, and marking a software renderer),
+  and when OpenGL is used though Vulkan is there or would be with its
+  driver (in anonymous mode without the model). Graphics that cannot start
+  are said in words, not as wgpu's error; an empty `WGPU_BACKEND` is taken
+  as unset. A GPU's device lost (a driver reset, the GPU taken away): what
+  is kept is written and the program starts itself again, once.
 - **`--benchmark [FILES]`**: a synthetic city (200 000 files) flown through
   offscreen with no vsync - the adapter, boxes and draw calls per frame, the
   CPU side and the whole frame as median, p95 and p99 (and the GPU's own
@@ -504,7 +547,12 @@ The first release: the MVP of the spec.
 - **Signed updates** from the GitHub releases (as axross-amp's), checked
   against the pinned release key (`scripts/sign_release.py keygen` refuses
   a path inside a checkout or a folder others may read; `*.pem` and
-  `*.key` are ignored by git); CI with the supply-chain gate and the
+  `*.key` are ignored by git); in the default mode a new version, an
+  installed one, one installed by another copy and an install that failed
+  are said in the window (the error without install paths); the start on
+  the integrated GPU after the dedicated one gave no window still counts
+  as the new version's first, never as its failure; CI with the
+  supply-chain gate and the
   release binary's `--self-test`,
   tests and builds on Linux, macOS and Windows; releases with an AppImage,
   a DMG and a draft for signing.
@@ -546,10 +594,10 @@ The first release: the MVP of the spec.
 - **The viewer** shows no PDF page as drawn, plays no sound or video, and
   decodes PNG and JPEG only (GIF, WebP, HEIC, TIFF are named and offered
   to axross): the program carries no renderer, player or decoder for
-  them, and none was added. The flash guard measures the city, not the
-  viewer's panel: the panel cannot flash (still content, at most two new
-  views a second, faded in), which the flash meter checks on the whole
-  window's picture.
+  them, and none was added. The flash guard measures and veils the
+  viewer's panel with the city (it is drawn into the city's picture); the
+  bars, the inspector and the dialogs beside the city are not measured -
+  still text and buttons (docs/FLASH_SAFETY.md).
 - **Access by mode only**: ACLs (Linux, macOS) and Windows's access lists
   are not read; such a file is shown by its mode or read-only attribute
   (a read-only mount is read, see above).

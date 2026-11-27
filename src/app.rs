@@ -31,6 +31,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod device_lost;
+mod overlay;
 mod viewer_ui;
 pub use viewer_ui::ViewerUi;
 
@@ -85,6 +87,9 @@ pub struct StartOptions {
     pub probe: Option<Arc<dyn world::Probe>>,
     /// Launches are written here instead of started (tests).
     pub launch_log: Option<Arc<Mutex<Vec<Launch>>>>,
+    /// The program started again (after the GPU was lost) is counted here
+    /// instead (tests).
+    pub restart_log: Option<Arc<Mutex<u32>>>,
     /// An Open's check takes this long (tests: a disk that does not answer).
     pub open_check_delay: Option<Duration>,
     /// This axross program instead of the one on the PATH (tests).
@@ -130,6 +135,7 @@ impl Default for StartOptions {
             flash_guard: true,
             probe: None,
             launch_log: None,
+            restart_log: None,
             open_check_delay: None,
             axross: None,
             opener: None,
@@ -171,16 +177,22 @@ enum Bg {
     Mcp(Result<McpFound, Option<String>>),
     Preview(u64, NodeId, Box<Preview>),
     Opened(Result<String, String>),
-    Startup(Box<world::Startup>),
+    /// What a start's thread found (its number: one before the demo
+    /// came is dropped).
+    Startup(u64, Box<world::Startup>),
     Axross(Axross, Option<settings::AxrossProbe>),
-    OpenChecked(Box<OpenCheck>),
+    /// The default program's check (the Open's number: one from before
+    /// anonymous mode changed is dropped).
+    OpenChecked(u64, Box<OpenCheck>),
     /// A folder to add, made whole and looked at (or why not).
-    SourceChecked(Result<CheckedSource, String>),
+    /// A folder for Sources looked at (the start's number it was asked
+    /// in: one asked before the demo came is dropped).
+    SourceChecked(u64, Result<CheckedSource, String>),
     /// The walk cache's size, measured again (Settings shows it).
     CacheUsage((u64, usize)),
     /// The file looked at again right before it is opened: still the one
     /// that was checked (or asked about)?
-    OpenRechecked(PathBuf, bool),
+    OpenRechecked(u64, PathBuf, bool),
     CachePruned(cache::Pruned, (u64, usize)),
     /// A system's connect came back (its attempt: a cancelled one's late
     /// answer is dropped).
@@ -469,6 +481,20 @@ fn demo_options(opts: &mut StartOptions) {
     opts.mcp_client = crate::demo_mcp::start(DEMO_SEED, opts.demo_scale, now).ok();
 }
 
+/// The demo's settings: the defaults, never written - nothing of the
+/// user's (folders added, spots, the server's command, axross, the types
+/// opened without asking); of theirs only what the eye needs: less motion.
+/// (Vivid motion never: the demo is shown to others.)
+pub fn demo_settings(user: &Settings) -> Settings {
+    Settings {
+        reduce_motion: user.reduce_motion,
+        hint_seen: user.hint_seen,
+        demo_offered: true,
+        update_mode: "off".into(),
+        ..Settings::default()
+    }
+}
+
 /// The demo's tour: a camera that shows the program by itself, step by
 /// step with a caption each, round and round - any key, click or drag
 /// takes the camera back.
@@ -638,7 +664,13 @@ pub fn shown_reason(text: &str) -> String {
 /// The GPU's name as shown: in anonymous mode only its API (the model
 /// is a part's model, as the machine's are).
 pub fn shown_adapter(text: &str) -> String {
-    if !crate::anon::on() {
+    shown_adapter_hiding(text, false)
+}
+
+/// The adapter as shown, its name kept back in anonymous mode or when
+/// `hide` (the demo: shown to others).
+pub fn shown_adapter_hiding(text: &str, hide: bool) -> String {
+    if !crate::anon::on() && !hide {
         return text.to_string();
     }
     let api = text.split(" · ").next().unwrap_or("");
@@ -954,6 +986,24 @@ pub struct App {
     last_pick: Option<(PickKey, Option<Hit>)>,
     render_stats: Option<Arc<Mutex<Stats>>>,
     has_gpu: bool,
+    /// egui's wgpu renderer (the textures it lends the city's overlay).
+    render_state: Option<eframe::egui_wgpu::RenderState>,
+    /// This frame's city callback, for what is drawn over it after
+    /// ([`overlay`]); the viewer panel's layer this frame.
+    overlay_frame: Option<overlay::OverlayFrame>,
+    viewer_layer: Option<egui::LayerId>,
+    /// When the viewer's content last jumped (a page, a scroll by the
+    /// keys: cross-faded from what was shown), and whether a cross-fade is
+    /// to begin this frame.
+    viewer_jump_at: f32,
+    viewer_fade_start: bool,
+    /// The tests': the viewer's jumps shown at once, not half a second
+    /// apart (the flash guard alone between them and the eye).
+    pub viewer_jumps_free: bool,
+    /// Set by wgpu when the GPU's device is lost (a driver reset, the GPU
+    /// taken away): the window is started again ([`device_lost`]).
+    pub device_lost: Arc<std::sync::atomic::AtomicBool>,
+    device_lost_handled: bool,
     updater: Updater,
     captured: bool,
     started: Instant,
@@ -978,6 +1028,8 @@ pub struct App {
     window_size: Option<[f32; 2]>,
     /// The start's thread has not answered yet.
     pub starting: bool,
+    /// The start's number (the demo starts anew).
+    startup_gen: u64,
     /// What is known of axross (the program).
     pub axross: Axross,
     /// The beams need placing again (an island moved).
@@ -1049,6 +1101,9 @@ pub struct App {
     /// An Open's check under way: since when, and whether its slowness was
     /// said (a disk that does not answer).
     open_waiting: Option<(Instant, bool)>,
+    /// The Opens' number: anonymous mode turned on or off makes every Open
+    /// still under way (its checks on their threads) one of the past.
+    open_gen: u64,
     /// Its "do not ask again for this type" box.
     pub trust_type: bool,
     /// The Sources window's "add a folder" field.
@@ -1122,7 +1177,13 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, opts: StartOptions) -> App {
         let ctx = cc.egui_ctx.clone();
         let render_stats = cc.wgpu_render_state.as_ref().map(render::Renderer::install);
-        App::with_context(&ctx, opts, render_stats)
+        let mut app = App::with_context(&ctx, opts, render_stats);
+        app.render_state = cc.wgpu_render_state.clone();
+        if let Some(rs) = &cc.wgpu_render_state {
+            device_lost::watch(&rs.device, app.device_lost.clone(), ctx.clone());
+        }
+        app.say_restarted_after_loss();
+        app
     }
 
     pub fn with_context(
@@ -1136,6 +1197,13 @@ impl App {
         let config = opts.config_dir.clone().unwrap_or_else(settings::config_dir);
         let settings_path = config.join(settings::FILE);
         let (settings, loaded) = settings::load(&settings_path);
+        // (the demo: settings of its own - nothing of the user's folders,
+        // spots, server or axross)
+        let (settings, loaded) = if opts.demo {
+            (demo_settings(&settings), settings::Loaded::Read)
+        } else {
+            (settings, loaded)
+        };
         // anonymous mode first of all: nothing is shown before it holds
         let style = opts.anonymous.unwrap_or(if settings.anonymous_at_start {
             crate::anon::Style::parse(&settings.anonymous_style)
@@ -1227,6 +1295,14 @@ impl App {
             last_pick: None,
             render_stats,
             has_gpu,
+            render_state: None,
+            overlay_frame: None,
+            viewer_layer: None,
+            viewer_jump_at: f32::MIN,
+            viewer_fade_start: false,
+            viewer_jumps_free: false,
+            device_lost: Default::default(),
+            device_lost_handled: false,
             updater,
             captured: false,
             started: Instant::now(),
@@ -1243,6 +1319,7 @@ impl App {
             test_still: false,
             window_size: None,
             starting: false,
+            startup_gen: 0,
             axross: Axross::Looking,
             beams_dirty: false,
             cut: false,
@@ -1278,6 +1355,7 @@ impl App {
             speed_shown: std::cell::Cell::new((0.0, -10.0)),
             open_ask: None,
             open_waiting: None,
+            open_gen: 0,
             trust_type: false,
             add_source_text: String::new(),
             focused: true,
@@ -1324,6 +1402,12 @@ impl App {
             app.toast(format!(
                 "Some settings were not understood and have their defaults: {}{kept}",
                 shortlist(keys, 6)
+            ));
+        }
+        if let settings::Loaded::NotOurs(p) = &loaded {
+            app.toast(format!(
+                "The settings file is not read: {} belongs to another user or others may write to it (the defaults are used)",
+                shown_path(p.as_os_str())
             ));
         }
         if let settings::Loaded::SetAside(p) = loaded {
@@ -1375,7 +1459,7 @@ impl App {
         if !self.opts.use_cache {
             return None;
         }
-        Some(self.opts.cache_dir.clone().unwrap_or_else(cache::dir))
+        self.opts.cache_dir.clone().or_else(cache::dir)
     }
 
     /// Where the system's own trees are read (None: they are not islands
@@ -1414,11 +1498,13 @@ impl App {
         let tx = self.bg_tx.clone();
         let wake = self.wake.clone();
         self.starting = true;
+        self.startup_gen += 1;
+        let gen_ = self.startup_gen;
         let _ = std::thread::Builder::new()
             .name("afm-startup".into())
             .spawn(move || {
                 let found = world::startup(&*probe, &wants);
-                let _ = tx.send(Bg::Startup(Box::new(found)));
+                let _ = tx.send(Bg::Startup(gen_, Box::new(found)));
                 wake();
             });
         if self.opts.demo {
@@ -1433,10 +1519,20 @@ impl App {
             self.islands[i].expected = files + files / 6;
             self.start_walk(i, &[]);
         }
-        if self.opts.mcp && (self.settings.mcp.enabled || self.opts.demo) {
+        if self.opts.demo && self.opts.mcp_client.is_none() {
+            // (the demo's own server did not start: no other is looked
+            // for - the demo shows nothing of this machine's)
+            self.mcp = McpState::Off;
+            self.toast("The demo's made-up systems could not start".into());
+        } else if self.opts.mcp && (self.settings.mcp.enabled || self.opts.demo) {
             self.connect_mcp();
         }
-        self.probe_axross();
+        if self.opts.demo {
+            // (axross of this machine is neither asked nor run)
+            self.axross = Axross::Missing;
+        } else {
+            self.probe_axross();
+        }
         self.prune_cache(false);
     }
 
@@ -1591,9 +1687,13 @@ impl App {
     /// The demo, now: what stands goes (its walks end, its server too), the
     /// demo's town and computer come (`--demo` from the start).
     pub fn start_demo(&mut self) {
+        // (the user's settings stay as they are, on the disk and in
+        // memory until the program ends: the demo has its own, never
+        // written)
         while let Some(i) = (0..self.islands.len()).next_back() {
-            self.remove_island(i);
+            self.take_island(i, false);
         }
+        self.settings = demo_settings(&self.settings);
         self.shutdown_mcp();
         self.mcp = McpState::Off;
         self.live.clear();
@@ -1654,7 +1754,8 @@ impl App {
         for local in found.locals {
             let title = match &local.mount {
                 Some(m) => m.label(),
-                None => local.root.to_string_lossy().into_owned(),
+                // (a folder named on the command line: escaped as names)
+                None => crate::tree::display_text(local.root.as_os_str()),
             };
             let sensitive = local
                 .mount
@@ -1694,8 +1795,8 @@ impl App {
             }
         }
         // the folders added in Sources before (not with folders given on
-        // the command line: those alone, then)
-        if self.opts.paths.is_empty() {
+        // the command line: those alone, then; never in the demo)
+        if self.opts.paths.is_empty() && !self.opts.demo {
             for p in self.settings.sources.clone() {
                 self.request_source(&p);
             }
@@ -2391,7 +2492,7 @@ impl App {
         // (kept: it is an island at the next start too)
         if !self.settings.sources.contains(&key) {
             self.settings.sources.push(key);
-            let _ = settings::save(&self.settings_path, &self.settings);
+            let _ = self.save_settings();
         }
         Ok(i)
     }
@@ -2413,23 +2514,41 @@ impl App {
         let roots = self.local_roots();
         let tx = self.bg_tx.clone();
         let wake = self.wake.clone();
+        let gen_ = self.startup_gen;
         let _ = std::thread::Builder::new()
             .name("afm-source-check".into())
             .spawn(move || {
-                let _ = tx.send(Bg::SourceChecked(check_source(&path, roots)));
+                let _ = tx.send(Bg::SourceChecked(gen_, check_source(&path, roots)));
                 wake();
             });
     }
 
-    /// Takes island `i` out of the world (what pointed into it is let go).
+    /// The settings written (never in the demo: its settings are its own,
+    /// in memory - the user's file is left as it was).
+    pub fn save_settings(&self) -> std::io::Result<()> {
+        if self.opts.demo {
+            return Ok(());
+        }
+        settings::save(&self.settings_path, &self.settings)
+    }
+
+    /// Takes island `i` out of the world (what pointed into it is let go;
+    /// a folder added in Sources is not shown again at the next start).
     pub fn remove_island(&mut self, i: usize) {
+        self.take_island(i, true);
+    }
+
+    /// Takes island `i` out of the world; `forget`: a folder added in
+    /// Sources out of the settings too (not when the demo replaces what
+    /// stands).
+    fn take_island(&mut self, i: usize, forget: bool) {
         let isl = self.islands.remove(i);
         // (a folder added in Sources: not again at the next start)
-        if let IslandSource::Local { root, .. } = &isl.source {
+        if forget && let IslandSource::Local { root, .. } = &isl.source {
             let key = root.to_string_lossy().into_owned();
             if let Some(k) = self.settings.sources.iter().position(|s| *s == key) {
                 self.settings.sources.remove(k);
-                let _ = settings::save(&self.settings_path, &self.settings);
+                let _ = self.save_settings();
             }
         }
         if self
@@ -2946,6 +3065,12 @@ impl App {
         // the rest
         while let Ok(bg) = self.bg_rx.try_recv() {
             match bg {
+                // (a server of this machine's, looked for before the demo
+                // came: let go, never shown in it)
+                Bg::Mcp(Ok((client, label, ..))) if self.opts.demo && label != "given" => {
+                    client.shutdown();
+                }
+                Bg::Mcp(Err(_)) if self.opts.demo && self.opts.mcp_client.is_none() => {}
                 Bg::Mcp(Ok((client, label, command, backends, systems))) => {
                     self.systems_version += 1;
                     let again = self.stale_systems.take().is_some();
@@ -3039,17 +3164,24 @@ impl App {
                 }
                 Bg::Opened(Ok(how)) => self.toast(format!("Opened with {how}")),
                 Bg::Opened(Err(e)) => self.toast(e),
-                Bg::Startup(found) => self.started(*found),
+                // (a start before the demo came: what it found is this
+                // machine's - not shown)
+                Bg::Startup(g, found) if g == self.startup_gen => self.started(*found),
+                Bg::Startup(..) => {}
+                // (asked before the demo came: this machine's axross is
+                // not the demo's)
+                Bg::Axross(..) if self.opts.demo => {}
                 Bg::Axross(state, probe) => {
                     self.axross = state;
                     self.axross_manager = probe.as_ref().is_some_and(|p| p.connection_manager);
                     if probe.is_some() && probe != self.settings.axross_probe {
                         self.settings.axross_probe = probe;
-                        let _ = settings::save(&self.settings_path, &self.settings);
+                        let _ = self.save_settings();
                     }
                 }
                 Bg::CacheUsage(usage) => self.cache_usage = Some(usage),
-                Bg::SourceChecked(r) => match r.and_then(|c| self.add_checked_source(c)) {
+                Bg::SourceChecked(g, _) if g != self.startup_gen => {}
+                Bg::SourceChecked(_, r) => match r.and_then(|c| self.add_checked_source(c)) {
                     Ok(_) => self.add_source_text.clear(),
                     Err(e) => self.toast(shown_reason(&e)),
                 },
@@ -3064,8 +3196,15 @@ impl App {
                     }
                     self.cache_clearing = false;
                 }
-                Bg::OpenChecked(check) => self.open_checked(*check),
-                Bg::OpenRechecked(path, same) => self.open_rechecked(path, same),
+                // (an Open from before anonymous mode changed, or while it
+                // is on: nothing opened)
+                Bg::OpenChecked(g, _) | Bg::OpenRechecked(g, ..)
+                    if g != self.open_gen || crate::anon::on() =>
+                {
+                    self.open_waiting = None;
+                }
+                Bg::OpenChecked(_, check) => self.open_checked(*check),
+                Bg::OpenRechecked(_, path, same) => self.open_rechecked(path, same),
                 Bg::Viewer(seq, r) => self.viewer_got(seq, *r),
                 Bg::ViewerMore(seq, r) => self.viewer_more(seq, r),
             }
@@ -3247,7 +3386,7 @@ impl App {
         if let Some(size) = self.window_size {
             self.settings.window = Some(size);
         }
-        let _ = settings::save(&self.settings_path, &self.settings);
+        let _ = self.save_settings();
     }
 
     /// Places the islands when a side changed: the layout thread makes the
@@ -3775,7 +3914,7 @@ impl App {
             return;
         }
         self.settings.size_mode = m.key().into();
-        let _ = settings::save(&self.settings_path, &self.settings);
+        let _ = self.save_settings();
         self.relayout_all(true);
         self.toast(format!("Heights: {}", size_mode_words(m)));
     }
@@ -3786,7 +3925,7 @@ impl App {
             return;
         }
         self.settings.size_per_island = on;
-        let _ = settings::save(&self.settings_path, &self.settings);
+        let _ = self.save_settings();
         if self.size_mode() != crate::layout::SizeMode::Skyline {
             self.relayout_all(true);
         }
@@ -3798,7 +3937,7 @@ impl App {
             return;
         }
         self.settings.color_mode = m.key().into();
-        let _ = settings::save(&self.settings_path, &self.settings);
+        let _ = self.save_settings();
         let theme = self.theme;
         for isl in &mut self.islands {
             let id = isl.id;
@@ -3902,6 +4041,10 @@ impl App {
             crate::anon::Style::Off
         };
         crate::anon::set(style, self.settings.anonymous_seed);
+        // (an Open asked for before: never goes on - its check comes back
+        // to nothing)
+        self.open_gen += 1;
+        self.open_waiting = None;
         if on {
             self.search = None;
             self.preview = None;
@@ -3913,6 +4056,10 @@ impl App {
             self.search_text.clear();
             self.teleport_filter.clear();
             self.add_source_text.clear();
+            // (and their undo: Ctrl+Z in a cleared field brings back
+            // nothing typed before)
+            self.egui_ctx
+                .data_mut(|d| d.remove_by_type::<egui::text_edit::TextEditState>());
         }
         // (every cache of what is shown made again)
         self.systems_version += 1;
@@ -4459,6 +4606,7 @@ impl App {
                 if self.vivid() { 1.0 } else { 0.0 },
             ],
             flow: self.flow,
+            overlay: [0.0; 4],
         };
         (frustum, g)
     }
@@ -4561,7 +4709,7 @@ impl App {
         } else {
             self.vivid_ask = false;
             self.settings.vivid_motion = false;
-            let _ = settings::save(&self.settings_path, &self.settings);
+            let _ = self.save_settings();
         }
     }
 
@@ -4573,7 +4721,7 @@ impl App {
         self.vivid_ask = false;
         if yes {
             self.settings.vivid_motion = true;
-            let _ = settings::save(&self.settings_path, &self.settings);
+            let _ = self.save_settings();
             self.toast("Vivid motion: full sparkle in flight (outside the flash guarantee; the guard stays on)".into());
         }
     }
@@ -4876,7 +5024,7 @@ impl App {
                 path_b64,
             });
         }
-        let _ = settings::save(&self.settings_path, &self.settings);
+        let _ = self.save_settings();
         self.toast(format!(
             "Saved spot {n}: {}",
             shown_text(&label, "spot", 80)
@@ -5052,6 +5200,7 @@ impl App {
                 let tx = self.bg_tx.clone();
                 let wake = self.wake.clone();
                 let delay = self.opts.open_check_delay;
+                let gen_ = self.open_gen;
                 let _ = std::thread::Builder::new()
                     .name("afm-open-check".into())
                     .spawn(move || {
@@ -5061,7 +5210,10 @@ impl App {
                         }
                         let id = open::identity(&path);
                         let risk = open::risk_of(&path, untrusted, &trusted);
-                        let _ = tx.send(Bg::OpenChecked(Box::new(OpenCheck { path, risk, id })));
+                        let _ = tx.send(Bg::OpenChecked(
+                            gen_,
+                            Box::new(OpenCheck { path, risk, id }),
+                        ));
                         wake();
                     });
                 self.open_waiting = Some((Instant::now(), false));
@@ -5097,11 +5249,12 @@ impl App {
         let path = path.to_path_buf();
         let tx = self.bg_tx.clone();
         let wake = self.wake.clone();
+        let gen_ = self.open_gen;
         let _ = std::thread::Builder::new()
             .name("afm-open-recheck".into())
             .spawn(move || {
                 let same = id.is_some() && open::identity(&path) == id;
-                let _ = tx.send(Bg::OpenRechecked(path, same));
+                let _ = tx.send(Bg::OpenRechecked(gen_, path, same));
                 wake();
             });
     }
@@ -5120,8 +5273,13 @@ impl App {
         }
     }
 
-    /// Starts a program (the tests: writes it down instead).
+    /// Starts a program (the tests: writes it down instead) - never while
+    /// anonymous (a program opened shows the real name and path).
     fn launch(&mut self, l: Launch) {
+        if crate::anon::on() {
+            self.toast("Not opened: anonymous mode is on".into());
+            return;
+        }
         if let Some(log) = &self.opts.launch_log {
             if let Ok(mut v) = log.lock() {
                 v.push(l.clone());
@@ -5346,7 +5504,7 @@ impl App {
         {
             self.settings.open_types.push(ext);
             self.settings = std::mem::take(&mut self.settings).sanitized();
-            let _ = settings::save(&self.settings_path, &self.settings);
+            let _ = self.save_settings();
         }
         match (answer, risky_path) {
             // (asked and answered: no second question)
@@ -5591,6 +5749,7 @@ impl App {
         let t_lod = Instant::now();
         let (_, globals) = self.update_frame_set(aspect);
         self.parts.lod_ms = t_lod.elapsed().as_secs_f32() * 1000.0;
+        let overlay = render::OverlaySlot::default();
         let frame = Arc::new(FrameData {
             globals,
             instances: self.instances.clone(),
@@ -5603,9 +5762,15 @@ impl App {
             moving: self.view_moving(),
             bloom: true,
             sky: true,
+            overlay: overlay.clone(),
         });
         if self.has_gpu {
             ui.painter().add(render::callback(rect, frame));
+            self.overlay_frame = Some(overlay::OverlayFrame {
+                layer: ui.layer_id(),
+                rect,
+                slot: overlay,
+            });
         } else {
             ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
         }
@@ -5948,9 +6113,10 @@ impl App {
             .render_stats
             .as_ref()
             .and_then(|s| s.lock().ok().map(|s| s.clone()));
-        let adapter = stats
-            .as_ref()
-            .map_or_else(|| "no GPU".to_string(), |s| shown_adapter(&s.adapter));
+        let adapter = stats.as_ref().map_or_else(
+            || "no GPU".to_string(),
+            |s| shown_adapter_hiding(&s.adapter, self.opts.demo),
+        );
         if secs >= 1.0 {
             d.per_sec = d.changes as f32 / secs;
             d.selects_per_sec = d.selects as f32 / secs;
@@ -6035,6 +6201,12 @@ impl App {
     /// `--debug-lod`'s last line (as written to stderr).
     pub fn lod_debug_line(&self) -> &str {
         &self.lod_debug.last
+    }
+
+    /// The updater, in place of the program's own (tests: a fake GitHub).
+    #[doc(hidden)]
+    pub fn set_updater(&mut self, updater: Updater) {
+        self.updater = updater;
     }
 
     /// Names the GPU as the renderer would (the anonymous test's canary
@@ -6605,7 +6777,7 @@ impl App {
             || ui.ctx().text_edit_focused();
         if used {
             self.settings.hint_seen = true;
-            let _ = settings::save(&self.settings_path, &self.settings);
+            let _ = self.save_settings();
             return;
         }
         let t = self.theme;
@@ -6650,7 +6822,7 @@ impl App {
         if close || demo {
             self.settings.hint_seen = true;
             self.settings.demo_offered = true;
-            let _ = settings::save(&self.settings_path, &self.settings);
+            let _ = self.save_settings();
         }
         if demo {
             self.start_demo();
@@ -6748,6 +6920,19 @@ impl App {
                 if self.opts.demo {
                     let demo = RichText::new(" DEMO ").monospace().strong().color(t.ground).background_color(t.strong);
                     ui.label(demo).on_hover_text("The demo: a made-up town and computer - nothing of this machine's is read");
+                }
+                // vivid motion: always in sight while it is on (it outlasts
+                // a restart - the next one at the machine sees it); a click
+                // turns it off, no question
+                if self.vivid() {
+                    let vivid = RichText::new(" VIVID ").monospace().strong().color(t.ground).background_color(t.warn);
+                    if ui
+                        .add(egui::Button::new(vivid).frame(false))
+                        .on_hover_text("Vivid motion is on: fast flights and turns may flash - outside the flash guarantee. Click to turn it off (Settings: Vivid motion).")
+                        .clicked()
+                    {
+                        self.ask_vivid(false);
+                    }
                 }
                 if !narrow {
                     let mut write = false;
@@ -6915,12 +7100,12 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let ms = FrameTimes::mean_ms(&self.times.frames);
                 let fps = if ms > 0.0 { 1000.0 / ms } else { 0.0 };
-                let adapter = stats.as_ref().map(|s| shown_adapter(&s.adapter)).unwrap_or_default();
+                let adapter = stats.as_ref().map(|s| shown_adapter_hiding(&s.adapter, self.opts.demo)).unwrap_or_default();
                 ui.label(RichText::new(format!("{fps:.0} fps · {} boxes", self.last_frame_instances)).monospace().color(t.muted))
                     .on_hover_text(format!("drawn by {adapter}"));
                 if let Some(s) = &stats {
                     if wide {
-                        ui.add(egui::Label::new(RichText::new(shown_adapter(&s.adapter)).color(t.muted)).truncate());
+                        ui.add(egui::Label::new(RichText::new(shown_adapter_hiding(&s.adapter, self.opts.demo)).color(t.muted)).truncate());
                     }
                     if s.software {
                         ui.label(RichText::new(if wide { "software renderer: slow" } else { "software" }).color(t.warn)).on_hover_text(
@@ -8391,13 +8576,9 @@ impl App {
                     .changed()
                 {
                     // (64 random bits, never the clock: a guessable seed
-                    // would let one known name give the key away)
-                    s.anonymous_seed = pinned.then(|| {
-                        use ring::rand::SecureRandom;
-                        let mut b = [0u8; 8];
-                        let _ = ring::rand::SystemRandom::new().fill(&mut b);
-                        u64::from_le_bytes(b)
-                    });
+                    // would let one known name give the key away - none
+                    // drawn, none pinned)
+                    s.anonymous_seed = if pinned { crate::anon::random_seed() } else { None };
                 }
                 ui.label(
                     RichText::new(
@@ -8483,7 +8664,7 @@ impl App {
                 self.beams_dirty = true;
             }
             self.world_version += 1;
-            let _ = settings::save(&self.settings_path, &self.settings);
+            let _ = self.save_settings();
         }
         if let Some(on) = ask_vivid {
             self.ask_vivid(on);
@@ -8498,7 +8679,7 @@ impl App {
         let adapter = self.render_stats.as_ref().and_then(|s| {
             s.lock()
                 .ok()
-                .map(|s| (shown_adapter(&s.adapter), s.software))
+                .map(|s| (shown_adapter_hiding(&s.adapter, self.opts.demo), s.software))
         });
         let width = 440.0_f32.min(ctx.content_rect().width() - 24.0);
         egui::Window::new("Keys and mouse")
@@ -8524,12 +8705,15 @@ impl App {
                             a.clone()
                         });
                         ui.end_row();
-                        if let Some(Some(note)) = crate::offload::NOTE.get() {
+                        // (this machine's GPUs: not in the demo, shown to
+                        // others)
+                        let demo = self.opts.demo;
+                        if let Some(note) = crate::offload::shown_note().filter(|_| !demo) {
                             ui.label("");
                             ui.label(RichText::new(note).color(self.theme.muted));
                             ui.end_row();
                         }
-                        if let Some(hint) = crate::gpu::backend_hint() {
+                        if let Some(hint) = crate::gpu::backend_hint().filter(|_| !demo) {
                             ui.label("");
                             ui.label(RichText::new(hint).color(self.theme.warn));
                             ui.end_row();
@@ -8986,6 +9170,11 @@ impl App {
             panic!("a font failed while drawing (test)");
         }
         let t0 = Instant::now();
+        if self.device_lost.load(std::sync::atomic::Ordering::Relaxed) && !self.device_lost_handled
+        {
+            self.device_lost_handled = true;
+            self.gpu_lost(ui.ctx());
+        }
         if let Some(r) = ui.ctx().input(|i| i.viewport().inner_rect) {
             self.window_size = Some([r.width(), r.height()]);
         }
@@ -9022,6 +9211,10 @@ impl App {
         if self.opts.updates {
             self.updater.background(&ctx, mode);
             self.updater.tick(&ctx, mode);
+        }
+        // (what the check found - one is out, put in place, refused: said)
+        if let Some(notice) = self.updater.take_notice() {
+            self.toast(notice);
         }
         let t = self.theme;
         egui::Panel::top("top")
@@ -9072,8 +9265,10 @@ impl App {
         let mut mode = mode;
         if self.updater.window(&ctx, &mut mode) {
             self.settings.update_mode = mode.key().to_string();
-            let _ = settings::save(&self.settings_path, &self.settings);
+            let _ = self.save_settings();
         }
+        // what was drawn over the city: to the city's renderer, guarded
+        self.route_overlay(&ctx);
         // the adaptive level of detail: fewer boxes when frames are slow
         let work = t0.elapsed().as_secs_f32();
         if self.opts.frame_stats && work > 0.025 {

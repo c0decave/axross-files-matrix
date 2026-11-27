@@ -56,7 +56,10 @@ unsafe impl GlobalAlloc for Counting {
 static A: Counting = Counting;
 
 /// The most a case may take on top of its own bytes, and the longest.
-const MEMORY: usize = 600 << 20;
+/// (Twice the readers' budget: the most a case took here is 71 MB - the
+/// gzip bomb; review 8's SQLite file took 281 MB under the 600 MB this
+/// was.)
+const MEMORY: usize = 2 * viewer::MAX_RETAINED;
 const TIME: Duration = Duration::from_secs(30);
 
 fn deflate(b: &[u8]) -> Vec<u8> {
@@ -413,6 +416,25 @@ fn hostile_files_are_read_to_their_budgets_and_fuzzed_samples_never_panic() {
         v.note
     );
     assert!(peak < 64 << 20, "{} MB", peak >> 20);
+    // review 8: an SQLite file of 128 KiB whose 2000 cells each overflow
+    // into a page that names itself - each payload parsed as it is read,
+    // a chain that comes back ends: within the readers' budget (it held
+    // 281 MB)
+    let before = NOW.load(Ordering::Relaxed);
+    PEAK.store(before, Ordering::Relaxed);
+    let v = measured(
+        "sqlite-overflow-loop",
+        "o.db",
+        hostile::sqlite_overflow_loop(),
+    )
+    .unwrap();
+    let peak = PEAK.load(Ordering::Relaxed).saturating_sub(before);
+    assert_eq!(v.kind, ViewKind::Sqlite);
+    assert!(
+        peak < viewer::MAX_RETAINED,
+        "sqlite-overflow-loop: {} MB",
+        peak >> 20
+    );
     // (the inspector's preview decodes the same way)
     let before = NOW.load(Ordering::Relaxed);
     PEAK.store(before, Ordering::Relaxed);

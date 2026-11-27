@@ -261,9 +261,68 @@ pub fn decide(sys: &System, dedicated: bool, env: &dyn Fn(&str) -> Option<String
 /// `--adapters`).
 pub static NOTE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 
+/// [`NOTE`] as the help window shows it: in anonymous mode without the
+/// vendors, the driver and the variables (parts of the machine, as its
+/// GPU's model is).
+pub fn shown_note() -> Option<String> {
+    let note = NOTE.get()?.as_ref()?;
+    if crate::anon::on() {
+        return Some(if note.starts_with("Dedicated GPU found") {
+            "Two GPUs: the dedicated one is asked for (details hidden: anonymous)".into()
+        } else {
+            "Two GPUs (details hidden: anonymous)".into()
+        });
+    }
+    Some(note.clone())
+}
+
+/// Set when the window is made again without asking for the dedicated GPU
+/// (by the program, after the dedicated one gave no window; or by hand).
+pub const NO_OFFLOAD: &str = "AXROSS_FILES_MATRIX_NO_OFFLOAD";
+
+/// What the program set in its own environment for itself, which the
+/// programs it starts for the user - one opened from the city, axross's
+/// server - are not to have (`env`: this process's environment): the
+/// offload variables when the program set them (its [`MARK`] beside them;
+/// the user's own stay), the mark itself, and its marks for the copies it
+/// starts of itself. (On a laptop with two GPUs every file opened would
+/// otherwise wake the dedicated one.)
+pub fn own_variables(env: &dyn Fn(&str) -> Option<String>) -> Vec<&'static str> {
+    let mut out = vec![
+        MARK,
+        NO_OFFLOAD,
+        crate::detach::CHILD,
+        crate::detach::READY_FD,
+    ];
+    if env(MARK).is_some() {
+        out.extend(OURS);
+    }
+    out
+}
+
+/// [`own_variables`] taken out of a command for the user.
+pub fn for_the_user(cmd: &mut std::process::Command) {
+    for name in own_variables(&|n| std::env::var(n).ok()) {
+        cmd.env_remove(name);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_programs_own_variables_and_only_those_leave() {
+        let ours = |n: &str| (n == MARK || n == "DRI_PRIME").then(|| "1".to_string());
+        let v = own_variables(&ours);
+        for n in OURS.iter().chain(&[MARK, NO_OFFLOAD, crate::detach::CHILD]) {
+            assert!(v.contains(n), "{n}");
+        }
+        // (the user's DRI_PRIME, without the program's mark, stays)
+        let users = |n: &str| (n == "DRI_PRIME").then(|| "1".to_string());
+        let v = own_variables(&users);
+        assert!(!v.contains(&"DRI_PRIME") && v.contains(&MARK));
+    }
 
     fn gpu(vendor: u32, driver: &str, boot: bool) -> Gpu {
         Gpu {

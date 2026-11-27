@@ -1122,6 +1122,45 @@ fn installed_by_itself_only_when_every_check_holds() {
 /// before never drew its window puts the old program back, to run instead,
 /// and that version is never put in place by itself again (else it would
 /// run with nothing watching, and be put in place again the next day).
+/// The first start after an update, its window not made on the dedicated
+/// GPU: the program makes it once more on the integrated one (main) - and
+/// that is still the first start, watched (review 8: it rolled the update
+/// back and refused the version, though the integrated GPU drew it).
+#[test]
+fn the_start_again_on_the_integrated_gpu_is_still_the_first() {
+    let dir = Scratch::new("update-first-start-again");
+    let target = dir.join("axross-files-matrix");
+    let installed = Installed {
+        path: target.clone(),
+        previous: previous_of(&target),
+        sha256: [0; 32],
+        version: Version(99, 0, 0),
+    };
+    fs::write(&target, b"the new axross-files-matrix").unwrap();
+    fs::write(previous_of(&target), b"the old axross-files-matrix").unwrap();
+    mark_first_start(&installed);
+    // the first process: watched; no window on the dedicated GPU
+    assert_eq!(first_start(&target, Version(99, 0, 0)), FirstStart::Watched);
+    first_start_again(&target, Version(99, 0, 0));
+    // the second, without offload: watched again, nothing rolled back
+    assert_eq!(first_start(&target, Version(99, 0, 0)), FirstStart::Watched);
+    assert_eq!(fs::read(&target).unwrap(), b"the new axross-files-matrix");
+    assert!(refused(&target).is_empty());
+    // it draws: done
+    first_start_done(&target);
+    assert!(!first_start_of(&target).exists());
+    // (no marker, another version's: nothing written)
+    first_start_again(&target, Version(99, 0, 0));
+    assert!(!first_start_of(&target).exists());
+    mark_first_start(&installed);
+    let _ = first_start(&target, Version(99, 0, 0));
+    first_start_again(&target, Version(98, 0, 0));
+    assert_eq!(
+        fs::read_to_string(first_start_of(&target)).unwrap(),
+        "99.0.0\nstarting\n"
+    );
+}
+
 #[test]
 fn the_first_start_of_a_program_put_in_place_is_watched() {
     let dir = Scratch::new("update-first-start");

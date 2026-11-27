@@ -197,6 +197,17 @@ pub fn load(found: &[Found]) -> Vec<(String, Vec<u8>)> {
     load_within(found, Duration::from_secs(30))
 }
 
+/// The note that a font is left out: its file's name, never its folder
+/// (a font of one's own lies in the home folder - what anonymous mode
+/// hides, said where anyone sees the terminal).
+fn left_out(path: &std::path::Path, why: &str) -> String {
+    let name = path
+        .file_name()
+        .map(|n| crate::wire::shown(&n.to_string_lossy(), 120))
+        .unwrap_or_default();
+    format!("axross-files-matrix: the font {name} is left out ({why})")
+}
+
 /// [`load`] within `budget`: past it, the rest is left out (and said so) -
 /// a slow disk or a font folder on a dead mount ends the checks, never the
 /// fonts' thread.
@@ -206,10 +217,7 @@ pub fn load_within(found: &[Found], budget: Duration) -> Vec<(String, Vec<u8>)> 
         .iter()
         .filter_map(|f| {
             if start.elapsed() >= budget {
-                eprintln!(
-                    "axross-files-matrix: no time left to check the font {}; left out",
-                    f.path.display()
-                );
+                eprintln!("{}", left_out(&f.path, "no time left to check it"));
                 return None;
             }
             let m = std::fs::metadata(&f.path).ok()?;
@@ -226,10 +234,7 @@ pub fn load_within(found: &[Found], budget: Duration) -> Vec<(String, Vec<u8>)> 
             // file it cannot take is left out, never handed to the window
             // (where it would stop the program at every start)
             if !parses(&bytes) || !glyphs_draw(&bytes, budget.saturating_sub(start.elapsed())) {
-                eprintln!(
-                    "axross-files-matrix: the font {} cannot be read; left out",
-                    f.path.display()
-                );
+                eprintln!("{}", left_out(&f.path, "it cannot be read"));
                 return None;
             }
             Some((format!("afm-{}-{}", f.script, file_stem(&f.path)), bytes))
@@ -607,5 +612,16 @@ mod tests {
         std::fs::write(dir.path().join("NotoColorEmoji.ttf"), b"OTTO").unwrap();
         let found = find(&[dir.path().to_path_buf()], Duration::from_secs(2));
         assert!(found.iter().any(|f| f.script == "symbols"), "{found:?}");
+    }
+
+    #[test]
+    fn a_font_left_out_is_named_without_its_folder() {
+        // (review 8: the path, home folder and all, went to stderr - in
+        // anonymous mode too)
+        let n = left_out(
+            std::path::Path::new("/home/CANARY-user/.local/share/fonts/Odd.ttf"),
+            "it cannot be read",
+        );
+        assert!(n.contains("Odd.ttf") && !n.contains("CANARY"), "{n}");
     }
 }

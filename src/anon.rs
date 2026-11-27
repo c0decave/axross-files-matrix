@@ -64,6 +64,21 @@ static STATE: RwLock<State> = RwLock::new(State {
 });
 
 /// Switches the mode (for the whole program: every name shown goes
+/// A seed to pin the made-up names with: 64 bits of the system's
+/// randomness - or none when it gives none (never a seed of zeros, nor of
+/// the clock: a guessable seed lets one known name give the key away).
+pub fn random_seed() -> Option<u64> {
+    use ring::rand::SecureRandom;
+    seed_from(|b| ring::rand::SystemRandom::new().fill(b).map_err(|_| ()))
+}
+
+fn seed_from(fill: impl FnOnce(&mut [u8]) -> Result<(), ()>) -> Option<u64> {
+    let mut b = [0u8; 8];
+    fill(&mut b).ok()?;
+    let v = u64::from_le_bytes(b);
+    (v != 0).then_some(v)
+}
+
 /// through here). A key is drawn at random unless a `seed` pins it; the
 /// key of a session stays while the mode is switched off and on again.
 pub fn set(style: Style, seed: Option<u64>) {
@@ -316,5 +331,26 @@ mod tests {
         let r = name(&OsString::from("CANARY"), Some(true));
         assert_eq!(r, name(&OsString::from("CANARY"), Some(true)));
         set(Style::Off, None);
+    }
+
+    #[test]
+    fn a_seed_is_pinned_only_when_randomness_gives_one() {
+        // (review 8: a failing SystemRandom pinned the seed 0)
+        assert_eq!(seed_from(|_| Err(())), None);
+        assert_eq!(
+            seed_from(|b| {
+                b.fill(0);
+                Ok(())
+            }),
+            None
+        );
+        assert_eq!(
+            seed_from(|b| {
+                b.copy_from_slice(&7u64.to_le_bytes());
+                Ok(())
+            }),
+            Some(7)
+        );
+        assert!(random_seed().is_some());
     }
 }

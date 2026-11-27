@@ -246,3 +246,47 @@ fn which_python() -> Result<std::path::PathBuf, ()> {
     }
     Err(())
 }
+
+/// `--adapters` (review 8): an empty WGPU_BACKEND ("no API at all" to
+/// wgpu) is taken as unset, said; the chosen adapter is chosen as the
+/// window chooses it (the saved preference), a software renderer said so.
+#[test]
+fn adapters_choose_as_the_window_does() {
+    let dir = std::env::temp_dir().join(format!("afm-cli-adapters-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("axross-files-matrix")).unwrap();
+    std::fs::write(
+        dir.join("axross-files-matrix/settings.json"),
+        r#"{"gpu": "low"}"#,
+    )
+    .unwrap();
+    let out = exe()
+        .arg("--adapters")
+        .env("XDG_CONFIG_HOME", &dir)
+        .env("WGPU_BACKEND", "")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    let _ = std::fs::remove_dir_all(&dir);
+    let chosen = text
+        .lines()
+        .find(|l| l.starts_with("chosen"))
+        .unwrap_or_default();
+    if text.matches("none found").count() >= 4 {
+        // (no adapter on this machine at all: nothing more to say)
+        return;
+    }
+    assert!(
+        !chosen.contains("none"),
+        "the empty WGPU_BACKEND hid them: {text}"
+    );
+    assert!(err.contains("WGPU_BACKEND"), "said: {err}");
+    assert!(chosen.contains("low power"), "{chosen}");
+    if ["llvmpipe", "lavapipe", "softpipe", "SwiftShader"]
+        .iter()
+        .any(|s| chosen.contains(s))
+    {
+        assert!(chosen.contains("software renderer"), "{chosen}");
+    }
+}

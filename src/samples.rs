@@ -358,22 +358,43 @@ fn leaf(size: usize, at: usize, cells: &[(i64, Vec<u8>)]) -> Vec<u8> {
 /// An SQLite database (format 3) with one table `name` of `rows` (an id,
 /// a title, a size) - small enough for one page each.
 pub fn sqlite(name: &str, rows: &[(&str, i64)]) -> Vec<u8> {
+    sqlite_tables(&[(name, rows)])
+}
+
+/// An SQLite database (format 3) of `tables`, each of `rows` (an id, a
+/// title, a size) on a page of its own - small enough for one page each.
+pub fn sqlite_tables(tables: &[(&str, &[(&str, i64)])]) -> Vec<u8> {
     let size = 4096usize;
-    let sql = format!("CREATE TABLE {name}(id INTEGER PRIMARY KEY, title TEXT, size INTEGER)");
-    let schema = record(&[
-        Val::Text("table"),
-        Val::Text(name),
-        Val::Text(name),
-        Val::Int(2),
-        Val::Text(&sql),
-    ]);
-    let mut p1 = leaf(size, 100, &[(1, schema)]);
+    let sqls: Vec<String> = tables
+        .iter()
+        .map(|(name, _)| {
+            format!("CREATE TABLE {name}(id INTEGER PRIMARY KEY, title TEXT, size INTEGER)")
+        })
+        .collect();
+    let schema: Vec<(i64, Vec<u8>)> = tables
+        .iter()
+        .zip(&sqls)
+        .enumerate()
+        .map(|(k, ((name, _), sql))| {
+            (
+                k as i64 + 1,
+                record(&[
+                    Val::Text("table"),
+                    Val::Text(name),
+                    Val::Text(name),
+                    Val::Int(k as i64 + 2),
+                    Val::Text(sql),
+                ]),
+            )
+        })
+        .collect();
+    let mut p1 = leaf(size, 100, &schema);
     let mut h = Vec::new();
     h.extend_from_slice(b"SQLite format 3\0");
     h.extend_from_slice(&(size as u16).to_be_bytes());
     h.extend_from_slice(&[1, 1, 0, 64, 32, 32]);
     h.extend_from_slice(&1u32.to_be_bytes()); // change counter
-    h.extend_from_slice(&2u32.to_be_bytes()); // pages
+    h.extend_from_slice(&(tables.len() as u32 + 1).to_be_bytes()); // pages
     h.extend_from_slice(&[0; 8]); // freelist
     h.extend_from_slice(&1u32.to_be_bytes()); // schema cookie
     h.extend_from_slice(&4u32.to_be_bytes()); // schema format
@@ -387,20 +408,21 @@ pub fn sqlite(name: &str, rows: &[(&str, i64)]) -> Vec<u8> {
     h.extend_from_slice(&1u32.to_be_bytes()); // version-valid-for
     h.extend_from_slice(&3_045_000u32.to_be_bytes()); // SQLite version
     p1[..100].copy_from_slice(&h);
-    // (the id column is the rowid: stored as NULL in the record)
-    let cells: Vec<(i64, Vec<u8>)> = rows
-        .iter()
-        .enumerate()
-        .map(|(k, (t, n))| {
-            (
-                k as i64 + 1,
-                record(&[Val::Null, Val::Text(t), Val::Int(*n)]),
-            )
-        })
-        .collect();
-    let p2 = leaf(size, 0, &cells);
     let mut out = p1;
-    out.extend(p2);
+    for (_, rows) in tables {
+        // (the id column is the rowid: stored as NULL in the record)
+        let cells: Vec<(i64, Vec<u8>)> = rows
+            .iter()
+            .enumerate()
+            .map(|(k, (t, n))| {
+                (
+                    k as i64 + 1,
+                    record(&[Val::Null, Val::Text(t), Val::Int(*n)]),
+                )
+            })
+            .collect();
+        out.extend(leaf(size, 0, &cells));
+    }
     out
 }
 
@@ -412,4 +434,23 @@ pub fn markdown(title: &str) -> Vec<u8> {
         "# {title}\n\nA file of the **matrix**: read where it lies.\n\n## Lines\n\n- one\n- two\n\n```\ncode block\n```\n"
     );
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::viewer::{MemFile, Progress, sqlite};
+
+    /// A database of several tables reads back with each table's rows -
+    /// wide titles (three bytes a character) too.
+    #[test]
+    fn a_database_of_several_tables_reads_back() {
+        let wide = "\u{2588}".repeat(32);
+        let full: Vec<(&str, i64)> = (0..30).map(|k| (wide.as_str(), k)).collect();
+        let db = sqlite_tables(&[("a", &full[..]), ("b", &[][..]), ("c", &[("x", 1)][..])]);
+        let (tables, _) =
+            sqlite::read_db(&MemFile(db, "t.sqlite".into()), &Progress::default()).expect("read");
+        let rows: Vec<usize> = tables.iter().map(|t| t.rows.len()).collect();
+        assert_eq!(rows, vec![30, 0, 1], "{tables:?}");
+    }
 }

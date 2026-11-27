@@ -267,67 +267,105 @@ fn classify(bytes: &[u8], name: &str, total: u64) -> (Content, bool) {
     }
 }
 
-/// Text that is no UTF-8: UTF-16 (by its byte order mark, or by every
-/// other byte zero) or Latin-1 (single bytes, some over 127, no NUL) - as
-/// UTF-8, if it reads as text.
-pub fn other_text(b: &[u8]) -> Option<String> {
-    let utf16 = |bytes: &[u8], le: bool| -> String {
-        let units = bytes.as_chunks::<2>().0.iter().map(|c| {
-            if le {
-                u16::from_le_bytes([c[0], c[1]])
-            } else {
-                u16::from_be_bytes([c[0], c[1]])
-            }
-        });
-        char::decode_utf16(units)
-            .map(|r| r.unwrap_or('\u{fffd}'))
-            .collect()
-    };
-    let reads = |t: &str| !t.is_empty() && looks_like_text(t.replace('\0', "\u{fffd}").as_bytes());
-    let utf32 = |bytes: &[u8], le: bool| -> String {
-        bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|c| {
-                let v = if le {
-                    u32::from_le_bytes(*c)
-                } else {
-                    u32::from_be_bytes(*c)
-                };
-                char::from_u32(v).unwrap_or('\u{fffd}')
-            })
-            .collect()
-    };
-    let candidate = if b.starts_with(&[0xff, 0xfe, 0, 0]) {
-        Some(utf32(&b[4..], true))
+/// How text of two- or four-byte units is laid out: the unit's size,
+/// little-endian or not, and the bytes of its mark at the start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wide {
+    pub unit: usize,
+    pub le: bool,
+    pub mark: usize,
+}
+
+/// UTF-16 or UTF-32 by the start of a file (its byte order mark; without
+/// one, UTF-16 by every other byte zero), if that is what it is - the
+/// conditions only, not whether it reads as text.
+fn wide_of(b: &[u8]) -> Option<Wide> {
+    let w = |unit, le, mark| Some(Wide { unit, le, mark });
+    if b.starts_with(&[0xff, 0xfe, 0, 0]) {
+        w(4, true, 4)
     } else if b.starts_with(&[0, 0, 0xfe, 0xff]) {
-        Some(utf32(&b[4..], false))
+        w(4, false, 4)
     } else if b.starts_with(&[0xef, 0xbb, 0xbf]) {
         // (UTF-8's mark: UTF-8 text, or nothing - never Latin-1 of bytes)
         None
     } else if b.starts_with(&[0xff, 0xfe]) {
-        Some(utf16(&b[2..], true))
+        w(2, true, 2)
     } else if b.starts_with(&[0xfe, 0xff]) {
-        Some(utf16(&b[2..], false))
+        w(2, false, 2)
     } else if b.len() >= 4 {
         // (no mark: the zero high bytes of ASCII text tell the order)
         let pairs = b.len() / 2;
         let odd_zero = b.iter().skip(1).step_by(2).filter(|x| **x == 0).count();
         let even_zero = b.iter().step_by(2).filter(|x| **x == 0).count();
         if odd_zero * 10 >= pairs * 6 && even_zero * 10 <= pairs {
-            Some(utf16(b, true))
+            w(2, true, 0)
         } else if even_zero * 10 >= pairs * 6 && odd_zero * 10 <= pairs {
-            Some(utf16(b, false))
-        } else if !b.contains(&0) && std::str::from_utf8(b).is_err() {
-            Some(b.iter().map(|&x| x as char).collect())
+            w(2, false, 0)
         } else {
             None
         }
     } else {
         None
+    }
+}
+
+/// Units of `w`'s kind (no mark) as text; a unit cut at the end dropped.
+pub fn decode_wide(b: &[u8], w: Wide) -> String {
+    if w.unit == 4 {
+        return b
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| {
+                let v = if w.le {
+                    u32::from_le_bytes(*c)
+                } else {
+                    u32::from_be_bytes(*c)
+                };
+                char::from_u32(v).unwrap_or('\u{fffd}')
+            })
+            .collect();
+    }
+    let units = b.as_chunks::<2>().0.iter().map(|c| {
+        if w.le {
+            u16::from_le_bytes([c[0], c[1]])
+        } else {
+            u16::from_be_bytes([c[0], c[1]])
+        }
+    });
+    char::decode_utf16(units)
+        .map(|r| r.unwrap_or('\u{fffd}'))
+        .collect()
+}
+
+fn reads_as_text(t: &str) -> bool {
+    !t.is_empty() && looks_like_text(t.replace('\0', "\u{fffd}").as_bytes())
+}
+
+/// The layout of a file of UTF-16 or UTF-32 text, by its start (`head`),
+/// if it is one and reads as text: a window of it further on (no mark of
+/// its own, maybe no ASCII) is read the same way.
+pub fn wide_text(head: &[u8]) -> Option<Wide> {
+    let w = wide_of(head)?;
+    reads_as_text(&decode_wide(&head[w.mark..], w)).then_some(w)
+}
+
+/// Text that is no UTF-8: UTF-16 (by its byte order mark, or by every
+/// other byte zero) or Latin-1 (single bytes, some over 127, no NUL) - as
+/// UTF-8, if it reads as text.
+pub fn other_text(b: &[u8]) -> Option<String> {
+    let candidate = if let Some(w) = wide_of(b) {
+        Some(decode_wide(&b[w.mark..], w))
+    } else if b.len() >= 4
+        && !b.starts_with(&[0xef, 0xbb, 0xbf])
+        && !b.contains(&0)
+        && std::str::from_utf8(b).is_err()
+    {
+        Some(b.iter().map(|&x| x as char).collect())
+    } else {
+        None
     };
-    candidate.filter(|t| reads(t))
+    candidate.filter(|t| reads_as_text(t))
 }
 
 /// `rwxr-x---` and the like, with the type's letter first (`d` a folder,
@@ -605,6 +643,13 @@ pub fn local_details(path: &Path) -> Details {
 /// that, then opened again through it - the same inode, checked again.
 /// Elsewhere: `lstat`, then opened without following a link or waiting,
 /// then the handle compared with what `lstat` saw.
+///
+/// On Linux, too, a file of the kernel's own file systems (`/proc`,
+/// `/sys`, debugfs, tracefs and the like: [`system_fs`]) is opened only
+/// where its path says it lies there - one reached through a folder
+/// swapped for a link (`dir/sub` now `/proc/self`) is refused, whatever
+/// the path's text says: the rules of [`crate::systree`] judge by that
+/// text.
 pub fn open_regular(path: &Path) -> std::io::Result<std::fs::File> {
     let not_regular = || {
         std::io::Error::new(
@@ -634,6 +679,14 @@ pub fn open_regular(path: &Path) -> std::io::Result<std::fs::File> {
         let m = reference.metadata()?;
         if !m.file_type().is_file() {
             return Err(not_regular());
+        }
+        if let Some(fs) = system_fs(&reference)
+            && crate::systree::tree_of(path) != Some(fs)
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "a file of the system's own trees, reached through a link: not read",
+            ));
         }
         let f = std::fs::OpenOptions::new()
             .read(true)
@@ -680,6 +733,38 @@ pub fn open_regular(path: &Path) -> std::io::Result<std::fs::File> {
             return Err(not_regular());
         }
         Ok(f)
+    }
+}
+
+/// The system tree an open file lies in by its file system (`fstatfs`):
+/// `/proc`'s, or one of the kernel's own that live under `/sys` (sysfs,
+/// debugfs, tracefs, securityfs, the cgroups', bpf, configfs, pstore,
+/// efivarfs) - None for any other.
+#[cfg(target_os = "linux")]
+fn system_fs(f: &std::fs::File) -> Option<crate::systree::SysKind> {
+    use crate::systree::SysKind;
+    use std::os::unix::io::AsRawFd;
+    let mut st = std::mem::MaybeUninit::<libc::statfs>::zeroed();
+    // SAFETY: an open descriptor (an O_PATH one does) and room for the answer
+    if unsafe { libc::fstatfs(f.as_raw_fd(), st.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    // SAFETY: filled by the call that succeeded
+    let magic = (unsafe { st.assume_init() }.f_type as u64 & 0xffff_ffff) as u32;
+    match magic {
+        0x9fa0 => Some(SysKind::Proc),
+        0x6265_6572 // sysfs
+        | 0x6462_6720 // debugfs
+        | 0x7472_6163 // tracefs
+        | 0x7363_6673 // securityfs
+        | 0x0027_e0eb // cgroup
+        | 0x6367_7270 // cgroup2
+        | 0xcafe_4a11 // bpf
+        | 0x6265_6570 // configfs
+        | 0x6165_676c // pstore
+        | 0xde5e_81e4 // efivarfs
+        => Some(SysKind::Sys),
+        _ => None,
     }
 }
 

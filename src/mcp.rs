@@ -76,6 +76,11 @@ pub struct Client {
     next: AtomicU64,
     alive: Arc<AtomicBool>,
     child: Mutex<Option<Child>>,
+    /// Windows: the job the server runs in - closed, it ends the server
+    /// and all it started (and the system closes it when this program
+    /// ends, however it ends).
+    #[cfg(windows)]
+    job: Mutex<Option<win::Job>>,
     /// The tools the server lists.
     pub tools: Vec<String>,
     pub server: String,
@@ -419,6 +424,8 @@ impl Client {
             next: AtomicU64::new(1),
             alive: alive.clone(),
             child: Mutex::new(None),
+            #[cfg(windows)]
+            job: Mutex::new(None),
             tools: Vec::new(),
             server: String::new(),
             version: String::new(),
@@ -497,6 +504,8 @@ impl Client {
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // (the program's own variables stay with it: the GPU it asked for)
+        crate::offload::for_the_user(&mut cmd);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -527,6 +536,10 @@ impl Client {
         }
         let mut child =
             spawn_lasting(cmd).map_err(|e| format!("{}: {e}", Path::new(program).display()))?;
+        // (Windows: in a job of its own at once - what it starts is in it
+        // too)
+        #[cfg(windows)]
+        let job = win::Job::of(&child);
         let stdin = child.stdin.take().ok_or("no stdin")?;
         let stdout = child.stdout.take().ok_or("no stdout")?;
         let stderr_lines = Arc::new(Mutex::new(Vec::new()));
@@ -549,11 +562,18 @@ impl Client {
             Ok(mut client) => {
                 client.stderr = stderr_lines;
                 *client.child.lock().unwrap_or_else(|p| p.into_inner()) = Some(child);
+                #[cfg(windows)]
+                {
+                    *client.job.lock().unwrap_or_else(|p| p.into_inner()) = job;
+                }
                 Ok(client)
             }
             Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                // (no answer in time, an answer that is none: the server
+                // and what it started end now - not only the guard)
+                end(&mut child);
+                #[cfg(windows)]
+                drop(job);
                 let tail = stderr_lines
                     .lock()
                     .map(|l| l.last().cloned().unwrap_or_default())
@@ -561,7 +581,8 @@ impl Client {
                 Err(if tail.is_empty() {
                     e
                 } else {
-                    format!("{e} ({tail})")
+                    // (the server's words: escaped)
+                    format!("{e} ({})", crate::wire::shown(&tail, 200))
                 })
             }
         }
@@ -1094,18 +1115,10 @@ impl Client {
     pub fn shutdown(&self) {
         self.alive.store(false, Ordering::Relaxed);
         if let Some(mut child) = self.child.lock().unwrap_or_else(|p| p.into_inner()).take() {
-            #[cfg(unix)]
-            {
-                let pid = child.id() as libc::pid_t;
-                // SAFETY: a signal to the group this program made for the
-                // server (process_group(0): its id is the server's pid)
-                unsafe {
-                    libc::kill(-pid, libc::SIGKILL);
-                }
-            }
-            let _ = child.kill();
-            let _ = child.wait();
+            end(&mut child);
         }
+        #[cfg(windows)]
+        drop(self.job.lock().unwrap_or_else(|p| p.into_inner()).take());
         fail_all(&self.waiters, "the server was ended");
     }
 
@@ -1195,6 +1208,76 @@ fn spawn_lasting(cmd: Command) -> std::io::Result<std::process::Child> {
 #[cfg(not(target_os = "linux"))]
 fn spawn_lasting(mut cmd: Command) -> std::io::Result<std::process::Child> {
     cmd.spawn()
+}
+
+/// Ends a server: its process group killed (Unix: the guard, the server
+/// and what it started - the group [`Client::spawn`] made, its id the
+/// guard's), then the server itself, reaped.
+fn end(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        let pid = child.id() as libc::pid_t;
+        // SAFETY: a signal to the group this program made for the server
+        // (process_group(0): its id is the server's pid)
+        unsafe {
+            libc::kill(-pid, libc::SIGKILL);
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Windows: a job object that kills what is in it when it is closed.
+#[cfg(windows)]
+mod win {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject,
+    };
+
+    pub struct Job(HANDLE);
+
+    // SAFETY: a job's handle may be used and closed from any thread
+    unsafe impl Send for Job {}
+    unsafe impl Sync for Job {}
+
+    impl Job {
+        /// A job holding `child` (None where the system refuses one: the
+        /// server then ends as before, without what it started).
+        pub fn of(child: &std::process::Child) -> Option<Job> {
+            use std::os::windows::io::AsRawHandle;
+            // SAFETY: plain calls on a job made here and the child's own
+            // handle, which lives as long as `child`
+            unsafe {
+                let h = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if h.is_null() {
+                    return None;
+                }
+                let job = Job(h);
+                let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                let set = SetInformationJobObject(
+                    h,
+                    JobObjectExtendedLimitInformation,
+                    &info as *const _ as *const core::ffi::c_void,
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                );
+                if set == 0 || AssignProcessToJobObject(h, child.as_raw_handle() as HANDLE) == 0 {
+                    return None;
+                }
+                Some(job)
+            }
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            // SAFETY: the handle is this job's, closed once
+            unsafe { CloseHandle(self.0) };
+        }
+    }
 }
 
 /// The guard shell (Linux): the server with the guard's stdin (a
@@ -2096,6 +2179,68 @@ pub(crate) mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(gone(-pid), "and its group (the sleep it started)");
+    }
+
+    /// The processes whose command line holds `marker` (zombies count as
+    /// gone; the guard shell is left out - it names the marker too).
+    #[cfg(target_os = "linux")]
+    fn running_with(marker: &str) -> Vec<i32> {
+        let mut out = Vec::new();
+        for e in std::fs::read_dir("/proc").unwrap().flatten() {
+            let Ok(pid) = e.file_name().to_string_lossy().parse::<i32>() else {
+                continue;
+            };
+            let zombie = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .map(|s| {
+                    s.rsplit(')')
+                        .next()
+                        .unwrap_or("")
+                        .trim_start()
+                        .starts_with('Z')
+                })
+                .unwrap_or(true);
+            let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+            let cmd = String::from_utf8_lossy(&cmd).replace('\0', " ");
+            if !zombie && cmd.contains(marker) && !cmd.contains("afm-mcp-guard") {
+                out.push(pid);
+            }
+        }
+        out
+    }
+
+    /// A server that never answers `initialize` (a keyring prompt, a slow
+    /// uvx): the start fails after its time - and the server, the guard's
+    /// child, ends with it (review 8: it was left running, twice a connect).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_server_that_never_answers_is_ended_with_its_failed_start() {
+        let marker = format!("301.{}", std::process::id());
+        let cmd: Vec<OsString> = vec!["sleep".into(), marker.clone().into()];
+        let r = Client::spawn(&cmd, Duration::from_secs(1));
+        assert!(r.is_err());
+        let start = std::time::Instant::now();
+        let mut left = running_with(&marker);
+        while !left.is_empty() && start.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(50));
+            left = running_with(&marker);
+        }
+        for p in &left {
+            // SAFETY: a signal to the test's own leftover
+            unsafe { libc::kill(*p, libc::SIGKILL) };
+        }
+        assert!(left.is_empty(), "left running: {left:?}");
+    }
+
+    /// The server's last stderr line goes into the error escaped (it is
+    /// the server's text: a bidi override, a new line, a terminal escape).
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_start_says_the_servers_words_escaped() {
+        let script = "printf 'bad\\033[31m \\342\\200\\256txt.exe\\n' >&2; sleep 0.3; exit 3";
+        let cmd: Vec<OsString> = vec!["/bin/sh".into(), "-c".into(), script.into()];
+        let e = Client::spawn(&cmd, Duration::from_secs(5)).err().unwrap();
+        assert!(e.contains("txt.exe"), "{e}");
+        assert!(!e.contains('\u{202e}') && !e.contains('\u{1b}'), "{e:?}");
     }
 
     #[cfg(target_os = "linux")]

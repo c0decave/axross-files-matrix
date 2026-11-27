@@ -56,8 +56,8 @@ pub enum Listing {
     /// Not entered on purpose: another file system's mountpoint (its own
     /// island), or another device.
     Skipped = 6,
-    /// Not entered on purpose: deeper than the system's own trees are read
-    /// (/proc's tables, /sys past its third level).
+    /// Not entered on purpose: deeper than is read (/proc's tables, /sys
+    /// past its third level; a walk past its deepest level).
     NotEntered = 7,
 }
 
@@ -84,7 +84,7 @@ impl Listing {
             Listing::Denied => "permission denied",
             Listing::Failed => "could not be read",
             Listing::Skipped => "another file system",
-            Listing::NotEntered => "not entered (the system's own: read only so deep)",
+            Listing::NotEntered => "not entered (read only so deep)",
         }
     }
 }
@@ -679,6 +679,25 @@ impl Tree {
 
     /// Adds one entry with its permissions.
     pub fn push_with(&mut self, e: Entry, perm: Perm) -> Option<NodeId> {
+        let id = self.push_alone(e, perm)?;
+        let n = &self.nodes[id as usize];
+        let (total, count, mtime, parent) = (n.total, n.count, n.mtime, n.parent);
+        // the folders above: bytes, files and the newest change
+        let mut up = parent;
+        while up != NONE {
+            let n = &mut self.nodes[up as usize];
+            n.total = n.total.saturating_add(total);
+            n.count = n.count.saturating_add(count);
+            n.newest = n.newest.max(mtime);
+            up = n.parent;
+        }
+        Some(id)
+    }
+
+    /// Adds one entry, the folders above it left as they are (their totals
+    /// are added afterwards, once for many entries: [`Tree::apply`],
+    /// [`Tree::recount`]).
+    pub(crate) fn push_alone(&mut self, e: Entry, perm: Perm) -> Option<NodeId> {
         let id = self.nodes.len() as NodeId;
         if id == NONE {
             return None;
@@ -715,35 +734,70 @@ impl Tree {
             children: Vec::new(),
         });
         self.nodes[e.parent as usize].children.push(id);
-        // the folders above: bytes, files and the newest change
-        let mut up = e.parent;
-        while up != NONE {
-            let n = &mut self.nodes[up as usize];
-            n.total = n.total.saturating_add(total);
-            n.count = n.count.saturating_add(count);
-            n.newest = n.newest.max(e.mtime);
-            up = n.parent;
-        }
         Some(id)
     }
 
-    /// Applies a batch; false (and nothing applied) when it does not start
-    /// where this tree ends.
+    /// Applies a batch; false when it does not start where this tree ends
+    /// (nothing applied), or holds an entry whose parent is no folder (the
+    /// entries before it applied).
+    ///
+    /// The folders' totals are added bottom-up once for the whole batch:
+    /// each entry adds to its parent alone, each folder touched hands its
+    /// sum on to the one above - a batch costs its entries and the folders
+    /// above them once, not every entry its whole chain (a chain of folders
+    /// tens of thousands deep held the window a second a batch).
     pub fn apply(&mut self, batch: Batch) -> bool {
         if batch.first_id as usize != self.nodes.len() {
             return false;
         }
+        let first = self.nodes.len();
         let mut perms = batch.perms.into_iter();
+        let mut whole = true;
         for e in batch.entries {
             let perm = perms.next().unwrap_or_default();
-            if self.push_with(e, perm).is_none() {
-                return false;
+            if self.push_alone(e, perm).is_none() {
+                whole = false;
+                break;
             }
+        }
+        self.add_up(first);
+        if !whole {
+            return false;
         }
         for l in batch.listings {
             self.set_listing(l.dir, l.listing);
         }
         true
+    }
+
+    /// Adds the nodes from `first` on (pushed alone) into the totals of the
+    /// folders above them: a child's id is always above its parent's, so
+    /// the folders touched, highest id first, are bottom-up.
+    fn add_up(&mut self, first: usize) {
+        // (per folder touched: bytes, files, the newest change below)
+        let mut sums: std::collections::BTreeMap<NodeId, (u64, u32, i64)> =
+            std::collections::BTreeMap::new();
+        for n in &self.nodes[first..] {
+            if n.parent == NONE {
+                continue;
+            }
+            let s = sums.entry(n.parent).or_insert((0, 0, i64::MIN));
+            s.0 = s.0.saturating_add(n.total);
+            s.1 = s.1.saturating_add(n.count);
+            s.2 = s.2.max(n.newest);
+        }
+        while let Some((id, (total, count, newest))) = sums.pop_last() {
+            let n = &mut self.nodes[id as usize];
+            n.total = n.total.saturating_add(total);
+            n.count = n.count.saturating_add(count);
+            n.newest = n.newest.max(newest);
+            if n.parent != NONE {
+                let s = sums.entry(n.parent).or_insert((0, 0, i64::MIN));
+                s.0 = s.0.saturating_add(total);
+                s.1 = s.1.saturating_add(count);
+                s.2 = s.2.max(newest);
+            }
+        }
     }
 
     /// A folder's listing - one that could not be read is no access,
@@ -1015,6 +1069,90 @@ mod tests {
         assert_eq!(t.root().listing, Listing::Listed);
         // a file is no parent
         assert!(t.push(entry(1, "b", Kind::File, 1, 0)).is_none());
+    }
+
+    #[test]
+    fn a_batch_adds_up_as_its_entries_one_by_one() {
+        // (folders and files of a batch below folders of earlier batches,
+        // and below each other: the same totals as pushed one at a time)
+        let mut rng = crate::walk::Rng::new(7);
+        let mut one = Tree::new(OsStr::new("r"), 3);
+        let mut batched = Tree::new(OsStr::new("r"), 3);
+        let mut dirs: Vec<NodeId> = vec![0];
+        for round in 0..20 {
+            let mut entries = Vec::new();
+            let first = one.len() as NodeId;
+            for k in 0..200 {
+                let parent = dirs[rng.below(dirs.len() as u64) as usize];
+                let dir = rng.below(4) == 0;
+                let e = entry(
+                    parent,
+                    &format!("n{round}-{k}"),
+                    if dir { Kind::Dir } else { Kind::File },
+                    rng.below(1 << 20),
+                    rng.below(1_000_000) as i64 - 500,
+                );
+                let id = one.push(e.clone()).unwrap();
+                if dir {
+                    dirs.push(id);
+                }
+                entries.push(e);
+            }
+            assert!(batched.apply(Batch {
+                first_id: first,
+                entries,
+                listings: vec![],
+                perms: vec![],
+            }));
+        }
+        let sums = |t: &Tree| -> Vec<(u64, u32, i64)> {
+            t.nodes
+                .iter()
+                .map(|n| (n.total, n.count, n.newest))
+                .collect()
+        };
+        assert_eq!(sums(&one), sums(&batched));
+        batched.recount();
+        assert_eq!(sums(&one), sums(&batched));
+    }
+
+    #[test]
+    fn a_batch_under_a_chain_60000_deep_is_applied_at_once() {
+        // (a chain of folders 60 000 deep - mkdir -p in a loop, a hostile
+        // archive - then a batch of 4096 files at its bottom: each entry
+        // walking the whole chain took over a second a batch, on the
+        // window's thread)
+        const DEPTH: u32 = 60_000;
+        let mut t = Tree::new(OsStr::new("r"), 0);
+        let chain = (0..DEPTH)
+            .map(|i| entry(i, "dd", Kind::Dir, 0, 0))
+            .collect();
+        let start = std::time::Instant::now();
+        assert!(t.apply(Batch {
+            first_id: 1,
+            entries: chain,
+            listings: vec![],
+            perms: vec![],
+        }));
+        let files = (0..4096)
+            .map(|i| entry(DEPTH, &format!("f{i}"), Kind::File, 1, 9))
+            .collect();
+        let batch = std::time::Instant::now();
+        assert!(t.apply(Batch {
+            first_id: DEPTH + 1,
+            entries: files,
+            listings: vec![],
+            perms: vec![],
+        }));
+        let (all, one) = (start.elapsed(), batch.elapsed());
+        eprintln!("chain of {DEPTH} in {all:?}, a batch of 4096 at its bottom in {one:?}");
+        assert_eq!(
+            (t.root().total, t.root().count, t.root().newest),
+            (4096, 4096, 9)
+        );
+        assert_eq!(t.nodes[DEPTH as usize / 2].count, 4096);
+        assert!(one < std::time::Duration::from_millis(100), "{one:?}");
+        assert!(all < std::time::Duration::from_millis(500), "{all:?}");
     }
 
     #[test]

@@ -25,6 +25,7 @@ struct Globals {
     look: vec4<f32>,
     lens: vec4<f32>,
     flow: vec4<f32>,        // xyz: the eye's velocity (m/s), w: how fast the view turns (rad/s)
+    overlay: vec4<f32>,     // x: egui's drawing laid over (1), y: its cross-fade from the last (1: the new only)
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -33,6 +34,10 @@ struct Globals {
 @group(1) @binding(2) var t2: texture_2d<f32>;
 @group(1) @binding(3) var t3: texture_2d<f32>;
 @group(1) @binding(4) var s: sampler;
+// what egui draws over the city (the names, the viewer's panel), and what
+// it was when a cross-fade began: premultiplied, sRGB-encoded
+@group(1) @binding(5) var t5: texture_2d<f32>;
+@group(1) @binding(6) var t6: texture_2d<f32>;
 
 struct FullOut {
     @builtin(position) pos: vec4<f32>,
@@ -145,6 +150,27 @@ fn raw_at(uv: vec2<f32>) -> vec3<f32> {
     return test_picture(o, uv);
 }
 
+// egui's drawing over the city at `uv` (premultiplied; none: 0)
+fn over_at(uv: vec2<f32>) -> vec4<f32> {
+    if (g.overlay.x < 0.5) {
+        return vec4<f32>(0.0);
+    }
+    let now = textureSampleLevel(t5, s, uv, 0.0);
+    let fade = g.overlay.y;
+    if (fade >= 0.999) {
+        return now;
+    }
+    // (a jump of the viewer's content: the new faded in over the old)
+    return mix(textureSampleLevel(t6, s, uv, 0.0), now, fade);
+}
+
+// the picture as shown before the veil: the city's, egui's drawing over it
+// - what the flash guard measures and the slow average follows
+fn shown_at(uv: vec2<f32>) -> vec3<f32> {
+    let o = over_at(uv);
+    return raw_at(uv) * (1.0 - o.a) + o.rgb;
+}
+
 // The tests' flashing pictures (debug.x the signal 0..1, .y which, .z and
 // .w its sizes; all 0 in use): for the guard's tests.
 fn test_picture(o: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
@@ -199,12 +225,18 @@ fn fs_final(in: FullOut) -> @location(0) vec4<f32> {
         o = raw_at(in.uv);
     }
     // a fast turn or flight: the picture a little towards its slow average
-    // (the large shapes sweeping across it change each pixel less sharply)
+    // (the large shapes sweeping across it change each pixel less sharply;
+    // not where egui's drawing was lately - no ghost of a panel moved)
     let mb = g.lens.z;
     if (mb > 0.001) {
-        let slow = textureSampleLevel(t2, s, in.uv, 0.0).rgb;
-        o = mix(o, slow, mb);
+        let slow = textureSampleLevel(t2, s, in.uv, 0.0);
+        o = mix(o, slow.rgb, mb * (1.0 - slow.a));
     }
+    // egui's drawing laid over: the veil, the guard's measure and the slow
+    // average take it as part of the picture (no scanlines, no vignette
+    // on it - as egui draws them)
+    let ov = over_at(in.uv);
+    o = o * (1.0 - ov.a) + ov.rgb;
     // the flash guard's veil: towards the picture's own slow average
     // (a third of a second: what flickers is held still), dimmed by at
     // most 40 % - never black: the city stays in sight where it is calmed
@@ -217,10 +249,11 @@ fn fs_final(in: FullOut) -> @location(0) vec4<f32> {
     // scanlines: every third pixel row a little darker, never flickering
     let row = in.pos.y;
     let line = 0.5 - 0.5 * cos(row * 6.2831853 / 3.0);
-    o *= 1.0 - g.sky_horizon.w * line;
+    let city = 1.0 - ov.a;
+    o *= 1.0 - g.sky_horizon.w * line * city;
     // vignette
     let q = in.uv * 2.0 - 1.0;
-    o *= mix(1.0, smoothstep(1.6, 0.35, length(q)), 0.4);
+    o *= mix(1.0, smoothstep(1.6, 0.35, length(q)), 0.4 * city);
     o = clamp(o, vec3<f32>(0.0), vec3<f32>(1.0));
     // (straight into the window's frame: linear where it wants linear)
     if (g.params.x > 0.5) {
@@ -234,23 +267,28 @@ fn fs_final(in: FullOut) -> @location(0) vec4<f32> {
 // its bloom now
 @fragment
 fn fs_history(in: FullOut) -> @location(0) vec4<f32> {
-    let prev = textureSample(t2, s, in.uv).rgb;
-    var now = raw_at(in.uv);
+    let before = textureSample(t2, s, in.uv);
+    let prev = before.rgb;
+    var now = shown_at(in.uv);
     // (of the picture as shown: where the veil lies, veiled - the average
     // follows what is seen, and a flash under the veil settles in it)
     if (g.params.z > 0.5) {
         let v = clamp(veil_at(in.uv), 0.0, 0.95);
         now = mix(now, prev * mix(1.0, 0.6, v), v);
     }
-    return vec4<f32>(mix(prev, now, g.params.w), 1.0);
+    // (alpha: where egui's drawing has been lately - the motion's blend
+    // leaves it out)
+    let cover = over_at(in.uv).a;
+    return vec4<f32>(mix(prev, now, g.params.w), mix(before.a, cover, g.params.w));
 }
 
 // a cell's mean relative luminance and saturated red (WCAG), over its
 // area - 16 x 16 taps, an area's mean: a thin lit line moving a pixel
 // changes it by little, as it changes what an eye sees by little (a few
 // point taps would swing with every edge that crosses one) - of the
-// picture as the city makes it (before the veil: the guard keeps seeing
-// the danger it veils)
+// picture as shown, egui's drawing over the city with it (the viewer's
+// panel, the names), before the veil: the guard keeps seeing the danger
+// it veils
 const LUMA_TAPS: i32 = 16;
 
 @fragment
@@ -260,19 +298,36 @@ fn fs_luma(in: FullOut) -> @location(0) vec4<f32> {
     let base = floor(in.pos.xy) / cells;
     let n = f32(LUMA_TAPS);
     var l = 0.0;
+    var top = 0.0;
     var red = 0.0;
+    var cover = 0.0;
     for (var y = 0; y < LUMA_TAPS; y++) {
         for (var x = 0; x < LUMA_TAPS; x++) {
             let uv = base + (vec2<f32>(f32(x), f32(y)) + 0.5) / (n * cells);
-            let c = from_srgb(raw_at(uv));
-            l += luma(c);
+            let c = from_srgb(shown_at(uv));
+            let v = luma(c);
+            l += v;
+            if (y < LUMA_TAPS / 2) {
+                top += v;
+            }
+            cover += over_at(uv).a;
             let sum = c.r + c.g + c.b;
             if (sum > 0.0 && c.r / sum >= 0.8) {
                 red += 320.0 * max(0.0, c.r - c.g - c.b);
             }
         }
     }
-    // (8 bits each: the red value over its largest, 320)
+    // (8 bits each: the red value over its largest, 320; the cell's top
+    // half where egui's drawing covers most of it - lines of text a cell
+    // apart - else its mean, so the city's cells count as they always did
+    // (the bottom half: twice the mean less the top); whether it covers)
     let taps = n * n;
-    return vec4<f32>(l / taps, red / taps / 320.0, 0.0, 1.0);
+    let mean = l / taps;
+    var half = mean;
+    var covered = 0.0;
+    if (cover / taps > 0.5) {
+        half = top / (taps * 0.5);
+        covered = 1.0;
+    }
+    return vec4<f32>(mean, red / taps / 320.0, half, covered);
 }

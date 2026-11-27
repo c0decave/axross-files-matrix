@@ -575,9 +575,28 @@ pub fn open(src: &dyn Bytes, name: &str, p: &Progress) -> Result<View, String> {
 /// [`open`] in this process (the child's own work; where no child is set
 /// up: the tests, Windows and macOS - within the readers' budgets).
 pub fn open_here(src: &dyn Bytes, name: &str, p: &Progress) -> Result<View, String> {
+    open_guarded(src, name, None, p)
+}
+
+/// [`open_here`] as `kind` - a kind with nothing to parse (text, hex,
+/// empty), as sniffed already: the file is not sniffed again, so one
+/// swapped meanwhile for a PDF or a picture is shown as that text, never
+/// parsed here, outside the readers' process.
+fn open_as(src: &dyn Bytes, name: &str, kind: ViewKind, p: &Progress) -> Result<View, String> {
+    open_guarded(src, name, Some(kind), p)
+}
+
+fn open_guarded(
+    src: &dyn Bytes,
+    name: &str,
+    kind: Option<ViewKind>,
+    p: &Progress,
+) -> Result<View, String> {
     // (a reader that panics after all - a case no check foresaw - is an
     // error the panel says, never a thread gone and a panel waiting)
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| open_inner(src, name, p))) {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        open_inner(src, name, kind, p)
+    })) {
         Ok(r) => r,
         Err(_) => Err(
             "this file could not be read: its reader stopped (a damaged or hostile file)".into(),
@@ -585,11 +604,16 @@ pub fn open_here(src: &dyn Bytes, name: &str, p: &Progress) -> Result<View, Stri
     }
 }
 
-fn open_inner(src: &dyn Bytes, name: &str, p: &Progress) -> Result<View, String> {
+fn open_inner(
+    src: &dyn Bytes,
+    name: &str,
+    kind: Option<ViewKind>,
+    p: &Progress,
+) -> Result<View, String> {
     p.start();
     let size = src.size();
     let head = read(src, 0, HEAD as u64, p)?;
-    let kind = sniff(&head, name);
+    let kind = kind.unwrap_or_else(|| sniff(&head, name));
     let mut info = Vec::new();
     if let Some(s) = size {
         info.push((
@@ -659,7 +683,13 @@ fn open_inner(src: &dyn Bytes, name: &str, p: &Progress) -> Result<View, String>
                 n.map(|x| format!("{x}; ")).unwrap_or_default()
             ));
             Body::Pdf {
-                pages: doc.pages.iter().map(|t| wrap_lines(t, WRAP)).collect(),
+                // (its text as safe text: control and bidirectional
+                // characters shown as escapes, as in any text)
+                pages: doc
+                    .pages
+                    .iter()
+                    .map(|t| wrap_lines(&crate::preview::safe_text(t.as_bytes()), WRAP))
+                    .collect(),
             }
         }
         ViewKind::Audio => {
@@ -695,6 +725,13 @@ fn open_inner(src: &dyn Bytes, name: &str, p: &Progress) -> Result<View, String>
         ViewKind::Hex => Body::Hex(hex_lines(&head, 64 * 1024)),
     };
     info.insert(0, ("kind".into(), kind.label().into()));
+    // (what a file says of itself - a PDF's title and keys, a song's
+    // tags, a film's - shown as safe text on one line: no control or
+    // bidirectional character of its own reaches the panel)
+    for (k, v) in &mut info {
+        *k = one_line(k);
+        *v = one_line(v);
+    }
     Ok(View {
         kind,
         info,
@@ -712,6 +749,47 @@ pub fn text_window(
 ) -> Result<(Vec<String>, Option<u64>), String> {
     let b = read(src, offset, TEXT_WINDOW, p)?;
     let full = b.len() as u64 == TEXT_WINDOW;
+    // (UTF-16 or UTF-32 by the file's start - a later window has no mark
+    // of its own: read the same way, cut at a whole unit's newline)
+    let head = if offset == 0 {
+        b[..b.len().min(8192)].to_vec()
+    } else {
+        read(src, 0, 8192, p)?
+    };
+    let wide = if crate::preview::looks_like_text(&head) {
+        None
+    } else {
+        crate::preview::wide_text(&head)
+    };
+    if let Some(w) = wide {
+        let skip = if offset == 0 { w.mark.min(b.len()) } else { 0 };
+        let units = (b.len() - skip) / w.unit;
+        let newline = |i: usize| {
+            let u = &b[skip + i * w.unit..skip + (i + 1) * w.unit];
+            let v = u.iter().fold(0u32, |v, &x| (v << 8) | x as u32);
+            let v = if w.le {
+                v.swap_bytes() >> (32 - 8 * w.unit)
+            } else {
+                v
+            };
+            v == 0x0a
+        };
+        let cut = if full {
+            (0..units)
+                .rev()
+                .find(|&i| newline(i))
+                .map_or(units, |i| i + 1)
+        } else {
+            units
+        };
+        let end = skip + cut * w.unit;
+        let text =
+            crate::preview::safe_text(crate::preview::decode_wide(&b[skip..end], w).as_bytes());
+        return Ok((
+            long_lines(&text),
+            (full && end > 0).then_some(offset + end as u64),
+        ));
+    }
     // (a window ends at a line's end: the next starts with the next line)
     let cut = if full {
         b.iter()
@@ -728,8 +806,17 @@ pub fn text_window(
             .map(|t| crate::preview::safe_text(t.as_bytes()))
             .unwrap_or_else(|| crate::preview::safe_text(bytes))
     };
-    let lines = text
-        .lines()
+    Ok((long_lines(&text), full.then_some(offset + cut as u64)))
+}
+
+/// `s` as safe text ([`crate::preview::safe_text`]) on one line.
+fn one_line(s: &str) -> String {
+    crate::preview::safe_text(s.as_bytes()).replace(['\n', '\t'], " ")
+}
+
+/// A text's lines, each cut at [`LINE_MAX`] characters.
+fn long_lines(text: &str) -> Vec<String> {
+    text.lines()
         .map(|l| {
             if l.chars().count() > LINE_MAX {
                 let mut s: String = l.chars().take(LINE_MAX).collect();
@@ -739,8 +826,7 @@ pub fn text_window(
                 l.to_string()
             }
         })
-        .collect();
-    Ok((lines, full.then_some(offset + cut as u64)))
+        .collect()
 }
 
 fn mean_color(img: &egui::ColorImage) -> [u8; 3] {
@@ -2398,6 +2484,9 @@ pub mod sqlite {
     pub const CELL_CHARS: usize = 32;
     pub const MAX_TABLES: usize = 64;
 
+    /// A row as read: its rowid, its record's values as text.
+    type Row = (i64, Vec<String>);
+
     struct Db<'a> {
         src: &'a dyn Bytes,
         p: &'a Progress,
@@ -2439,7 +2528,9 @@ pub mod sqlite {
         }
 
         /// A cell's whole payload: its local part and the overflow pages,
-        /// at most VALUE_MAX * 4.
+        /// at most VALUE_MAX * 4 (a chain that comes back to a page it
+        /// went through ends there: an overflow page naming itself, or
+        /// one before it, is read once).
         fn payload(&mut self, page: &[u8], at: usize, total: u64) -> Option<Vec<u8>> {
             let u = self.usable;
             let x = u - 35;
@@ -2455,13 +2546,13 @@ pub mod sqlite {
                 let mut next =
                     u32::from_be_bytes(page.get(at + local..at + local + 4)?.try_into().ok()?)
                         as u64;
-                let mut guard = 0;
+                let mut chain = std::collections::HashSet::new();
                 while next != 0
                     && (out.len() as u64) < total
                     && out.len() < VALUE_MAX * 4
-                    && guard < 256
+                    && chain.len() < 256
+                    && chain.insert(next)
                 {
-                    guard += 1;
                     let o = self.page(next).ok()?;
                     next = u32::from_be_bytes(o.get(0..4)?.try_into().ok()?) as u64;
                     let take = ((total as usize) - out.len()).min(u as usize - 4);
@@ -2471,9 +2562,17 @@ pub mod sqlite {
             Some(out)
         }
 
-        /// The rows of the table B-tree at `root` (rowid, payload), at most
-        /// `max`.
-        fn rows(&mut self, root: u64, max: usize) -> (Vec<(i64, Vec<u8>)>, bool) {
+        /// The rows of the table B-tree at `root` (rowid, its record as
+        /// `parse` makes it), at most `max`. Each payload is parsed as it
+        /// is read - only what is kept of it stays, counted against the
+        /// budget ([`Progress::take`]): a cell's payload is up to a
+        /// quarter of a megabyte, a page holds thousands of cells.
+        fn rows(
+            &mut self,
+            root: u64,
+            max: usize,
+            parse: &dyn Fn(&[u8]) -> Vec<String>,
+        ) -> Result<(Vec<Row>, bool), String> {
             let mut out = Vec::new();
             let mut stack = vec![(root, 0u32)];
             let mut seen = std::collections::HashSet::new();
@@ -2482,7 +2581,7 @@ pub mod sqlite {
                     continue;
                 }
                 if self.p.check().is_err() {
-                    return (out, true);
+                    return Ok((out, true));
                 }
                 let Ok(page) = self.page(n) else { continue };
                 let h = if n == 1 { 100 } else { 0 };
@@ -2519,10 +2618,10 @@ pub mod sqlite {
                 let mut cells_seen = std::collections::HashSet::new();
                 for c in 0..cells {
                     if out.len() >= max {
-                        return (out, true);
+                        return Ok((out, true));
                     }
                     if self.p.check().is_err() {
-                        return (out, true);
+                        return Ok((out, true));
                     }
                     let Some(p) = page.get(ptrs + 2 * c..ptrs + 2 * c + 2) else {
                         break;
@@ -2538,11 +2637,15 @@ pub mod sqlite {
                         continue;
                     };
                     if let Some(pl) = self.payload(&page, at + a + b, len) {
-                        out.push((rowid as i64, pl));
+                        let v = parse(&pl);
+                        drop(pl);
+                        self.p
+                            .take(v.iter().map(|c| c.len() + 24).sum::<usize>() + 32)?;
+                        out.push((rowid as i64, v));
                     }
                 }
             }
-            (out, false)
+            Ok((out, false))
         }
     }
 
@@ -2706,12 +2809,19 @@ pub mod sqlite {
             info.push(("note".into(), "its text is UTF-16: shown as bytes".into()));
         }
         // the schema (sqlite_master): type, name, tbl_name, rootpage, sql
-        let (schema, _) = db.rows(1, 2000);
+        let (schema, _) = db.rows(1, 2000, &|b| {
+            // (only a table's entry is kept: its five values)
+            let v = record_with(b, 8192);
+            if v.first().map(String::as_str) == Some("table") {
+                v.into_iter().take(5).collect()
+            } else {
+                Vec::new()
+            }
+        })?;
         let mut tables = Vec::new();
         let mut roots = std::collections::HashSet::new();
-        for (_, rec) in schema {
+        for (_, v) in schema {
             p.check()?;
-            let v = record_with(&rec, 8192);
             if v.first().map(String::as_str) != Some("table") || v.len() < 5 {
                 continue;
             }
@@ -2735,17 +2845,15 @@ pub mod sqlite {
                 ..Default::default()
             };
             if root > 0 && !t.sql.to_ascii_uppercase().contains("WITHOUT ROWID") {
-                let (rows, more) = db.rows(root, MAX_ROWS);
+                let (rows, more) = db.rows(root, MAX_ROWS, &record)?;
                 t.more = more;
                 let ipk = rowid_column(&t.sql);
-                for (id, r) in rows {
-                    let mut v = record(&r);
+                for (id, mut v) in rows {
                     if let Some(k) = ipk
                         && v.get(k).map(String::as_str) == Some("NULL")
                     {
                         v[k] = id.to_string();
                     }
-                    p.take(v.iter().map(|c| c.len() + 24).sum())?;
                     t.rows
                         .push(std::iter::once(id.to_string()).chain(v).collect());
                 }
@@ -2932,7 +3040,8 @@ pub mod child {
             kind,
             ViewKind::Text | ViewKind::Markdown | ViewKind::Code | ViewKind::Hex | ViewKind::Empty
         ) {
-            return open_here(src, name, p);
+            // (as that kind: the file is not sniffed again here)
+            return open_as(src, name, kind, p);
         }
         let ask = Ask {
             name: name.to_string(),

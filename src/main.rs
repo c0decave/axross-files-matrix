@@ -86,6 +86,14 @@ fn main() -> eframe::Result {
     }
     #[cfg(windows)]
     attach_to_the_terminal();
+    // (an empty WGPU_BACKEND is "no API at all" to wgpu - no window, no
+    // adapter: taken as unset, and said)
+    if axross_files_matrix::gpu::empty_backend(std::env::var_os("WGPU_BACKEND").as_deref()) {
+        eprintln!("axross-files-matrix: WGPU_BACKEND is empty: taken as unset (any API)");
+        // SAFETY: at the very start of main, before any thread of this
+        // program exists
+        unsafe { std::env::remove_var("WGPU_BACKEND") };
+    }
     let all: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let command = match cli::parse(&all) {
         Ok(c) => c,
@@ -128,7 +136,16 @@ fn main() -> eframe::Result {
             return Ok(());
         }
         cli::Command::Adapters => {
-            print!("{}", axross_files_matrix::gpu::adapters_report());
+            let settings_path = axross_files_matrix::settings::config_dir()
+                .join(axross_files_matrix::settings::FILE);
+            print!(
+                "{}",
+                axross_files_matrix::gpu::adapters_report(
+                    axross_files_matrix::gpu::Preference::from_key(
+                        &axross_files_matrix::settings::load(&settings_path).0.gpu,
+                    )
+                )
+            );
             return Ok(());
         }
         cli::Command::Benchmark(b) => {
@@ -273,6 +290,11 @@ fn main() -> eframe::Result {
             std::env::current_exe().unwrap_or_else(|_| "axross-files-matrix".into()),
         );
         command.args(std::env::args_os().skip(1));
+        // (still the first start of an update put in place: watched there)
+        let install = update::Install::current();
+        if install.can_update() {
+            update::first_start_again(&install.target, update::Version::current());
+        }
         command.env(NO_OFFLOAD, "1");
         command.env_remove(axross_files_matrix::offload::MARK);
         for (name, _) in &OFFLOAD_SET {
@@ -281,11 +303,19 @@ fn main() -> eframe::Result {
         let code = command.status().ok().and_then(|s| s.code()).unwrap_or(1);
         std::process::exit(code);
     }
+    if let Err(e) = &result {
+        // (said as the program says it - the API asked for, what there
+        // is - not as wgpu's error's debug form)
+        eprintln!(
+            "axross-files-matrix: the window could not be made: {}",
+            axross_files_matrix::gpu::window_error(e)
+        );
+        std::process::exit(1);
+    }
     result
 }
 
-/// Set when the window is made again without asking for the dedicated GPU.
-const NO_OFFLOAD: &str = "AXROSS_FILES_MATRIX_NO_OFFLOAD";
+use axross_files_matrix::offload::NO_OFFLOAD;
 
 /// The variables [`prefer_dedicated_gpu`] may set.
 const OFFLOAD_SET: [(&str, ()); 5] = [

@@ -38,9 +38,13 @@ pub struct Mount {
 
 impl Mount {
     /// A short label for the island.
+    /// (Both parts escaped as names are: a mount point and a type are
+    /// chosen by whoever mounted - an unprivileged FUSE mount of another
+    /// user's, with a newline or a right-to-left override in them.)
     pub fn label(&self) -> String {
-        let mp = self.mount_point.to_string_lossy();
-        format!("{mp}  ({})", self.fs_type)
+        let mp = crate::tree::display_text(self.mount_point.as_os_str());
+        let ty = crate::tree::display_text(std::ffi::OsStr::new(&self.fs_type));
+        format!("{mp}  ({ty})")
     }
 }
 
@@ -462,6 +466,24 @@ garbage line without a separator
         let all = parse_mountinfo("1 0 0:131 / / ro,relatime - overlay overlay rw,lowerdir=x\n");
         assert_eq!(all[0].kind, MountKind::Local);
         assert!(all[0].read_only);
+    }
+
+    #[test]
+    fn an_odd_mount_point_is_titled_escaped() {
+        // (a FUSE mount at a folder of one's own: its name with a newline
+        // and a right-to-left override, its type chosen too)
+        let line =
+            "60 25 0:70 / /tmp/evil\\012/home\u{202e}txt.exe rw,relatime - fuse.x\u{202e}y me rw\n";
+        let m = &parse_mountinfo(line)[0];
+        let title = m.label();
+        assert!(
+            !title.contains('\n') && !title.contains('\u{202e}'),
+            "{title:?}"
+        );
+        assert_eq!(
+            title,
+            "/tmp/evil\\n/home\\u{202e}txt.exe  (fuse.x\\u{202e}y)"
+        );
     }
 
     #[test]

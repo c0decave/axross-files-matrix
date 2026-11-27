@@ -12,7 +12,7 @@
 use crate::mcp::{Client, PathArg, RemoteEntry};
 use crate::tree::{Batch, Entry, Kind, Listing, ListingUpdate, Me, NodeId, Perm};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -56,6 +56,12 @@ pub enum Source {
     },
 }
 
+/// Folders deeper than this are not entered by default: deeper than any
+/// tree people keep (a chain of thousands is made by a loop or a hostile
+/// archive, and is not worth a city), and each level costs the layout and
+/// the totals above it.
+pub const MAX_DEPTH: u32 = 1024;
+
 /// How much a walk reads by itself.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -65,7 +71,7 @@ pub struct Limits {
     pub per_dir: usize,
     /// Entries in all, asked for or not.
     pub hard_cap: usize,
-    /// Folders deeper than this are not entered.
+    /// Folders deeper than this are not entered (shown as such).
     pub max_depth: u32,
     /// Worker threads reading local folders.
     pub workers: usize,
@@ -78,7 +84,7 @@ impl Default for Limits {
             // (no folder is cut: a huge one is read in pieces)
             per_dir: usize::MAX,
             hard_cap: 8_000_000,
-            max_depth: u32::MAX,
+            max_depth: MAX_DEPTH,
             workers: 4,
         }
     }
@@ -358,6 +364,7 @@ impl Out {
     }
 }
 
+#[cfg(not(unix))]
 fn mtime_of(m: &std::fs::Metadata) -> i64 {
     m.modified()
         .ok()
@@ -386,6 +393,9 @@ struct Found {
     /// A folder on another device (a mountpoint).
     foreign: bool,
     perm: Perm,
+    /// Its device and inode, as read (Unix; 0 elsewhere): a folder is read
+    /// later only if it is still this one.
+    id: (u64, u64),
 }
 
 /// The permissions in `m` (lstat's) for the user running the program.
@@ -403,11 +413,6 @@ pub fn perm_of(m: &std::fs::Metadata, kind: Kind) -> Perm {
     Perm::plain(true, m.permissions().readonly())
 }
 
-#[cfg(unix)]
-fn alloc_of(m: &std::fs::Metadata) -> u64 {
-    use std::os::unix::fs::MetadataExt;
-    m.blocks().saturating_mul(512)
-}
 #[cfg(not(unix))]
 fn alloc_of(m: &std::fs::Metadata) -> u64 {
     m.len()
@@ -436,17 +441,55 @@ const PIECE: usize = 8192;
 
 /// Reads one local folder, handing its entries on in pieces (`piece(found,
 /// more)`; false from it stops): at most `cap`, and whether it was cut.
+///
+/// `want`: the folder as the walk saw it, and whether a link may stand in
+/// its place (the island's own root, as it was named). On Unix the folder
+/// is opened without following a link and read only if it still is the
+/// folder the walk saw (its device and inode): one swapped meanwhile for a
+/// link, or for another folder moved in, is not read through.
 fn read_local(
+    path: &Path,
+    want: Want,
+    cap: usize,
+    device: Option<u64>,
+    piece: impl FnMut(Vec<Found>, bool) -> bool,
+) -> std::io::Result<bool> {
+    #[cfg(unix)]
+    {
+        let fd = deep::open(path, want.follow)?;
+        if let Some(id) = want.id {
+            let now = deep::id_of(&fd)?;
+            if now != id {
+                return Err(std::io::Error::other("changed while it was read"));
+            }
+        }
+        deep::read(fd, cap, device, piece)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = want;
+        read_std(path, cap, device, piece)
+    }
+}
+
+/// The folder a read expects.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(unix), allow(dead_code))]
+struct Want {
+    /// Device and inode, where known.
+    id: Option<(u64, u64)>,
+    /// A link may stand in its place (the island's root).
+    follow: bool,
+}
+
+/// `read_local` by the standard library's folder reading.
+#[cfg(not(unix))]
+fn read_std(
     path: &Path,
     cap: usize,
     device: Option<u64>,
     mut piece: impl FnMut(Vec<Found>, bool) -> bool,
 ) -> std::io::Result<bool> {
-    #[cfg(unix)]
-    if path.as_os_str().len() >= DEEP_PATH {
-        // (past what a path may hold: folder by folder, relative)
-        return deep::read(path, cap, device, piece);
-    }
     let mut out = Vec::new();
     let mut seen = 0usize;
     let mut cut = false;
@@ -496,6 +539,7 @@ fn read_local(
             mtime,
             foreign,
             perm,
+            id: (0, 0),
         });
         if out.len() >= PIECE && !piece(std::mem::take(&mut out), true) {
             return Ok(true);
@@ -519,7 +563,7 @@ mod deep {
     use std::path::{Component, Path};
 
     /// An open folder, closed when dropped.
-    struct Fd(libc::c_int);
+    pub struct Fd(libc::c_int);
     impl Drop for Fd {
         fn drop(&mut self) {
             if self.0 >= 0 {
@@ -603,14 +647,50 @@ mod deep {
         Ok(fd)
     }
 
-    /// Like `read_local`, for a path too long to be used as one.
+    /// The folder at `path`, its last name no link unless `follow` (a path
+    /// too long to be used as one: opened name by name, none a link).
+    pub fn open(path: &Path, follow: bool) -> std::io::Result<Fd> {
+        if path.as_os_str().len() >= super::DEEP_PATH {
+            return open_dir(path);
+        }
+        let c = CString::new(path.as_os_str().as_bytes()).map_err(std::io::Error::other)?;
+        let mut flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
+        if !follow {
+            flags |= libc::O_NOFOLLOW;
+        }
+        // SAFETY: a NUL-ended path
+        let fd = Fd(unsafe { libc::open(c.as_ptr(), flags) });
+        if fd.0 < 0 {
+            return Err(last_error());
+        }
+        Ok(fd)
+    }
+
+    /// The device and inode of an open folder.
+    pub fn id_of(fd: &Fd) -> std::io::Result<(u64, u64)> {
+        // SAFETY: an open descriptor and a zeroed struct stat fstat fills
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        if unsafe { libc::fstat(fd.0, &mut st) } != 0 {
+            return Err(last_error());
+        }
+        #[allow(clippy::unnecessary_cast)]
+        Ok((st.st_dev as u64, st.st_ino as u64))
+    }
+
+    /// The device and inode `path` names (a link followed: the island's
+    /// root as it was named).
+    pub fn id_of_path(path: &Path) -> Option<(u64, u64)> {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+    }
+
+    /// Reads an open folder (see `read_local`).
     pub fn read(
-        path: &Path,
+        fd: Fd,
         cap: usize,
         device: Option<u64>,
         mut piece: impl FnMut(Vec<Found>, bool) -> bool,
     ) -> std::io::Result<bool> {
-        let fd = open_dir(path)?;
         // SAFETY: the descriptor is handed to the stream (closed with it)
         let dir = unsafe { libc::fdopendir(fd.0) };
         if dir.is_null() {
@@ -658,8 +738,17 @@ mod deep {
                 unsafe { libc::fstatat(dfd, name.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) }
                     == 0;
             let fmt = st.st_mode & libc::S_IFMT;
+            // SAFETY: readdir's entry, read before the next call
+            let dtype = unsafe { (*ent).d_type };
             let kind = if !ok {
-                Kind::Other
+                // (its metadata denied - a folder that may be listed but
+                // not entered: the entry's own type)
+                match dtype {
+                    libc::DT_LNK => Kind::Link,
+                    libc::DT_DIR => Kind::Dir,
+                    libc::DT_REG => Kind::File,
+                    _ => Kind::Other,
+                }
             } else if fmt == libc::S_IFLNK {
                 Kind::Link
             } else if fmt == libc::S_IFDIR {
@@ -693,7 +782,7 @@ mod deep {
                 );
                 if ro { p.on_read_only() } else { p }
             } else {
-                crate::tree::Perm::default()
+                crate::tree::Perm::plain(false, true)
             };
             out.push(Found {
                 name: OsString::from_vec(bytes.to_vec()),
@@ -703,6 +792,8 @@ mod deep {
                 mtime,
                 foreign,
                 perm,
+                #[allow(clippy::unnecessary_cast)]
+                id: (st.st_dev as u64, st.st_ino as u64),
             });
             if out.len() >= super::PIECE && !piece(std::mem::take(&mut out), true) {
                 return Ok(true);
@@ -725,6 +816,33 @@ fn listing_of(e: &std::io::Error) -> Listing {
 struct Job {
     dir: NodeId,
     path: PathBuf,
+    want: Want,
+}
+
+/// A folder the walk knows (to read it later): its parent and name - not
+/// its whole path, which for a chain thousands deep is thousands of names
+/// a folder (quadratic) - its depth, and what it was when seen.
+struct Known {
+    parent: NodeId,
+    name: Box<OsStr>,
+    depth: u32,
+    id: Option<(u64, u64)>,
+}
+
+/// The path of a folder the walk knows (the names up to the root).
+fn path_of(dirs: &HashMap<NodeId, Known>, root: &Path, dir: NodeId) -> Option<PathBuf> {
+    let mut names = Vec::new();
+    let mut at = dir;
+    while at != 0 {
+        let k = dirs.get(&at)?;
+        names.push(&*k.name);
+        at = k.parent;
+    }
+    let mut p = root.to_path_buf();
+    for n in names.into_iter().rev() {
+        p.push(n);
+    }
+    Some(p)
 }
 
 struct Done {
@@ -760,9 +878,21 @@ fn walk_local(
         }
     };
     let skip: HashSet<PathBuf> = skip.into_iter().collect();
-    // the folders known: their path and depth (for reading them later)
-    let mut dirs: HashMap<NodeId, (PathBuf, u32)> = HashMap::new();
-    dirs.insert(0, (root.clone(), 0));
+    // the folders known (for reading them later)
+    let mut dirs: HashMap<NodeId, Known> = HashMap::new();
+    #[cfg(unix)]
+    let root_id = deep::id_of_path(&root);
+    #[cfg(not(unix))]
+    let root_id = None;
+    dirs.insert(
+        0,
+        Known {
+            parent: crate::tree::NONE,
+            name: OsStr::new("").into(),
+            depth: 0,
+            id: root_id,
+        },
+    );
     let mut queue = Line::new(Some(0));
     let (job_tx, job_rx) = channel::<Job>();
     let job_rx = Arc::new(Mutex::new(job_rx));
@@ -786,7 +916,7 @@ fn walk_local(
                         break;
                     }
                     let dir = job.dir;
-                    let result = read_local(&job.path, cap, device, |found, more| {
+                    let result = read_local(&job.path, job.want, cap, device, |found, more| {
                         // (the last piece goes with the result below)
                         if !more {
                             let _ = tx.send(Done {
@@ -841,16 +971,14 @@ fn walk_local(
             let Some(dir) = queue.pop() else { break };
             // (being read: the window asks for it no more)
             out.listing(dir, Listing::Pending);
-            let Some((path, _)) = dirs.get(&dir) else {
+            let (Some(path), Some(k)) = (path_of(&dirs, &root, dir), dirs.get(&dir)) else {
                 continue;
             };
-            if job_tx
-                .send(Job {
-                    dir,
-                    path: path.clone(),
-                })
-                .is_err()
-            {
+            let want = Want {
+                id: k.id,
+                follow: dir == 0,
+            };
+            if job_tx.send(Job { dir, path, want }).is_err() {
                 break;
             }
             inflight += 1;
@@ -890,8 +1018,14 @@ fn walk_local(
         if !done.more {
             inflight -= 1;
         }
-        let Some((path, depth)) = dirs.get(&done.dir).cloned() else {
+        let Some(depth) = dirs.get(&done.dir).map(|k| k.depth) else {
             continue;
+        };
+        // (the folder's path only to tell the folders to skip)
+        let path = if skip.is_empty() || done.found.is_empty() {
+            None
+        } else {
+            path_of(&dirs, &root, done.dir)
         };
         for f in done.found {
             if out.entries >= limits.hard_cap as u64 {
@@ -903,12 +1037,17 @@ fn walk_local(
                 out.listing(done.dir, Listing::Partial);
                 break;
             }
-            let child_path = path.join(&f.name);
             let is_dir = f.kind == Kind::Dir;
+            let skipped = is_dir
+                && path
+                    .as_ref()
+                    .is_some_and(|p| skip.contains(&p.join(&f.name)));
+            let name = f.name.into_boxed_os_str();
+            let kept = is_dir.then(|| name.clone());
             let id = out.push_with(
                 Entry {
                     parent: done.dir,
-                    name: f.name.into_boxed_os_str(),
+                    name,
                     kind: f.kind,
                     size: f.size,
                     alloc: f.alloc,
@@ -916,18 +1055,27 @@ fn walk_local(
                 },
                 f.perm,
             );
-            if !is_dir {
+            let Some(name) = kept else {
                 continue;
-            }
-            if f.foreign || skip.contains(&child_path) {
+            };
+            if f.foreign || skipped {
                 out.listing(id, Listing::Skipped);
                 continue;
             }
             let d = depth.saturating_add(1);
             if d > limits.max_depth {
+                out.listing(id, Listing::NotEntered);
                 continue;
             }
-            dirs.insert(id, (child_path, d));
+            dirs.insert(
+                id,
+                Known {
+                    parent: done.dir,
+                    name,
+                    depth: d,
+                    id: cfg!(unix).then_some(f.id),
+                },
+            );
             let auto = auto_depth.is_none_or(|a| d < a);
             if auto && out.entries < limits.budget as u64 {
                 queue.push_back(id);
@@ -1190,7 +1338,9 @@ fn walk_mcp(
                             alloc: e.size,
                             mtime: e.mtime,
                         });
-                        if kind == Kind::Dir && depth < limits.max_depth {
+                        if kind == Kind::Dir && depth >= limits.max_depth {
+                            out.listing(id, Listing::NotEntered);
+                        } else if kind == Kind::Dir {
                             dirs.insert(id, (child, depth + 1));
                             if depth + 1 < MCP_AUTO_DEPTH && out.entries < MCP_BUDGET && !lazy {
                                 queue.push_back(id);
@@ -1520,7 +1670,11 @@ mod tests {
             return;
         };
         let mut found = Vec::new();
-        read_local(ro, 200, None, |f, _| {
+        let want = Want {
+            id: None,
+            follow: true,
+        };
+        read_local(ro, want, 200, None, |f, _| {
             found.extend(f);
             true
         })
@@ -1809,7 +1963,11 @@ mod tests {
         // folder, relative)
         let dir = Scratch::new("past-path-max");
         let made = make_deep(dir.path(), 1500);
-        let (t, status) = walk_blocking(local(dir.path()), Limits::default(), OsStr::new("r"));
+        let limits = Limits {
+            max_depth: 4000,
+            ..Limits::default()
+        };
+        let (t, status) = walk_blocking(local(dir.path()), limits, OsStr::new("r"));
         assert!(status.error.is_none(), "{status:?}");
         let b = t
             .nodes
@@ -1834,7 +1992,11 @@ mod tests {
         let made = make_deep(dir.path(), 2500);
         let before = deep::OPENED.load(std::sync::atomic::Ordering::Relaxed);
         let t0 = std::time::Instant::now();
-        let (t, status) = walk_blocking(local(dir.path()), Limits::default(), OsStr::new("r"));
+        let limits = Limits {
+            max_depth: 4000,
+            ..Limits::default()
+        };
+        let (t, status) = walk_blocking(local(dir.path()), limits, OsStr::new("r"));
         assert!(status.error.is_none(), "{status:?}");
         assert!(
             t.nodes
@@ -1857,6 +2019,13 @@ mod tests {
     /// the levels made.
     #[cfg(unix)]
     fn make_deep(root: &Path, levels: usize) -> usize {
+        deep_chain(root, levels, c"dd")
+    }
+
+    /// A chain of `levels` folders named `name` below `root`, bottom.txt
+    /// at its end; the levels made.
+    #[cfg(unix)]
+    fn deep_chain(root: &Path, levels: usize, name: &std::ffi::CStr) -> usize {
         use std::os::unix::ffi::OsStrExt;
         let c = std::ffi::CString::new(root.as_os_str().as_bytes()).unwrap();
         // SAFETY: plain descriptor calls on NUL-ended names
@@ -1864,8 +2033,8 @@ mod tests {
             let mut fd = libc::open(c.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY);
             assert!(fd >= 0);
             for _ in 0..levels {
-                assert_eq!(libc::mkdirat(fd, c"dd".as_ptr(), 0o755), 0);
-                let next = libc::openat(fd, c"dd".as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY);
+                assert_eq!(libc::mkdirat(fd, name.as_ptr(), 0o755), 0);
+                let next = libc::openat(fd, name.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY);
                 assert!(next >= 0);
                 libc::close(fd);
                 fd = next;
@@ -1957,6 +2126,147 @@ mod tests {
             }
         }
         assert_eq!(find(&t, "f").map(|n| n.size), Some(3));
+    }
+
+    /// Walks `island` (its first level), swaps its folder `x` by `swap`,
+    /// asks for `x` and gives the tree and x's listing.
+    #[cfg(unix)]
+    fn swapped_then_asked(island: &Path, swap: impl FnOnce(&Path)) -> (crate::tree::Tree, Listing) {
+        let (tx, rx) = channel();
+        let w = Walker::start(
+            8,
+            1,
+            Source::Local {
+                root: island.to_path_buf(),
+                skip: vec![],
+                auto_depth: Some(1),
+            },
+            Limits::default(),
+            tx,
+            Arc::new(|| {}),
+        );
+        let mut t = crate::tree::Tree::new(OsStr::new("r"), 0);
+        let mut swap = Some(swap);
+        let mut x = None;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            let Ok(m) = rx.recv_timeout(Duration::from_millis(100)) else {
+                continue;
+            };
+            match m.event {
+                Event::Batch(b) => assert!(t.apply(b)),
+                Event::Status(s) if s.done => {
+                    let Some(id) = x else {
+                        let id = t.nodes.iter().position(|n| &*n.name == OsStr::new("x"));
+                        let id = id.expect("x seen") as NodeId;
+                        assert_eq!(t.nodes[id as usize].listing, Listing::Unlisted);
+                        (swap.take().expect("once"))(&island.join("x"));
+                        w.list(id);
+                        x = Some(id);
+                        continue;
+                    };
+                    let l = t.nodes[id as usize].listing;
+                    if l != Listing::Unlisted && l != Listing::Pending {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let l = t.nodes[x.expect("asked") as usize].listing;
+        (t, l)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_swapped_for_a_link_is_not_read_through_it() {
+        // (seen as a folder, read later on demand: swapped meanwhile for a
+        // link to a folder outside the island - "links listed, never
+        // followed")
+        let dir = Scratch::new("swap-link");
+        let island = dir.path().join("island");
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(island.join("x")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("SECRET-OUTSIDE.txt"), b"not in the island").unwrap();
+        let (t, l) = swapped_then_asked(&island, |x| {
+            std::fs::remove_dir(x).unwrap();
+            std::os::unix::fs::symlink(&outside, x).unwrap();
+        });
+        assert!(
+            find(&t, "SECRET-OUTSIDE.txt").is_none(),
+            "read through the link"
+        );
+        assert_eq!(l, Listing::Failed);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_swapped_for_another_moved_in_is_not_read() {
+        // (no link at all: another folder renamed into its place - its
+        // device and inode are not the ones the walk saw)
+        let dir = Scratch::new("swap-move");
+        let island = dir.path().join("island");
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(island.join("x")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("SECRET-OUTSIDE.txt"), b"moved in").unwrap();
+        let (t, l) = swapped_then_asked(&island, |x| {
+            std::fs::remove_dir(x).unwrap();
+            std::fs::rename(&outside, x).unwrap();
+        });
+        assert!(
+            find(&t, "SECRET-OUTSIDE.txt").is_none(),
+            "another folder read"
+        );
+        assert_eq!(l, Listing::Failed);
+        // (the folder left as it was is read)
+        let dir = Scratch::new("swap-none");
+        let island = dir.path().join("island");
+        std::fs::create_dir_all(island.join("x")).unwrap();
+        std::fs::write(island.join("x/kept.txt"), b"x").unwrap();
+        let (t, l) = swapped_then_asked(&island, |_| {});
+        assert!(find(&t, "kept.txt").is_some());
+        assert_eq!(l, Listing::Listed);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_root_named_through_a_link_is_read() {
+        // (the island's own root as it was named - a link to a folder - is
+        // followed; only the folders below are not)
+        let dir = Scratch::new("root-link");
+        std::fs::create_dir_all(dir.path().join("real/sub")).unwrap();
+        std::fs::write(dir.path().join("real/sub/f.txt"), b"abc").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("real"), dir.path().join("link")).unwrap();
+        let (t, status) = walk_blocking(
+            local(&dir.path().join("link")),
+            Limits::default(),
+            OsStr::new("r"),
+        );
+        assert!(status.error.is_none(), "{status:?}");
+        assert_eq!(find(&t, "f.txt").map(|n| n.size), Some(3));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folders_past_the_deepest_level_are_marked_not_entered() {
+        // (a chain 1100 deep: read to the default's 1024 levels, the next
+        // folder shown as not entered)
+        let dir = Scratch::new("past-max-depth");
+        deep_chain(dir.path(), 1100, c"d");
+        let (t, status) = walk_blocking(local(dir.path()), Limits::default(), OsStr::new("r"));
+        assert!(status.error.is_none(), "{status:?}");
+        let deepest = (0..t.len() as NodeId).max_by_key(|&i| t.depth(i)).unwrap();
+        assert_eq!(t.depth(deepest), MAX_DEPTH as usize + 1);
+        assert_eq!(t.nodes[deepest as usize].listing, Listing::NotEntered);
+        assert!(find(&t, "bottom.txt").is_none());
+        assert!(
+            t.nodes
+                .iter()
+                .filter(|n| n.kind == Kind::Dir && n.listing != Listing::NotEntered)
+                .all(|n| n.listing == Listing::Listed)
+        );
     }
 
     #[test]

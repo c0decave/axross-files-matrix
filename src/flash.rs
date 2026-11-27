@@ -200,6 +200,17 @@ struct Field {
     both_until: [u64; 2],
 }
 
+/// What egui draws over the city, measured with the picture (per cell):
+/// each cell's top and bottom halves, and how much of it egui's drawing
+/// covers (over the city alone: the halves are the cell's mean, nothing
+/// covered - the guard counts as it always did).
+#[derive(Clone, Copy, Debug)]
+pub struct Over<'a> {
+    pub top: &'a [f32],
+    pub bottom: &'a [f32],
+    pub cover: &'a [f32],
+}
+
 /// The guard's state.
 #[derive(Clone, Debug)]
 pub struct FlashGuard {
@@ -210,6 +221,12 @@ pub struct FlashGuard {
     nearest: Vec<usize>,
     lum: Vec<Track>,
     red: Vec<Track>,
+    /// Each cell's top and bottom half followed too (where egui's drawing,
+    /// the viewer's text, covers it, the halves are measured; over the city
+    /// they are the cell's mean): lines of text a cell apart that reverse
+    /// are a flash the cell's mean averages away.
+    halves: [Vec<Track>; 2],
+    prev_halves: [Vec<f32>; 2],
     fields: Vec<Field>,
     /// Per cell: the veil now (0..0.95).
     pub veil: Vec<f32>,
@@ -250,6 +267,8 @@ impl FlashGuard {
             origins,
             lum: Vec::new(),
             red: Vec::new(),
+            halves: [Vec::new(), Vec::new()],
+            prev_halves: [Vec::new(), Vec::new()],
             veil: vec![0.0; grid.n()],
             time: 0.0,
             prev_lum: Vec::new(),
@@ -270,6 +289,18 @@ impl FlashGuard {
     /// One measured frame (`lum` and `red` per cell, row by row), `dt`
     /// seconds after the last; the veil per cell.
     pub fn update(&mut self, lum: &[f32], red: &[f32], dt: f32) -> &[f32] {
+        self.update_over(lum, red, None, dt)
+    }
+
+    /// [`FlashGuard::update`] with what egui draws over the city measured
+    /// too ([`Over`]; None: nothing over it).
+    pub fn update_over(
+        &mut self,
+        lum: &[f32],
+        red: &[f32],
+        over: Option<Over<'_>>,
+        dt: f32,
+    ) -> &[f32] {
         let grid = self.grid;
         let (gw, gh) = (grid.w, grid.h);
         let (fw, fh) = (grid.fw(), grid.fh());
@@ -277,6 +308,13 @@ impl FlashGuard {
         if lum.len() < n || red.len() < n {
             return &self.veil;
         }
+        let (halves, fixed): ([&[f32]; 2], Vec<bool>) = match over {
+            Some(o) if o.top.len() >= n && o.bottom.len() >= n && o.cover.len() >= n => (
+                [&o.top[..n], &o.bottom[..n]],
+                o.cover[..n].iter().map(|&c| c > 0.5).collect(),
+            ),
+            _ => ([&lum[..n], &lum[..n]], vec![false; n]),
+        };
         self.time += dt.clamp(0.0, 0.5);
         self.frame += 1;
         if dt > 0.0 {
@@ -291,13 +329,15 @@ impl FlashGuard {
             self.red = red[..n].iter().map(|&v| Track::new(v)).collect();
             self.prev_lum = lum[..n].to_vec();
             self.prev_red = red[..n].to_vec();
+            self.halves = halves.map(|h| h.iter().map(|&v| Track::new(v)).collect());
+            self.prev_halves = halves.map(|h| h.to_vec());
             self.started = true;
             return &self.veil;
         }
         // (while the view moves: how far the picture moved, field by
         // field - a change it explains is motion, one it does not is in
         // place)
-        let shifts = if self.moving {
+        let mut shifts = if self.moving {
             motion_shifts(
                 &lum[..n],
                 &self.prev_lum,
@@ -308,6 +348,14 @@ impl FlashGuard {
         } else {
             vec![(0, 0); n]
         };
+        // (egui's drawing - the viewer's panel - does not move with the
+        // view: a scroll of its text is no motion of the city's to be
+        // explained away)
+        for (s, f) in shifts.iter_mut().zip(&fixed) {
+            if *f {
+                *s = (0, 0);
+            }
+        }
         // (and the zoom that lines the whole picture up best: the wheel, a
         // flight straight ahead - the picture grows or shrinks about its
         // middle, which no shift of a field explains near the middle)
@@ -326,8 +374,8 @@ impl FlashGuard {
             };
             let shifted = (now[i] - prev[j]).abs();
             match zoom {
-                Some(z) => shifted.min((now[i] - zoomed(prev, i, z, grid)).abs()),
-                None => shifted,
+                Some(z) if !fixed[i] => shifted.min((now[i] - zoomed(prev, i, z, grid)).abs()),
+                _ => shifted,
             }
         };
         for i in 0..n {
@@ -343,9 +391,21 @@ impl FlashGuard {
                 self.red[i].which = d;
                 self.red[i].in_place = moved(&self.prev_red, red, i) >= RED_STEP * 0.75;
             }
+            for h in 0..2 {
+                let t = &mut self.halves[h][i];
+                if let Some(d) = t.push(halves[h][i], STEP, true) {
+                    t.when = now;
+                    t.frame = frame;
+                    t.which = d;
+                    t.in_place = moved(&self.prev_halves[h], halves[h], i) >= STEP * 0.75;
+                }
+            }
         }
         self.prev_lum.copy_from_slice(&lum[..n]);
         self.prev_red.copy_from_slice(&red[..n]);
+        for h in 0..2 {
+            self.prev_halves[h].copy_from_slice(halves[h]);
+        }
         let mut target = vec![0.0f32; n];
         for (k, &(x0, y0)) in self.origins.iter().enumerate() {
             let mut up = [0usize; 2];
@@ -365,11 +425,20 @@ impl FlashGuard {
                                 down[j] += 1;
                             }
                         }
-                        if frame - t.frame < conc && t.in_place {
-                            if t.which > 0 {
-                                up_now[j] += 1;
-                            } else if t.which < 0 {
-                                down_now[j] += 1;
+                        // (at the same moment: the luminance by the cell's
+                        // halves - two to a cell)
+                        let now_tracks: &[&Track] = if j == 0 {
+                            &[&self.halves[0][y * gw + x], &self.halves[1][y * gw + x]]
+                        } else {
+                            &[t, t]
+                        };
+                        for t in now_tracks {
+                            if frame - t.frame < conc && t.in_place {
+                                if t.which > 0 {
+                                    up_now[j] += 1;
+                                } else if t.which < 0 {
+                                    down_now[j] += 1;
+                                }
                             }
                         }
                     }
@@ -413,9 +482,10 @@ impl FlashGuard {
                 // turning bright while another turns dark - a pattern
                 // reversing, two halves in turn - is one too, the other
                 // way than the last (counted once for those frames).
+                // (two halves to a cell)
                 let (bu, bd) = (
-                    up_now[j] as f32 >= cells * AREA,
-                    down_now[j] as f32 >= cells * AREA,
+                    up_now[j] as f32 >= 2.0 * cells * AREA,
+                    down_now[j] as f32 >= 2.0 * cells * AREA,
                 );
                 if bu && bd {
                     if frame >= f.both_until[j] {
@@ -819,12 +889,18 @@ mod tests {
         let grid = Grid::default();
         let (origins, nearest) = (grid.origins(), grid.nearest());
         let _ = motion_shifts(&now, &prev, grid, &origins, &nearest);
-        let t = std::time::Instant::now();
-        for _ in 0..20 {
-            std::hint::black_box(motion_shifts(&now, &prev, grid, &origins, &nearest));
-            std::hint::black_box(motion_zoom(&now, &prev, grid));
-        }
-        let each = t.elapsed().as_secs_f64() * 1000.0 / 20.0;
+        // (the best of five batches: the lib's other tests run beside this
+        // one and take the processor in turns)
+        let each = (0..5)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                for _ in 0..20 {
+                    std::hint::black_box(motion_shifts(&now, &prev, grid, &origins, &nearest));
+                    std::hint::black_box(motion_zoom(&now, &prev, grid));
+                }
+                t.elapsed().as_secs_f64() * 1000.0 / 20.0
+            })
+            .fold(f64::MAX, f64::min);
         eprintln!("telling motion: {each:.3} ms a frame");
         // (a busy machine's margin: a millisecond and a half)
         let limit = if cfg!(debug_assertions) { 30.0 } else { 1.5 };
@@ -1034,18 +1110,97 @@ mod tests {
             g.update(&lum, &vec![0.0; grid.n()], 1.0 / 60.0);
         }
         assert!(g.engaged > 0);
-        let t = std::time::Instant::now();
-        let mut g = FlashGuard::with_grid(grid);
-        g.moving = true;
-        for k in 0..60 {
-            let lum: Vec<f32> = (0..grid.n())
-                .map(|i| if (i % grid.w + k) % 20 < 3 { 0.4 } else { 0.03 })
-                .collect();
-            g.update(&lum, &vec![0.0; grid.n()], 1.0 / 60.0);
-        }
-        assert_eq!(g.engaged, 0, "lit things passing are motion");
-        let each = t.elapsed().as_secs_f64() * 1000.0 / 60.0;
+        // (the best of three seconds: the lib's other tests run beside
+        // this one and take the processor in turns)
+        let each = (0..3)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                let mut g = FlashGuard::with_grid(grid);
+                g.moving = true;
+                for k in 0..60 {
+                    let lum: Vec<f32> = (0..grid.n())
+                        .map(|i| if (i % grid.w + k) % 20 < 3 { 0.4 } else { 0.03 })
+                        .collect();
+                    g.update(&lum, &vec![0.0; grid.n()], 1.0 / 60.0);
+                }
+                assert_eq!(g.engaged, 0, "lit things passing are motion");
+                t.elapsed().as_secs_f64() * 1000.0 / 60.0
+            })
+            .fold(f64::MAX, f64::min);
         eprintln!("the guard at 1280 x 800, moving: {each:.2} ms a frame");
         assert!(each < if cfg!(debug_assertions) { 200.0 } else { 6.0 });
+    }
+
+    /// Lines a cell apart reversing (text scrolled a line at a time): each
+    /// cell's mean hardly moves - the guard's cells alone are blind to it -
+    /// but its halves swing, and the guard veils. (Over the city the
+    /// halves are the cell's mean: as before.)
+    #[test]
+    fn lines_reversing_within_cells_are_caught_by_their_halves() {
+        let grid = Grid::default();
+        let n = grid.n();
+        let run = |with_halves: bool| {
+            let mut g = FlashGuard::with_grid(grid);
+            let fps = 60.0;
+            for k in 0..(2.0 * fps) as usize {
+                // a reversal every second frame (15 a second)
+                let phase = (k / 2) % 2 == 0;
+                let (a, b) = if phase { (0.7, 0.02) } else { (0.02, 0.7) };
+                let lum = vec![(a + b) * 0.5; n];
+                let red = vec![0.0; n];
+                let top = vec![a; n];
+                let bottom = vec![b; n];
+                let cover = vec![1.0; n];
+                let over = with_halves.then_some(Over {
+                    top: &top,
+                    bottom: &bottom,
+                    cover: &cover,
+                });
+                g.update_over(&lum, &red, over, 1.0 / fps);
+            }
+            g.engaged
+        };
+        assert_eq!(run(false), 0, "a cell's mean alone does not see it");
+        assert!(run(true) > 0, "its halves do");
+    }
+
+    /// The panel's text scrolled a line at a time while the view still
+    /// moves (a flight settling): the panel does not move with the view,
+    /// and a shift of its lines is no motion of the city's to explain away
+    /// (review 8: counted as motion, the stripes went unveiled until the
+    /// camera stopped).
+    #[test]
+    fn lines_reversing_over_a_moving_view_are_no_motion() {
+        let grid = Grid::default();
+        let n = grid.n();
+        let (gw, fps) = (grid.w, 60.0);
+        let run = |covered: bool| {
+            let mut g = FlashGuard::with_grid(grid);
+            g.moving = true;
+            for k in 0..(2.0 * fps) as usize {
+                // stripes a cell high, moved a cell each second frame: a
+                // shift of one cell explains every change
+                let phase = (k / 2) % 2;
+                let cell = |i: usize| -> f32 {
+                    if ((i / gw) + phase).is_multiple_of(2) {
+                        0.7
+                    } else {
+                        0.02
+                    }
+                };
+                let lum: Vec<f32> = (0..n).map(cell).collect();
+                let red = vec![0.0; n];
+                let cover = vec![if covered { 1.0 } else { 0.0 }; n];
+                let over = Over {
+                    top: &lum,
+                    bottom: &lum,
+                    cover: &cover,
+                };
+                g.update_over(&lum, &red, Some(over), 1.0 / fps);
+            }
+            g.engaged
+        };
+        assert_eq!(run(false), 0, "over the city: the view's motion");
+        assert!(run(true) > 0, "over egui's drawing: a flash");
     }
 }

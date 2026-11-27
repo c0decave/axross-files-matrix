@@ -494,3 +494,155 @@ fn the_demos_archives_open() {
         }
     }
 }
+
+/// A UTF-16 or UTF-32 text over a megabyte (with its mark, or none): the
+/// second window is read as the first - cut at a whole unit's newline,
+/// in the file's own encoding (review 8: it came garbled, cut at a byte).
+#[test]
+fn a_wide_text_reads_the_same_past_its_first_window() {
+    let line = "abc 上海 def ünï";
+    for (what, mark, enc) in [
+        (
+            "UTF-16LE",
+            &[0xff, 0xfe][..],
+            (|u: u16| u.to_le_bytes().to_vec()) as fn(u16) -> Vec<u8>,
+        ),
+        (
+            "UTF-16BE",
+            &[0xfe, 0xff][..],
+            (|u: u16| u.to_be_bytes().to_vec()) as fn(u16) -> Vec<u8>,
+        ),
+    ] {
+        let mut b = mark.to_vec();
+        while b.len() < (1 << 20) + 4096 {
+            for u in format!("{line}\n").encode_utf16() {
+                b.extend(enc(u));
+            }
+        }
+        let src = viewer::MemFile(b, "t".into());
+        let p = Progress::default();
+        let (l1, more) = viewer::text_window(&src, 0, &p).unwrap();
+        assert!(l1.iter().all(|l| l == line), "{what}: window 1");
+        let (l2, _) = viewer::text_window(&src, more.expect("a second window"), &p).unwrap();
+        assert!(
+            l2.len() > 100 && l2.iter().all(|l| l == line),
+            "{what}: window 2 garbled: {:?}",
+            &l2[..l2.len().min(3)]
+        );
+    }
+    // UTF-32 with its mark; UTF-16LE with none (ASCII: every other byte 0)
+    let mut b = vec![0xff, 0xfe, 0, 0];
+    while b.len() < (1 << 20) + 4096 {
+        for c in format!("{line}\n").chars() {
+            b.extend((c as u32).to_le_bytes());
+        }
+    }
+    let src = viewer::MemFile(b, "t".into());
+    let p = Progress::default();
+    let (_, more) = viewer::text_window(&src, 0, &p).unwrap();
+    let (l2, _) = viewer::text_window(&src, more.unwrap(), &p).unwrap();
+    assert!(l2.iter().all(|l| l == line), "UTF-32: {:?}", &l2[..3]);
+    let mut b = Vec::new();
+    while b.len() < (1 << 20) + 4096 {
+        for u in "plain words, line by line\n".encode_utf16() {
+            b.extend(u.to_le_bytes());
+        }
+    }
+    let src = viewer::MemFile(b, "t".into());
+    let (_, more) = viewer::text_window(&src, 0, &p).unwrap();
+    let (l2, _) = viewer::text_window(&src, more.unwrap(), &p).unwrap();
+    assert!(
+        l2.iter().all(|l| l == "plain words, line by line"),
+        "UTF-16 without a mark: {:?}",
+        &l2[..3]
+    );
+}
+
+/// What a file says of itself - a PDF's title and its pages' text, an
+/// MP3's tags - is shown with its control and bidirectional characters as
+/// escapes (review 8: a title "U+202E txt.exe" reached the panel raw).
+#[test]
+fn a_file_s_own_words_are_shown_as_safe_text() {
+    let bad = |s: &str| {
+        s.chars()
+            .any(|c| c == '\u{202e}' || (c.is_control() && c != '\n' && c != '\t'))
+    };
+    // a title: U+202E, "txt.exe", a newline, U+0007; a page: U+202E abc U+0007
+    let title = "<FEFF202E007400780074002E006500780065000A0007>";
+    let content = b"BT <FEFF202E0061006200630007> Tj ET".to_vec();
+    let mut b = b"%PDF-1.4\n".to_vec();
+    b.extend_from_slice(b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n");
+    b.extend_from_slice(b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n");
+    b.extend_from_slice(b"3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj\n");
+    b.extend_from_slice(format!("4 0 obj << /Length {} >> stream\n", content.len()).as_bytes());
+    b.extend_from_slice(&content);
+    b.extend_from_slice(b"\nendstream endobj\n");
+    b.extend_from_slice(format!("5 0 obj << /Title {title} >> endobj\n").as_bytes());
+    b.extend_from_slice(b"trailer << /Root 1 0 R /Info 5 0 R >>\n%%EOF\n");
+    let v = viewer::open_here(
+        &viewer::MemFile(b, "t".into()),
+        "x.pdf",
+        &Progress::default(),
+    )
+    .unwrap();
+    let t = v
+        .info
+        .iter()
+        .find(|(k, _)| k == "title")
+        .map(|(_, v)| v.clone());
+    let t = t.expect("a title");
+    assert!(!bad(&t) && !t.contains('\n'), "the title: {t:?}");
+    assert!(t.contains("\\u{202e}"), "the mark shown: {t:?}");
+    let Body::Pdf { pages } = &v.body else {
+        panic!("{:?}", v.kind)
+    };
+    assert!(!pages[0].iter().any(|l| bad(l)), "the page: {:?}", pages[0]);
+    assert!(pages[0].iter().any(|l| l.contains("abc")));
+    // an MP3's ID3 title
+    let b = samples::mp3("evil\u{202e}gpj.exe\u{7}", "a\u{2066}b");
+    let v = viewer::open_here(
+        &viewer::MemFile(b, "t".into()),
+        "x.mp3",
+        &Progress::default(),
+    )
+    .unwrap();
+    assert_eq!(v.kind, ViewKind::Audio);
+    for (k, val) in &v.info {
+        assert!(!bad(k) && !bad(val), "{k}: {val:?}");
+    }
+    assert!(v.info.iter().any(|(k, _)| k == "title"));
+}
+
+/// A folder of the walked tree swapped for a link into /proc after the
+/// walk: the path the viewer and the inspector are handed goes through
+/// it, its text names no system tree - the file is refused, not read
+/// (review 8: /proc/self/status was shown).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_folder_swapped_for_a_link_into_proc_is_not_read_through() {
+    let s = Scratch::new("viewer-proc-swap");
+    let dir = s.0.clone();
+    std::os::unix::fs::symlink("/proc/self", dir.join("sub")).unwrap();
+    let path = dir.join("sub").join("status");
+    let r = LocalFile::at(path.clone(), Some(100))
+        .and_then(|f| viewer::open_here(&f, "status", &Progress::default()));
+    assert!(
+        r.is_err(),
+        "the viewer read /proc/self/status through a swapped folder: {:?}",
+        r.map(|v| v.kind)
+    );
+    assert!(LocalFile::new(path.clone()).is_err());
+    let p = axross_files_matrix::preview::load(
+        &axross_files_matrix::preview::Where::Local(path),
+        "status",
+        100,
+        false,
+    );
+    let shown = format!("{:?}", p.content);
+    assert!(!shown.contains("Name:"), "the inspector: {shown}");
+    // and /proc itself, by its own path, is read as before
+    let own =
+        axross_files_matrix::preview::read_regular(std::path::Path::new("/proc/self/status"), 4096)
+            .unwrap();
+    assert!(String::from_utf8_lossy(&own).contains("Name:"));
+}

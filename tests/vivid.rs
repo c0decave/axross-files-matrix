@@ -96,3 +96,34 @@ fn reduce_motion_overrides_vivid_motion() {
     assert!(h.state_mut().vivid());
     assert!(h.state_mut().camera.vivid);
 }
+
+/// While it is on, the bar says so (it outlasts a restart: whoever sits at
+/// the machine next sees it), and a click there turns it off.
+#[test]
+fn the_bar_shows_vivid_motion_and_turns_it_off() {
+    let s = Scratch::new("vivid-badge");
+    let mut h = window(&s);
+    h.run_steps(3);
+    assert!(
+        h.query_all_by_label_contains("VIVID").next().is_none(),
+        "no badge while it is off"
+    );
+    h.state_mut().ask_vivid(true);
+    h.state_mut().answer_vivid(true);
+    assert!(h.state_mut().vivid());
+    h.run_steps(3);
+    assert!(
+        h.query_all_by_label_contains("VIVID").next().is_some(),
+        "the bar shows it"
+    );
+    // (Reduce motion over it: not vivid, no badge)
+    h.state_mut().settings.reduce_motion = true;
+    h.run_steps(3);
+    assert!(h.query_all_by_label_contains("VIVID").next().is_none());
+    h.state_mut().settings.reduce_motion = false;
+    h.run_steps(3);
+    h.get_by_label_contains("VIVID").click();
+    h.run_steps(3);
+    assert!(!h.state_mut().vivid(), "a click turns it off");
+    assert!(h.query_all_by_label_contains("VIVID").next().is_none());
+}

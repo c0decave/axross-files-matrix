@@ -25,8 +25,9 @@ with real file access. Written in Rust (wgpu and egui), a companion of
   disk to the islands that live on it
 - **Huge trees** - the walk streams in the background and the city grows
   while you watch; far districts are single blocks that open as you come
-  near (unread folders are read then); the last walk is cached, so the city
-  stands at once on the next start
+  near (unread folders are read then), 1024 levels deep (folders below are
+  shown, not entered); the last walk is cached, so the city stands at once
+  on the next start
 - **Fly** - free flight with WASD and the mouse, or orbit and map; flights
   that keep above the roofs; teleport to islands, districts, saved spots
   (1-9) and search hits
@@ -44,7 +45,8 @@ with real file access. Written in Rust (wgpu and egui), a companion of
   the source by its speed on the screen, and the picture as shown is
   measured on the GPU and veiled where it would still flash more than
   three times a second, as in
-  [axross-amp](https://github.com/c0decave/axross-amp). The tests hold
+  [axross-amp](https://github.com/c0decave/axross-amp) - the viewer's
+  panel with it, drawn into the city's picture. The tests hold
   the picture as shown to an independent meter at 60, 120 and 240 frames
   a second in three window sizes ([Photosensitivity](docs/FLASH_SAFETY.md):
   exactly what is measured and what is not claimed)
@@ -477,10 +479,14 @@ million-entry and 64 KB names, a PNG whose profile inflates to 400 MB)
 and a fuzzer hold every reader to these budgets in the tests - on Linux,
 macOS and Windows - and the window draws the hostile archives with the
 GPU in a test. A file the access view says you may not read is not
-shown. A new file is shown at most twice a second and fades in: opening
-pictures one after another as fast as the keys go is no flashing picture
-(a test holds the whole window's picture, the panel included, to the
-flash meter). Anonymous mode turns it off (switching it on closes an
+shown. A new file is shown at most twice a second and fades in, and a
+scroll or a page by the keys at most twice a second, cross-faded: opening
+pictures one after another as fast as the keys go, or holding an arrow
+key on a file of stripes, is no flashing picture. The panel is drawn
+into the city's picture, so the flash guard measures and calms it as it
+does the city (tests hold the whole window's picture to the flash meter
+with held keys on text, Markdown, hex, PDF pages and tables, and the
+wheel). Anonymous mode turns it off (switching it on closes an
 open viewer); the demo's files show made-up content (its viewer says
 the file's size in the town and the made-up content's).
 
@@ -511,7 +517,14 @@ itself until a key or a click takes over; *Tour* in Sources starts it
 again. Search, the inspector, previews (of made-up content) and the
 Teleport menu work as anywhere; Open says it is a demo file. A *DEMO*
 badge stands in the bar. `--demo-scale F` makes the town F times as big.
-The same seed makes the same town.
+The same seed makes the same town. The demo runs on settings of its own,
+in memory and never written: the folders added in Sources, the saved
+spots, the server's command and the types opened without asking are
+neither shown nor read, axross of this machine is not run, the GPU's
+model is not named, and the settings file is left as it was (a spot
+saved in the demo is the demo's; *Start the demo* takes no folder out of
+Sources). Of the user's settings only Reduce motion carries over;
+Vivid motion is off in it (`tests/demo_private.rs`).
 
 ### Anonymous mode
 
@@ -558,8 +571,9 @@ notch by notch. It may flash on fast motion at high refresh rates, so it
 is turned on only after a photosensitivity warning is confirmed; the
 flash guard stays active and dims real flashes, but vivid motion is
 outside the measured guarantee ([docs/FLASH_SAFETY.md](docs/FLASH_SAFETY.md)).
-Reduce motion overrides it; anonymous mode and the demo leave it as it
-is. A file that cannot be read is set aside, not fatal. The walk
+Reduce motion overrides it; anonymous mode leaves it as it is (the demo
+has settings of its own: off there). While it is on, a *VIVID* badge
+stands in the bar - a click on it turns it off. A file that cannot be read is set aside, not fatal. The walk
 cache lives in the cache folder (`~/.cache/axross-files-matrix/`), a
 folder and files only you can read.
 

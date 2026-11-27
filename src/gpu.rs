@@ -192,7 +192,7 @@ fn adapter_lines(backends: wgpu::Backends) -> Vec<String> {
 
 /// `--adapters`: every adapter wgpu finds, API by API, and the one this
 /// program would draw with - to paste into a bug report.
-pub fn adapters_report() -> String {
+pub fn adapters_report(pref: Preference) -> String {
     let mut s = String::new();
     for (name, b) in [
         ("Vulkan", wgpu::Backends::VULKAN),
@@ -214,22 +214,21 @@ pub fn adapters_report() -> String {
     let all = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
     let name = std::env::var("WGPU_ADAPTER_NAME").ok();
     let power = std::env::var("WGPU_POWER_PREF").ok();
-    match choose(
-        &all,
-        None,
-        Preference::Auto,
-        name.as_deref(),
-        power.as_deref(),
-    ) {
-        Ok(a) => s.push_str(&format!("chosen: {}\n", describe(&a.get_info()))),
-        Err(e) => s.push_str(&format!("chosen: none - {}\n", no_adapter(&e))),
+    // (as the window chooses: the saved preference)
+    let setting = pref.label().to_lowercase();
+    match choose(&all, None, pref, name.as_deref(), power.as_deref()) {
+        Ok(a) => s.push_str(&format!(
+            "chosen ({setting}): {}\n",
+            chosen_line(&a.get_info())
+        )),
+        Err(e) => s.push_str(&format!("chosen ({setting}): none - {}\n", no_adapter(&e))),
     }
     if let Some(Some(note)) = crate::offload::NOTE.get() {
         s.push_str(&format!("two GPUs: {note}\n"));
     }
     if let Some(hint) = better_backend(
         &all.iter().map(|a| a.get_info()).collect::<Vec<_>>(),
-        &choose(&all, None, Preference::Auto, None, None)
+        &choose(&all, None, pref, name.as_deref(), power.as_deref())
             .map(|a| a.get_info())
             .ok(),
     ) {
@@ -238,12 +237,49 @@ pub fn adapters_report() -> String {
     s
 }
 
+/// The chosen adapter's line of `--adapters`: a software renderer said so.
+pub fn chosen_line(info: &wgpu::AdapterInfo) -> String {
+    if is_software(&info.name, info.device_type) {
+        format!(
+            "{} (a software renderer: drawn by the processor)",
+            describe(info)
+        )
+    } else {
+        describe(info)
+    }
+}
+
+/// Whether WGPU_BACKEND is set but says nothing (to wgpu: no API at all).
+pub fn empty_backend(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|v| v.to_string_lossy().trim().is_empty())
+}
+
+/// The window's start failing, said as [`no_adapter`] says it - the API
+/// asked for in WGPU_BACKEND, what there is - when it is the graphics'
+/// (no surface, no adapter, no device); as eframe says it otherwise.
+pub fn window_error(err: &eframe::Error) -> String {
+    match err {
+        eframe::Error::Wgpu(e) => no_adapter(&e.to_string()),
+        e => e.to_string(),
+    }
+}
+
 /// A word when the adapter drawn with is OpenGL while the same device has
 /// a Vulkan, Metal or DirectX 12 one (left unused), or when OpenGL is all
-/// there is on a system that would have Vulkan with its driver.
+/// there is on a system that would have Vulkan with its driver. In
+/// anonymous mode the device is named by its API alone.
 pub fn better_backend(
     all: &[wgpu::AdapterInfo],
     used: &Option<wgpu::AdapterInfo>,
+) -> Option<String> {
+    better_backend_as(all, used, crate::anon::on())
+}
+
+/// [`better_backend`], the device named (`anonymous`: not).
+fn better_backend_as(
+    all: &[wgpu::AdapterInfo],
+    used: &Option<wgpu::AdapterInfo>,
+    anonymous: bool,
 ) -> Option<String> {
     let used = used.as_ref()?;
     if used.backend != wgpu::Backend::Gl || is_software(&used.name, used.device_type) {
@@ -257,9 +293,13 @@ pub fn better_backend(
     });
     Some(match modern {
         Some(m) => format!(
-            "Drawn with OpenGL although {:?} is there ({}): unset WGPU_BACKEND, or set it to {}",
+            "Drawn with OpenGL although {:?} is there{}: unset WGPU_BACKEND, or set it to {}",
             m.backend,
-            m.name,
+            if anonymous {
+                String::new()
+            } else {
+                format!(" ({})", m.name)
+            },
             format!("{:?}", m.backend).to_lowercase()
         ),
         None => "Drawn with OpenGL: no Vulkan driver was found - installing it (Mesa: \
@@ -268,12 +308,15 @@ pub fn better_backend(
     })
 }
 
-static HINT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+/// The hint, as it is and as anonymous mode shows it.
+static HINT: std::sync::OnceLock<Option<(String, String)>> = std::sync::OnceLock::new();
 
 /// What the help window says about the API the window draws with (a
-/// better one there, or to be had with its driver), if anything.
+/// better one there, or to be had with its driver), if anything - in
+/// anonymous mode without the device's model.
 pub fn backend_hint() -> Option<&'static str> {
-    HINT.get().and_then(|h| h.as_deref())
+    let (named, anonymous) = HINT.get()?.as_ref()?;
+    Some(if crate::anon::on() { anonymous } else { named })
 }
 
 /// eframe's wgpu setup with this preference.
@@ -286,7 +329,9 @@ pub fn configuration(pref: Preference) -> egui_wgpu::WgpuConfiguration {
         // (for the help window: a better API that was not used)
         let infos: Vec<wgpu::AdapterInfo> = adapters.iter().map(|a| a.get_info()).collect();
         let used = chosen.as_ref().ok().map(|a| a.get_info());
-        let _ = HINT.set(better_backend(&infos, &used));
+        let _ = HINT.set(
+            better_backend_as(&infos, &used, false).zip(better_backend_as(&infos, &used, true)),
+        );
         chosen
     }));
     egui_wgpu::WgpuConfiguration {
@@ -304,6 +349,39 @@ pub fn describe(info: &wgpu::AdapterInfo) -> String {
 mod tests {
     use super::*;
     use wgpu::DeviceType as D;
+
+    /// The window's start failing on its graphics is said as no adapter
+    /// is (what there is, the API asked for), not as wgpu's error.
+    #[test]
+    fn a_window_that_cannot_start_says_why_in_words() {
+        let e = eframe::Error::Wgpu(egui_wgpu::WgpuError::NoSurfaceFormatsAvailable);
+        let said = window_error(&e);
+        assert!(said.contains("Available:"), "{said}");
+        assert!(!said.starts_with("Wgpu("), "{said}");
+        assert!(empty_backend(Some(std::ffi::OsStr::new(""))));
+        assert!(empty_backend(Some(std::ffi::OsStr::new("  "))));
+        assert!(!empty_backend(Some(std::ffi::OsStr::new("gl"))));
+        assert!(!empty_backend(None));
+    }
+
+    #[test]
+    fn a_software_renderer_is_said_and_a_model_hidden_when_asked() {
+        let mut soft = wgpu::AdapterInfo::new(D::Cpu, wgpu::Backend::Vulkan);
+        soft.name = "llvmpipe (LLVM 19.1.7, 256 bits)".into();
+        assert!(chosen_line(&soft).contains("software renderer"));
+        let mut hw = wgpu::AdapterInfo::new(D::DiscreteGpu, wgpu::Backend::Vulkan);
+        hw.name = "Radeon".into();
+        assert!(!chosen_line(&hw).contains("software"));
+        let mut gl = wgpu::AdapterInfo::new(D::IntegratedGpu, wgpu::Backend::Gl);
+        gl.name = "Mesa Intel".into();
+        let hint = better_backend_as(&[gl.clone(), hw.clone()], &Some(gl.clone()), true).unwrap();
+        assert!(
+            !hint.contains("Radeon") && hint.contains("Vulkan"),
+            "{hint}"
+        );
+        let hint = better_backend_as(&[gl.clone(), hw], &Some(gl), false).unwrap();
+        assert!(hint.contains("Radeon"), "{hint}");
+    }
 
     #[test]
     fn a_dedicated_gpu_first_a_software_one_last() {

@@ -44,6 +44,10 @@ pub struct Globals {
     /// xyz: the eye's velocity (m/s), w: how fast the view turns (rad/s):
     /// the city's shader calms what streams across the picture by it.
     pub flow: [f32; 4],
+    /// What egui draws over the city ([`Overlay`]): x 1 when it is laid
+    /// over the picture, y how far its cross-fade from the last is (1: the
+    /// new only). Set by the renderer.
+    pub overlay: [f32; 4],
 }
 
 /// How much higher the far city is drawn, at most.
@@ -149,6 +153,33 @@ impl Raise {
     }
 }
 
+/// What egui draws over the city - the names, the viewer's panel and its
+/// line - tessellated by the window and drawn here into a picture of its
+/// own, laid over the scene before the flash guard measures it: the guard
+/// sees, and calms, the whole picture over the city (a file's stripes
+/// scrolled in the viewer as much as a tower's lights), not the scene
+/// alone.
+pub struct Overlay {
+    pub prims: Vec<egui::ClippedPrimitive>,
+    /// The textures they use, lent by egui's renderer (the font atlas, a
+    /// picture): its id, the texture, how it is sampled.
+    pub textures: Vec<(egui::TextureId, wgpu::Texture, egui::TextureOptions)>,
+    pub pixels_per_point: f32,
+    /// Nothing drawn this frame: the last overlay stays (a texture egui
+    /// had not made yet - egui draws the shapes itself for that frame).
+    pub keep: bool,
+    /// A cross-fade from what was shown begins now (the viewer's content
+    /// jumped: a page, a scroll by the keys).
+    pub fade_start: bool,
+    /// How far the cross-fade is (1: the new content only).
+    pub fade: f32,
+}
+
+/// Where the window leaves a frame's [`Overlay`] for the paint callback
+/// (filled after the frame's callback was added: the panel is drawn after
+/// the city).
+pub type OverlaySlot = Arc<Mutex<Option<Overlay>>>;
+
 /// What one frame draws (shared with the paint callback).
 pub struct FrameData {
     pub globals: Globals,
@@ -173,6 +204,9 @@ pub struct FrameData {
     pub bloom: bool,
     /// The sky and its rain (false: skipped - the benchmark's `--no-sky`).
     pub sky: bool,
+    /// What egui draws over the city this frame (empty: nothing laid
+    /// over - the benchmark, a window without one).
+    pub overlay: OverlaySlot,
 }
 
 /// What the renderer tells the window (the flash guard's state, the GPU).
@@ -229,6 +263,10 @@ struct Targets {
     current: usize,
     luma: wgpu::Texture,
     luma_view: wgpu::TextureView,
+    /// What egui draws over the city ([`Overlay`]), and what it was when a
+    /// cross-fade began (the full size, premultiplied, sRGB-encoded).
+    overlay: [wgpu::Texture; 2],
+    overlay_view: [wgpu::TextureView; 2],
     bright_bg: wgpu::BindGroup,
     down_bg: Vec<wgpu::BindGroup>,
     up_bg: Vec<wgpu::BindGroup>,
@@ -271,6 +309,12 @@ pub struct Renderer {
     pending_dt: f32,
     pending_moving: bool,
     linear_target: bool,
+    /// egui's renderer of its own for the [`Overlay`] (made at the first),
+    /// and the textures lent to it: egui's id, the texture, its id here.
+    overlay_egui: Option<egui_wgpu::Renderer>,
+    overlay_textures: Vec<(egui::TextureId, wgpu::Texture, egui::TextureId)>,
+    /// Whether the last frame laid an overlay over the picture.
+    overlay_on: bool,
     pub stats: Arc<Mutex<Stats>>,
 }
 
@@ -323,6 +367,27 @@ pub fn msaa_supported(adapter: &wgpu::Adapter) -> bool {
             .flags
             .sample_count_supported(4)
     })
+}
+
+/// A sampler as egui's renderer makes one for `o`.
+fn sampler_for(o: egui::TextureOptions) -> wgpu::SamplerDescriptor<'static> {
+    let filter = |f| match f {
+        egui::TextureFilter::Nearest => wgpu::FilterMode::Nearest,
+        egui::TextureFilter::Linear => wgpu::FilterMode::Linear,
+    };
+    let address = match o.wrap_mode {
+        egui::TextureWrapMode::ClampToEdge => wgpu::AddressMode::ClampToEdge,
+        egui::TextureWrapMode::Repeat => wgpu::AddressMode::Repeat,
+        egui::TextureWrapMode::MirroredRepeat => wgpu::AddressMode::MirrorRepeat,
+    };
+    wgpu::SamplerDescriptor {
+        label: Some("afm overlay sampler"),
+        mag_filter: filter(o.magnification),
+        min_filter: filter(o.minification),
+        address_mode_u: address,
+        address_mode_v: address,
+        ..Default::default()
+    }
 }
 
 /// The veil's texture: a cell a texel.
@@ -408,6 +473,8 @@ impl Renderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::NonFiltering),
                     count: None,
                 },
+                tex_entry(5),
+                tex_entry(6),
             ],
         });
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
@@ -758,11 +825,25 @@ impl Renderer {
             pending_dt: 0.0,
             pending_moving: false,
             linear_target: target.is_srgb(),
+            overlay_egui: None,
+            overlay_textures: Vec::new(),
+            overlay_on: false,
             stats: Arc::new(Mutex::new(Stats::default())),
         }
     }
 
+    /// A pass's textures (the overlay's two always last: the dummy where
+    /// the pass does not read them).
     fn group(&self, device: &wgpu::Device, views: [&wgpu::TextureView; 4]) -> wgpu::BindGroup {
+        self.group_over(device, views, [&self.dummy, &self.dummy])
+    }
+
+    fn group_over(
+        &self,
+        device: &wgpu::Device,
+        views: [&wgpu::TextureView; 4],
+        over: [&wgpu::TextureView; 2],
+    ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("afm post textures"),
             layout: &self.tex_layout,
@@ -786,6 +867,14 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(over[0]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(over[1]),
                 },
             ],
         })
@@ -881,6 +970,17 @@ impl Renderer {
             wgpu::TextureUsages::COPY_SRC,
         );
         let scene = view(&scene_t);
+        let overlay = [0, 1].map(|_| {
+            texture(
+                device,
+                "afm overlay",
+                size,
+                FINAL,
+                wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+            )
+        });
+        let overlay_view = [view(&overlay[0]), view(&overlay[1])];
+        let ov = [&overlay_view[0], &overlay_view[1]];
         let d = &self.dummy;
         let bright_bg = self.group(device, [&scene, d, d, d]);
         let down_bg = (0..BLOOM_LEVELS - 1)
@@ -890,18 +990,34 @@ impl Renderer {
             .map(|i| self.group(device, [&bloom[i], d, d, d]))
             .collect();
         let final_bg = [
-            self.group(device, [&scene, &bloom[0], &history[0], &self.veil_view]),
-            self.group(device, [&scene, &bloom[0], &history[1], &self.veil_view]),
+            self.group_over(
+                device,
+                [&scene, &bloom[0], &history[0], &self.veil_view],
+                ov,
+            ),
+            self.group_over(
+                device,
+                [&scene, &bloom[0], &history[1], &self.veil_view],
+                ov,
+            ),
         ];
         let history_bg = [
-            self.group(device, [&scene, &bloom[0], &history[0], &self.veil_view]),
-            self.group(device, [&scene, &bloom[0], &history[1], &self.veil_view]),
+            self.group_over(
+                device,
+                [&scene, &bloom[0], &history[0], &self.veil_view],
+                ov,
+            ),
+            self.group_over(
+                device,
+                [&scene, &bloom[0], &history[1], &self.veil_view],
+                ov,
+            ),
         ];
         // (the raw picture: the scene and its bloom, before the veil - with
         // the motion's blend of the slow average, as the final pass makes it)
         let luma_bg = [
-            self.group(device, [&scene, &bloom[0], &history[0], d]),
-            self.group(device, [&scene, &bloom[0], &history[1], d]),
+            self.group_over(device, [&scene, &bloom[0], &history[0], d], ov),
+            self.group_over(device, [&scene, &bloom[0], &history[1], d], ov),
         ];
         self.targets = Some(Targets {
             size,
@@ -914,6 +1030,8 @@ impl Renderer {
             current: 0,
             luma_view: view(&luma),
             luma,
+            overlay,
+            overlay_view,
             bright_bg,
             down_bg,
             up_bg,
@@ -940,12 +1058,27 @@ impl Renderer {
                     let grid = st.grid;
                     let (gw, gh) = (grid.w, grid.h);
                     let (mut lum, mut red) = (vec![0f32; gw * gh], vec![0f32; gw * gh]);
+                    let (mut top, mut bottom, mut cover) = (
+                        vec![0f32; gw * gh],
+                        vec![0f32; gw * gh],
+                        vec![0f32; gw * gh],
+                    );
                     if let Ok(data) = st.buffer.get_mapped_range(..) {
                         for y in 0..gh {
                             for x in 0..gw {
                                 let o = y * LUMA_ROW as usize + x * 4;
                                 lum[y * gw + x] = data[o] as f32 / 255.0;
                                 red[y * gw + x] = data[o + 1] as f32 / 255.0 * 320.0;
+                                // (the top half; the bottom one: twice the
+                                // mean less it - the city's: the mean)
+                                let (m, t) = (data[o], data[o + 2]);
+                                top[y * gw + x] = t as f32 / 255.0;
+                                bottom[y * gw + x] = if t == m {
+                                    m as f32 / 255.0
+                                } else {
+                                    ((2.0 * m as f32 - t as f32) / 255.0).clamp(0.0, 1.0)
+                                };
+                                cover[y * gw + x] = data[o + 3] as f32 / 255.0;
                             }
                         }
                     }
@@ -958,7 +1091,12 @@ impl Renderer {
                     }
                     let dt = st.dt;
                     self.guard.moving = st.moving;
-                    self.guard.update(&lum, &red, dt);
+                    let over = crate::flash::Over {
+                        top: &top,
+                        bottom: &bottom,
+                        cover: &cover,
+                    };
+                    self.guard.update_over(&lum, &red, Some(over), dt);
                     let bytes = self.guard.veil_bytes();
                     queue.write_texture(
                         wgpu::TexelCopyTextureInfo {
@@ -1024,6 +1162,17 @@ impl Renderer {
             // (after a cut the ground is the new view at once: a veil
             // never shows the place left, nor black for long)
             g.params[3] = 1.0;
+        }
+        // what egui draws over the city, into its own picture (laid over
+        // the scene by the passes after: measured, averaged, veiled)
+        let overlay = f.overlay.lock().ok().and_then(|mut o| o.take());
+        g.overlay = [0.0, 1.0, 0.0, 0.0];
+        if let Some(o) = overlay {
+            g.overlay = [1.0, o.fade.clamp(0.0, 1.0), 0.0, 0.0];
+            self.draw_overlay(device, queue, encoder, o, size);
+            self.overlay_on = true;
+        } else {
+            self.overlay_on = false;
         }
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
         if f.version != self.version {
@@ -1229,6 +1378,105 @@ impl Renderer {
 }
 
 impl Renderer {
+    /// Draws a frame's [`Overlay`] into its picture, with egui's renderer
+    /// of its own (the textures lent by egui's: bound again only when they
+    /// change).
+    fn draw_overlay(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        o: Overlay,
+        size: (u32, u32),
+    ) {
+        let Some(t) = self.targets.as_ref() else {
+            return;
+        };
+        if o.fade_start {
+            // (what was shown is what the new content fades in over)
+            encoder.copy_texture_to_texture(
+                t.overlay[0].as_image_copy(),
+                t.overlay[1].as_image_copy(),
+                t.overlay[0].size(),
+            );
+        }
+        if o.keep {
+            return;
+        }
+        let r = self.overlay_egui.get_or_insert_with(|| {
+            egui_wgpu::Renderer::new(device, FINAL, egui_wgpu::RendererOptions::default())
+        });
+        // the textures: egui's ids to the ones here (a texture egui made
+        // anew - another atlas, another picture - bound anew; one no
+        // longer lent, freed)
+        let mut map = Vec::with_capacity(o.textures.len());
+        for (id, tex, opts) in &o.textures {
+            let tv = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let desc = sampler_for(*opts);
+            let ours = match self.overlay_textures.iter_mut().find(|e| e.0 == *id) {
+                Some(e) if e.1 == *tex => e.2,
+                Some(e) => {
+                    r.update_egui_texture_from_wgpu_texture_with_sampler_options(
+                        device, &tv, desc, e.2,
+                    );
+                    e.1 = tex.clone();
+                    e.2
+                }
+                None => {
+                    let ours = r.register_native_texture_with_sampler_options(device, &tv, desc);
+                    self.overlay_textures.push((*id, tex.clone(), ours));
+                    ours
+                }
+            };
+            map.push((*id, ours));
+        }
+        self.overlay_textures.retain(|e| {
+            let used = o.textures.iter().any(|(id, _, _)| *id == e.0);
+            if !used {
+                r.free_texture(&e.2);
+            }
+            used
+        });
+        let mut prims = o.prims;
+        for p in &mut prims {
+            if let egui::epaint::Primitive::Mesh(m) = &mut p.primitive {
+                match map.iter().find(|(id, _)| *id == m.texture_id) {
+                    Some((_, ours)) => m.texture_id = *ours,
+                    // (a texture not lent: not drawn)
+                    None => {
+                        m.indices.clear();
+                        m.vertices.clear();
+                    }
+                }
+            }
+        }
+        prims.retain(|p| matches!(p.primitive, egui::epaint::Primitive::Mesh(_)));
+        let screen = ScreenDescriptor {
+            size_in_pixels: [size.0.max(1), size.1.max(1)],
+            pixels_per_point: o.pixels_per_point,
+        };
+        let _ = r.update_buffers(device, queue, encoder, &prims, &screen);
+        let mut pass = encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("afm overlay"),
+                color_attachments: &[color(
+                    &t.overlay_view[0],
+                    wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                )],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            })
+            .forget_lifetime();
+        r.render(&mut pass, &prims, &screen);
+    }
+
+    /// Whether the last frame laid egui's drawing over the picture.
+    pub fn overlay_on(&self) -> bool {
+        self.overlay_on
+    }
+
     /// The draw calls a frame issues: the sky, the sea, the boxes (one
     /// instanced call for every opaque box, one for the glowing ones), the
     /// bloom chain, the picture, its average, the guard's grid, the copy

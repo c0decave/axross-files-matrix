@@ -1,7 +1,9 @@
 //! The last walk of each island, kept under the cache folder
 //! (`$XDG_CACHE_HOME/axross-files-matrix/walks/`, macOS `~/Library/Caches`,
 //! Windows `%LOCALAPPDATA%`) so that the city stands at once on the next
-//! start while the new walk runs.
+//! start while the new walk runs. Where the system names no such folder,
+//! nothing is cached (never in the temporary folder: every user may write
+//! there).
 //!
 //! A file: `AFMWALK3`, a JSON header's length and the header (what was
 //! walked, when, how many nodes), the nodes (parent, kind, listing, size,
@@ -37,12 +39,49 @@ pub struct Header {
     pub nodes: usize,
 }
 
-/// The cache folder.
-pub fn dir() -> PathBuf {
-    dirs::cache_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("axross-files-matrix")
-        .join("walks")
+/// The cache folder; None where the system names no cache folder of the
+/// user's own (no city is cached then).
+pub fn dir() -> Option<PathBuf> {
+    dir_in(dirs::cache_dir())
+}
+
+/// The cache folder under `base` - never one of the temporary folder's: a
+/// folder every user may write to, where another one could have made
+/// `axross-files-matrix` first and put cities of their own in it.
+fn dir_in(base: Option<PathBuf>) -> Option<PathBuf> {
+    Some(base?.join("axross-files-matrix").join("walks"))
+}
+
+/// Whether what `meta` describes is the user's own and no one else may
+/// write to it (a cache folder or file another user could have filled is
+/// not read).
+#[cfg(unix)]
+pub(crate) fn own(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid only reads the process's id
+    meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o022 == 0
+}
+#[cfg(not(unix))]
+pub(crate) fn own(_: &std::fs::Metadata) -> bool {
+    true
+}
+
+/// A folder of the user's own under the temporary folder, for where the
+/// system names no folder of theirs (no home): `NAME-UID` - never the
+/// shared `NAME`, which any user could have made first. What is read from
+/// it is still checked to be the user's ([`own`]).
+pub fn private_temp(name: &str) -> PathBuf {
+    #[cfg(unix)]
+    {
+        // SAFETY: geteuid only reads the process's id
+        let uid = unsafe { libc::geteuid() };
+        std::env::temp_dir().join(format!("{name}-{uid}"))
+    }
+    #[cfg(not(unix))]
+    {
+        // (a user's own temporary folder there)
+        std::env::temp_dir().join(name)
+    }
 }
 
 /// A stable key for a source's description (its file's name).
@@ -182,7 +221,13 @@ pub fn decode(bytes: &[u8]) -> Option<(Header, Tree)> {
         if len > MAX_NAME {
             return None;
         }
-        let name = os_from_bytes(r.bytes(len)?);
+        let raw = r.bytes(len)?;
+        // (a name no walk gives - empty, "." or "..", a separator or a NUL
+        // in it - would make a path outside the island: not this file)
+        if i > 0 && !plain_name(raw) {
+            return None;
+        }
+        let name = os_from_bytes(raw);
         if i == 0 {
             if parent != 0 || kind != Kind::Dir {
                 return None;
@@ -194,7 +239,9 @@ pub fn decode(bytes: &[u8]) -> Option<(Header, Tree)> {
             if parent as usize >= i {
                 return None;
             }
-            t.push_with(
+            // (the folders' totals once, at the end: not each node its
+            // whole chain - a chain 60 000 deep took seconds)
+            t.push_alone(
                 Entry {
                     parent,
                     name: name.into_boxed_os_str(),
@@ -214,10 +261,18 @@ pub fn decode(bytes: &[u8]) -> Option<(Header, Tree)> {
         return None;
     }
     let mut tree = tree?;
+    tree.recount();
     for (id, l) in listings {
         tree.set_listing(id, l);
     }
     Some((header, tree))
+}
+
+/// Whether `name` is one entry's own name: not empty, not "." or "..",
+/// with no separator and no NUL in it.
+fn plain_name(name: &[u8]) -> bool {
+    let sep = |b: &u8| *b == b'/' || *b == 0 || (cfg!(windows) && *b == b'\\');
+    !name.is_empty() && name != b"." && name != b".." && !name.iter().any(sep)
 }
 
 /// The folder, made if need be and kept private (0700).
@@ -229,8 +284,20 @@ pub fn make_private_dir(dir: &Path) -> std::io::Result<()> {
             .recursive(true)
             .mode(0o700)
             .create(dir)?;
-        // (one made before, by an older version or a looser umask)
-        let mode = std::fs::metadata(dir)?.permissions().mode() & 0o777;
+        // (one made before, by an older version or a looser umask - but
+        // never one of another user's: nothing is written into it)
+        let meta = std::fs::metadata(dir)?;
+        {
+            use std::os::unix::fs::MetadataExt;
+            // SAFETY: geteuid only reads the process's id
+            if meta.uid() != unsafe { libc::geteuid() } {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "the folder belongs to another user",
+                ));
+            }
+        }
+        let mode = meta.permissions().mode() & 0o777;
         if mode != 0o700 {
             std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
         }
@@ -273,7 +340,15 @@ pub fn save(dir: &Path, source: &str, bytes: &[u8]) -> std::io::Result<()> {
 /// (or is another source's: a key collision).
 pub fn load(dir: &Path, source: &str) -> Option<(Header, Tree)> {
     let path = path_for(dir, source);
-    let meta = std::fs::metadata(&path).ok()?;
+    // (the folder and the file the user's own, written by no one else;
+    // the file no link)
+    if !own(&std::fs::metadata(dir).ok()?) {
+        return None;
+    }
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if !meta.is_file() || !own(&meta) {
+        return None;
+    }
     // (no more than the most nodes could take)
     if meta.len() > (MAX_NODES as u64) * (MAX_NAME as u64 / 8) {
         return None;
@@ -476,6 +551,127 @@ mod tests {
         let sum = digest(&SHA256, &body);
         body.extend_from_slice(sum.as_ref());
         assert!(decode(&body).is_none());
+    }
+
+    #[test]
+    fn names_no_walk_gives_are_refused() {
+        // (a well-formed file, encoded by the program itself, of a tree
+        // whose names would make paths outside the island)
+        for bad in [
+            &b"../../../etc/passwd"[..],
+            b"a/b",
+            b"..",
+            b".",
+            b"",
+            b"x\0y",
+        ] {
+            let mut t = Tree::new(OsStr::new("r"), 0);
+            t.push(Entry {
+                parent: 0,
+                name: os_from_bytes(bad).into_boxed_os_str(),
+                kind: Kind::File,
+                size: 1,
+                alloc: 1,
+                mtime: 0,
+            })
+            .unwrap();
+            assert!(
+                decode(&encode(&t, "local:/home/me", 1)).is_none(),
+                "{bad:?} taken"
+            );
+        }
+        // (odd names a walk does give are kept)
+        assert!(decode(&encode(&sample(), "s", 1)).is_some());
+    }
+
+    #[test]
+    fn a_cache_of_a_chain_60000_deep_is_read_at_once() {
+        // (each node pushed with its whole chain above: 8 s to read)
+        let mut t = Tree::new(OsStr::new("r"), 0);
+        let chain = (0..60_000u32)
+            .map(|i| Entry {
+                parent: i,
+                name: OsStr::new("dd").into(),
+                kind: Kind::Dir,
+                size: 0,
+                alloc: 0,
+                mtime: 0,
+            })
+            .chain(std::iter::once(Entry {
+                parent: 60_000,
+                name: OsStr::new("bottom.txt").into(),
+                kind: Kind::File,
+                size: 5,
+                alloc: 5,
+                mtime: 3,
+            }))
+            .collect();
+        assert!(t.apply(crate::tree::Batch {
+            first_id: 1,
+            entries: chain,
+            listings: vec![],
+            perms: vec![],
+        }));
+        let bytes = encode(&t, "local:/x", 1);
+        let start = std::time::Instant::now();
+        let (_, back) = decode(&bytes).expect("decodes");
+        let took = start.elapsed();
+        eprintln!("a chain of 60 000 read back in {took:?}");
+        assert_eq!(back.len(), 60_002);
+        assert_eq!(
+            (back.root().total, back.root().count, back.root().newest),
+            (5, 1, 3)
+        );
+        assert!(took < std::time::Duration::from_secs(1), "{took:?}");
+    }
+
+    #[test]
+    fn the_temporary_folder_is_never_the_cache() {
+        // (no cache folder of the user's: nothing cached - the temporary
+        // folder is everyone's, another user could have filled it first)
+        assert_eq!(dir_in(None), None);
+        let home = PathBuf::from("/home/me/.cache");
+        assert!(dir_in(Some(home.clone())).unwrap().starts_with(&home));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cache_another_user_could_write_is_not_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Scratch::new("cache-own");
+        let walks = dir.path().join("walks");
+        save(&walks, "local:/p", &encode(&sample(), "local:/p", 1)).unwrap();
+        assert!(load(&walks, "local:/p").is_some());
+        let chmod = |p: &Path, m: u32| {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap()
+        };
+        let file = path_for(&walks, "local:/p");
+        // a folder everyone may write to
+        chmod(&walks, 0o777);
+        assert!(load(&walks, "local:/p").is_none());
+        chmod(&walks, 0o700);
+        // a file everyone may write to
+        chmod(&file, 0o666);
+        assert!(load(&walks, "local:/p").is_none());
+        chmod(&file, 0o600);
+        assert!(load(&walks, "local:/p").is_some());
+        // a link in the file's place (to a good file elsewhere)
+        let elsewhere = dir.path().join("elsewhere.afmwalk");
+        std::fs::rename(&file, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &file).unwrap();
+        assert!(load(&walks, "local:/p").is_none());
+        std::fs::remove_file(&file).unwrap();
+        std::fs::rename(&elsewhere, &file).unwrap();
+        // another user's file (only root can make one, where that user
+        // exists: not in every sandbox)
+        use std::os::unix::ffi::OsStrExt;
+        let c = std::ffi::CString::new(file.as_os_str().as_bytes()).unwrap();
+        // SAFETY: a NUL-ended path
+        if unsafe { libc::chown(c.as_ptr(), 65534, 65534) } == 0 {
+            assert!(load(&walks, "local:/p").is_none());
+        } else {
+            eprintln!("no file of another user's can be made here: not checked");
+        }
     }
 
     #[cfg(unix)]

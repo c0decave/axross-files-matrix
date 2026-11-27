@@ -304,8 +304,8 @@ impl<'de, T: Deserialize<'de>, const N: usize> Deserialize<'de> for Bounded<T, N
 }
 
 /// A server string made safe to show: control characters, invisible and
-/// bidirectional formatting and a byte-order mark escaped (`\u{…}`), cut at
-/// `max` characters.
+/// bidirectional formatting and a byte-order mark escaped (`\u{…}`: see
+/// [`invisible`]), cut at `max` characters.
 pub fn shown(s: &str, max: usize) -> String {
     let mut out = String::with_capacity(s.len().min(max * 4));
     for (n, c) in s.chars().enumerate() {
@@ -313,9 +313,7 @@ pub fn shown(s: &str, max: usize) -> String {
             out.push('…');
             break;
         }
-        if c.is_control()
-            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
-        {
+        if invisible(c) {
             out.push_str(&format!("\\u{{{:x}}}", c as u32));
         } else {
             out.push(c);
@@ -327,11 +325,30 @@ pub fn shown(s: &str, max: usize) -> String {
 /// Whether a name can stand as it is (no control, invisible or
 /// bidirectional character, not blank).
 pub fn plain_name(s: &str) -> bool {
-    !s.trim().is_empty()
-        && !s.chars().any(|c| {
-            c.is_control()
-                || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
-        })
+    !s.trim().is_empty() && !s.chars().any(invisible)
+}
+
+/// A character that is not seen, or changes how its neighbours are seen:
+/// a control character, every format character (Unicode's Cf: bidi
+/// controls, zero widths, the soft hyphen, the Arabic letter mark, the
+/// Mongolian vowel separator, tags...), the line and paragraph separators,
+/// the variation selectors and the Hangul fillers (blank letters). Two
+/// names that differ by one look alike.
+pub fn invisible(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c as u32,
+            // Cf (Unicode 16)
+            0xad | 0x600..=0x605 | 0x61c | 0x6dd | 0x70f | 0x890..=0x891 | 0x8e2
+                | 0x180e | 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x2064
+                | 0x2066..=0x206f | 0xfeff | 0xfff9..=0xfffb | 0x110bd | 0x110cd
+                | 0x13430..=0x1343f | 0x1bca0..=0x1bca3 | 0x1d173..=0x1d17a | 0xe0001
+                | 0xe0020..=0xe007f
+                // line and paragraph separators, variation selectors
+                | 0x2028..=0x2029 | 0xfe00..=0xfe0f | 0xe0100..=0xe01ef
+                // blank letters: the Hangul fillers
+                | 0x115f..=0x1160 | 0x3164 | 0xffa0
+        )
 }
 
 #[cfg(test)]
@@ -400,5 +417,66 @@ mod tests {
         assert!(!plain_name("\u{feff}box"));
         assert!(!plain_name("a\u{200b}b"));
         assert!(plain_name("日本のサーバー 🚀"));
+    }
+
+    /// Every format character (Unicode's Cf) and the other invisible ones
+    /// (line and paragraph separators, variation selectors, tags, the
+    /// Mongolian vowel separator, the soft hyphen, the Arabic letter mark)
+    /// make two names look alike: none is plain, each is escaped when shown.
+    #[test]
+    fn no_invisible_character_passes() {
+        for c in [
+            '\u{ad}',
+            '\u{600}',
+            '\u{61c}',
+            '\u{6dd}',
+            '\u{70f}',
+            '\u{8e2}',
+            '\u{180e}',
+            '\u{200b}',
+            '\u{200e}',
+            '\u{2028}',
+            '\u{2029}',
+            '\u{202e}',
+            '\u{2061}',
+            '\u{2066}',
+            '\u{206f}',
+            '\u{fe00}',
+            '\u{fe0f}',
+            '\u{feff}',
+            '\u{fff9}',
+            '\u{110bd}',
+            '\u{13430}',
+            '\u{1bca0}',
+            '\u{1d173}',
+            '\u{e0001}',
+            '\u{e0041}',
+            '\u{e007f}',
+            '\u{e0100}',
+            '\u{3164}',
+            '\u{115f}',
+        ] {
+            let name = format!("box{c}one");
+            assert!(!plain_name(&name), "U+{:04X} passed as plain", c as u32);
+            assert_eq!(
+                shown(&name, 80),
+                format!("box\\u{{{:x}}}one", c as u32),
+                "U+{:04X} shown as it is",
+                c as u32
+            );
+        }
+        // (what is seen stays)
+        for ok in [
+            "café",
+            "naïve-ß",
+            "Ελλάδα",
+            "שלום",
+            "مرحبا",
+            "🚀🌍",
+            "a-b_c.d",
+        ] {
+            assert!(plain_name(ok), "{ok}");
+            assert_eq!(shown(ok, 80), ok);
+        }
     }
 }

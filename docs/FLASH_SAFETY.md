@@ -63,14 +63,37 @@ flash, and what is not claimed:
   colour and its light, to their own - nothing appears or vanishes at
   once; high up, a district must be a quarter past its threshold before
   it changes.
-- **The viewer shows still content.** Pictures, text, a PDF's pages,
-  tables: nothing in it moves (no video, no animated picture is played).
-  A new file is shown at most twice a second and fades in over 0.3 s, so
+- **The viewer is guarded as the city is.** What egui draws over the
+  city - the viewer's panel and its line, the names - is drawn by the
+  city's renderer into a picture of its own and laid over the scene
+  before the guard measures it (`src/app/overlay.rs`): the guard
+  measures, averages and veils the panel as it does the towers. Its
+  content holds still (no video, no animated picture is played). A new
+  file is shown at most twice a second and fades in over 0.3 s, so
   opening black and white pictures one after another as fast as the keys
-  go stays within the rule: a test does so ten times a second and holds
-  the whole window's picture - the panel included, which the guard does
-  not measure - to the meter (3 transitions in a second; 10 without the
-  limit).
+  go stays within the rule (a test does so ten times a second: 3
+  transitions in a second; 10 without the limit). A scroll or a page by
+  the keys or the buttons is shown at most every half second - a held
+  key's repeats add up - and cross-faded over 0.3 s: a pattern that
+  reverses with each jump (half the panel brightening while half darkens
+  counts as two transitions) reverses twice a second at most. Review 8 found
+  that a file of stripes (a line of blocks, an empty line) scrolled with
+  a held arrow key read 30 transitions a second: the panel was drawn
+  after the guard then, and every key repeat moved it a line.
+  `tests/viewer_flash.rs` holds held keys on stripes of text, Markdown, a
+  hex dump, PDF pages and SQLite tables, and the wheel, to the meter:
+  stripes with ArrowDown held at 30 and 20 presses a second read C 5 and
+  3, bands with Page Down at 30 and 15 C 2 and 4 (review 8: 30, 20, 22
+  and 11), Markdown C 5, the hex dump C 0, the wheel on the stripes C 1
+  (the guard veils it), the stripes at 240 frames a second C 1; PDF pages
+  and tables turned held or once each half second C 0 (their dense pages
+  fill a small part of the panel - a weak check). Each defence alone holds
+  the worst two too: the guard with every key's jump shown at once C 3
+  (veiled), the spacing and its cross-fade with the guard off C 4 and 2.
+  Prose scrolled with the wheel or Page Down is never veiled. The bars,
+  the inspector beside the city and the dialogs are not measured: they
+  show still text and buttons (the inspector's preview of the stripes
+  scrolled with the wheel reads C 0).
 - **Reduce motion** (Settings) stops the rain, the code on the towers and
   the warp, and slows the flights. The demo's tour flies at that slower
   pace too, without the warp.
@@ -84,6 +107,15 @@ As axross-amp's, at the output (`src/flash.rs`, `src/render/post.wgsl`):
   window, 640 x 420; from 2560 x 1600 on the cells grow): each cell's mean
   relative luminance over its pixels and saturated-red value (WCAG's
   definitions), read back two frames later.
+- Where egui's drawing covers most of a cell (the viewer's panel), its
+  top and bottom halves are measured too, and for the concurrent rule
+  below a cell counts as its two halves: lines of text 15 pixels apart
+  that reverse when scrolled a line leave a 16-pixel cell's mean nearly
+  where it was, but swing its halves (over the city the halves are the
+  cell's mean, and the guard counts as it always did). Such a cell is not
+  lined up with the view's motion either: the panel does not move with
+  the view, and its text scrolled while the camera still settles is no
+  motion to be explained away.
 - Each cell is followed with hysteresis: a transition is a swing of 0.1 or
   more whose darker end is below 0.8 (or 20 in the red value).
 - A *field* is a third of the picture each way (a 10° view when the city
@@ -146,21 +178,26 @@ at 60 in the two small ones. Every case is within the rule as shown
 | Shift+E held | 1280 x 800 | C 0 | C 0 | C 0 |
 | Shift+E held | 640 x 420 | C 0 | C 1 | C 1 |
 | Shift+E held | 683 x 700 | C 0 | C 0 | C 0 |
-| the wheel | 1280 x 800 | C 0 | C 0 | C 0 |
-| the wheel | 640 x 420 | C 0 | C 0 | C 0 |
-| the wheel | 683 x 700 | C 0 | C 0 | C 0 |
+| the wheel | 1280 x 800 | C 0 | C 0 | C 1 |
+| the wheel | 640 x 420 | C 0 | C 0 | C 3 |
+| the wheel | 683 x 700 | C 0 | C 0 | C 1 |
 | teleports | 1280 x 800 | C 1 | C 1 | C 1 |
-| teleports | 640 x 420 | C 1 | C 1 | C 1 |
+| teleports | 640 x 420 | C 1 | C 0 | C 1 |
 | teleports | 683 x 700 | C 1 | C 1 | C 1 |
-| the demo's tour | 1280 x 800 | C 1 | C 1 | C 1 |
-| the demo's tour | 640 x 420 | C 1 | - | - |
+| the demo's tour | 1280 x 800 | C 1 | C 1 | C 4 |
+| the demo's tour | 640 x 420 | C 1 | C 1 | - |
 | the demo's tour | 683 x 700 | C 1 | - | - |
 
 (C: the most field transitions in any second as shown; the rule allows
-six - every case reads one at most. Nothing was veiled in any of these
-runs: the calming keeps the picture within the rule, the guard stays out.
-Before the calming, review 7 read at 60 Hz: a boosted flight 31, Q held
-19 - 30 in the smallest window - the tour 12.)
+six - every case reads four at most (review 8's run, with the viewer's
+panel and the names drawn into the city's picture; the tour at 240 Hz
+read between one and five in earlier runs, the wheel at 240 Hz in the
+smallest window three). Nothing was veiled in any of these runs: the
+calming keeps the picture within the rule, the guard stays out. The
+tour's whole round (56 s, the machine's steps and the free flight too)
+at 120 Hz in the smallest window reads one. Before the calming, review 7
+read at 60 Hz: a boosted flight 31, Q held 19 - 30 in the smallest
+window - the tour 12.)
 
 The same scenes at 30 frames a second (with 20 000, 200 000 and, with
 `AFM_BIG=1`, 2 million files; also at 60 in the smallest window), the

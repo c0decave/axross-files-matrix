@@ -411,6 +411,28 @@ fn the_mouse_is_let_go_when_the_window_loses_focus() {
 
 #[cfg(unix)]
 #[test]
+fn a_folder_named_oddly_on_the_command_line_is_titled_escaped() {
+    // (its name with a newline and a right-to-left override: the island's
+    // title shows them as escapes, as the names in it)
+    let s = Scratch::new("odd-title");
+    let odd = s.0.join("evil\n\u{202e}txt.exe");
+    std::fs::create_dir_all(&odd).unwrap();
+    let mut opts = options(&s);
+    opts.paths = vec![odd];
+    opts.hardware = false;
+    let mut app = App::with_context(&egui::Context::default(), opts, None);
+    assert!(app.settle(Duration::from_secs(30)), "settled");
+    let i = app.islands.iter().position(|isl| isl.hw.is_none()).unwrap();
+    let title = &app.islands[i].title;
+    assert!(
+        !title.contains('\n') && !title.contains('\u{202e}'),
+        "{title:?}"
+    );
+    assert!(title.ends_with("evil\\n\\u{202e}txt.exe"), "{title:?}");
+}
+
+#[cfg(unix)]
+#[test]
 fn a_name_that_is_no_utf8_is_shown_escaped() {
     use std::os::unix::ffi::OsStrExt;
     let s = Scratch::new("bad-utf8");

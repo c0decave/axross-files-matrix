@@ -24,6 +24,7 @@ struct Globals {
     look: vec4<f32>,        // x: most a far roof is raised (0: never), y: how fast, z: the haze's height (m), w: most fog a box gets
     lens: vec4<f32>,        // x: 2 tan(fov / 2) (metres a pixel = distance * x / height), y: how fast the view moves (0 still .. 1 fast), z: the motion's blend, w: vivid motion (1)
     flow: vec4<f32>,        // xyz: the eye's velocity (m/s), w: how fast the view turns (rad/s)
+    overlay: vec4<f32>,     // (the post passes': egui's drawing over the city)
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;

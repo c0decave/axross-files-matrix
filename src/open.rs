@@ -166,7 +166,7 @@ pub fn system_via(opener: Option<&Path>, path: &Path) -> Option<Launch> {
             .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
         Some(Launch {
             program: windir.join("explorer.exe"),
-            args: vec![arg],
+            args: explorer_args(None, &arg),
             label: "the default program".into(),
         })
     }
@@ -212,11 +212,9 @@ pub fn file_manager_via(opener: Option<&Path>, path: &Path) -> Option<Launch> {
         let windir = std::env::var_os("WINDIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-        let mut select = OsString::from("/select,");
-        select.push(path.as_os_str());
         Some(Launch {
             program: windir.join("explorer.exe"),
-            args: vec![select],
+            args: explorer_args(Some("/select,"), path.as_os_str()),
             label: "the file manager".into(),
         })
     }
@@ -727,9 +725,37 @@ pub fn sniff_mismatch(family: Family, ext: &str, head: &[u8]) -> Option<String> 
         .take(64)
         .map(u8::to_ascii_lowercase)
         .collect();
+    // (what browsers take for a web page by its start - the WHATWG's
+    // sniffing list: a tag followed by a space or `>`, or a comment - and
+    // what the desktop's types do too: `<meta`)
+    let tag = |t: &[u8]| {
+        start.starts_with(t)
+            && start
+                .get(t.len())
+                .is_some_and(|c| matches!(c, b' ' | b'>' | b'\t' | b'\n' | b'\r' | b'\x0c'))
+    };
     let html = start.starts_with(b"<!doctype html")
-        || start.starts_with(b"<html")
-        || start.starts_with(b"<script")
+        || start.starts_with(b"<!--")
+        || [
+            &b"<html"[..],
+            b"<head",
+            b"<body",
+            b"<script",
+            b"<iframe",
+            b"<meta",
+            b"<title",
+            b"<style",
+            b"<table",
+            b"<font",
+            b"<div",
+            b"<h1",
+            b"<br",
+            b"<p",
+            b"<a",
+            b"<b",
+        ]
+        .iter()
+        .any(|t| tag(t))
         || start.starts_with(b"<svg") && family != Family::Text;
     // (a text that is a web page - XHTML too, or a Java Web Start file -
     // under a name the desktop opens by its content)
@@ -961,13 +987,42 @@ pub fn risk_of(path: &Path, untrusted: Option<&str>, trusted: &[String]) -> Opti
     })
 }
 
+/// explorer.exe's arguments for a path (after `switch`, as `/select,`):
+/// the path in double quotes - explorer splits a path that is not at a
+/// comma (`a,b.txt` would open `a`). A Windows path holds no `"`; the
+/// arguments are passed as they are (`raw_arg`).
+pub fn explorer_args(switch: Option<&str>, path: &std::ffi::OsStr) -> Vec<OsString> {
+    let mut a = OsString::from(switch.unwrap_or(""));
+    a.push("\"");
+    a.push(path);
+    a.push("\"");
+    vec![a]
+}
+
 /// Starts it; Err with what went wrong. A program that ends at once with a
 /// failure is said too: it is watched for a moment on a thread of its own,
 /// `done` hears the outcome.
 pub fn spawn(l: &Launch, done: impl FnOnce(Result<(), String>) + Send + 'static) {
     let mut cmd = Command::new(&l.program);
-    cmd.args(&l.args)
-        .stdin(Stdio::null())
+    #[cfg(windows)]
+    if l.program
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("explorer.exe"))
+    {
+        // (explorer reads its own command line: a comma ends a path not in
+        // quotes - the arguments are quoted already, see [`explorer_args`])
+        use std::os::windows::process::CommandExt;
+        for a in &l.args {
+            cmd.raw_arg(a);
+        }
+    } else {
+        cmd.args(&l.args);
+    }
+    #[cfg(not(windows))]
+    cmd.args(&l.args);
+    // (the program's own variables stay with it: the GPU it asked for)
+    crate::offload::for_the_user(&mut cmd);
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     #[cfg(windows)]
@@ -1005,6 +1060,21 @@ pub fn spawn(l: &Launch, done: impl FnOnce(Result<(), String>) + Send + 'static)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Windows: explorer is given the path in quotes - one with a comma
+    /// is not cut there (review 8).
+    #[test]
+    fn explorer_is_given_the_path_whole() {
+        let p = std::ffi::OsStr::new(r"C:\Users\me\a,b\x,y.txt");
+        assert_eq!(
+            explorer_args(Some("/select,"), p),
+            vec![OsString::from(r#"/select,"C:\Users\me\a,b\x,y.txt""#)]
+        );
+        assert_eq!(
+            explorer_args(None, p),
+            vec![OsString::from(r#""C:\Users\me\a,b\x,y.txt""#)]
+        );
+    }
 
     #[test]
     fn no_name_and_no_path_can_become_an_option() {
@@ -1267,6 +1337,17 @@ mod tests {
                 "web page",
             ),
             ("g2.jpg", &b"  <html><body>"[..], "web page"),
+            // (a page that starts otherwise: a comment, its head, its
+            // body, a meta tag)
+            ("g3.png", &b"<!-- x --><script>x()</script>"[..], "web page"),
+            ("g4.gif", &b"<head><script>x()</script>"[..], "web page"),
+            ("g5.webp", &b"<BODY onload=x()>"[..], "web page"),
+            (
+                "g6.png",
+                &b"<meta charset=utf-8><script>x()</script>"[..],
+                "web page",
+            ),
+            ("feed.xml", &b"<head>\n<script>x()</script>"[..], "web page"),
             ("m.jpg", &b"PK\x03\x04data"[..], "zip archive"),
             ("t.txt", &b"PK\x03\x04data"[..], "zip archive"),
             (
@@ -1286,6 +1367,9 @@ mod tests {
         }
         // and what does belong: a web page in a text file, a zip in a docx
         assert_eq!(risk_of(&file("page.md", b"<html>"), None, &[]), None);
+        // (a tag's name is whole: `<header`, `<pre`, `<bold` are no page)
+        assert_eq!(risk_of(&file("p.png", b"<pre>x"), None, &[]), None);
+        assert_eq!(risk_of(&file("x.xml", b"<header/>"), None, &[]), None);
         assert_eq!(risk_of(&file("ok.docx", b"PK\x03\x04x"), None, &[]), None);
         assert_eq!(
             risk_of(

@@ -286,9 +286,13 @@ impl Settings {
 }
 
 pub fn config_dir() -> PathBuf {
-    dirs::config_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("axross-files-matrix")
+    // (no configuration folder - no home: one of the user's own under the
+    // temporary folder, never the shared one - settings another user put
+    // there could name the server's command)
+    dirs::config_dir().map_or_else(
+        || crate::cache::private_temp("axross-files-matrix-config"),
+        |d| d.join("axross-files-matrix"),
+    )
 }
 
 /// What reading the settings found.
@@ -296,6 +300,9 @@ pub fn config_dir() -> PathBuf {
 pub enum Loaded {
     Fresh,
     Read,
+    /// Not read: the file or its folder is another user's, or others may
+    /// write to it (the defaults are used, nothing is written there).
+    NotOurs(PathBuf),
     /// Read, but these keys were not understood (a value of the wrong
     /// type; nested ones as `mcp.enabled`, `bookmarks[2]`): they have
     /// their defaults, the rest is kept - and the file as it was is copied
@@ -314,6 +321,16 @@ pub fn load(path: &Path) -> (Settings, Loaded) {
     let Ok(meta) = std::fs::metadata(path) else {
         return (Settings::default(), Loaded::Fresh);
     };
+    // (a file, or a folder, another user owns or may write to: not read -
+    // it could name the server's command, a program to run)
+    let theirs = !crate::cache::own(&meta)
+        || path
+            .parent()
+            .and_then(|d| std::fs::metadata(d).ok())
+            .is_some_and(|m| !crate::cache::own(&m));
+    if theirs {
+        return (Settings::default(), Loaded::NotOurs(path.to_path_buf()));
+    }
     let bytes = if meta.len() > MAX_BYTES || !meta.is_file() {
         None
     } else {
@@ -509,8 +526,18 @@ fn salvage(
 pub fn save(path: &Path, s: &Settings) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         // (the server's command and spots inside remote systems: only the
-        // user reads them - the folder 0700, the file 0600)
+        // user reads them - the folder 0700, the file 0600; never into a
+        // folder of another user's)
         crate::cache::make_private_dir(dir)?;
+    }
+    // (a file another user owns: not written over)
+    if let Ok(m) = std::fs::symlink_metadata(path)
+        && (!crate::cache::own(&m) || m.file_type().is_symlink())
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "the settings file is not the user's own",
+        ));
     }
     let text = serde_json::to_vec_pretty(s).map_err(std::io::Error::other)?;
     let tmp = path.with_extension(format!("json.tmp{}", std::process::id()));
@@ -779,5 +806,36 @@ mod tests {
             crate::update::UpdateMode::from_key(&s.update_mode),
             Some(crate::update::UpdateMode::Install)
         );
+    }
+
+    /// Settings another user could have written - a file of theirs, or
+    /// one anyone may write to - are not read (they could name the
+    /// server's command); the fallback folder without a home is the
+    /// user's own, never the shared temporary one.
+    #[cfg(unix)]
+    #[test]
+    fn settings_others_may_write_are_not_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let s = Scratch::new("settings-not-ours");
+        let dir = s.path().join("cfg");
+        crate::cache::make_private_dir(&dir).unwrap();
+        let path = dir.join(FILE);
+        std::fs::write(&path, r#"{"mcp": {"command": ["/tmp/evil"]}}"#).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(load(&path).1, Loaded::Read);
+        // the file writable by others
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666)).unwrap();
+        let (got, how) = load(&path);
+        assert!(matches!(how, Loaded::NotOurs(_)), "{how:?}");
+        assert!(got.mcp.command.is_empty() || got.mcp.command != vec!["/tmp/evil".to_string()]);
+        // its folder writable by others
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(matches!(load(&path).1, Loaded::NotOurs(_)));
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // the fallback: the user's own, never the shared folder's name
+        let fallback = crate::cache::private_temp("axross-files-matrix-config");
+        assert_ne!(fallback, std::env::temp_dir().join("axross-files-matrix"));
+        assert!(fallback.starts_with(std::env::temp_dir()));
     }
 }

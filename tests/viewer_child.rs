@@ -66,3 +66,65 @@ fn the_readers_process_gives_the_same_view_and_takes_the_blows() {
     let _ = r;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A source whose first read is text and whose later reads are a PDF: a
+/// file swapped (renamed over) between this process's look at its kind and
+/// its own reading of it.
+struct Swapped {
+    path: std::path::PathBuf,
+    reads: std::sync::atomic::AtomicUsize,
+    text: Vec<u8>,
+    pdf: Vec<u8>,
+}
+
+impl viewer::Bytes for Swapped {
+    fn size(&self) -> Option<u64> {
+        Some(self.pdf.len() as u64)
+    }
+    fn read_at(&self, offset: u64, len: usize) -> Result<Vec<u8>, String> {
+        let n = self
+            .reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let b = if n == 0 { &self.text } else { &self.pdf };
+        let a = (offset as usize).min(b.len());
+        let e = a.saturating_add(len).min(b.len());
+        Ok(b[a..e].to_vec())
+    }
+    fn place(&self) -> String {
+        "this machine".into()
+    }
+    fn local_path(&self) -> Option<&std::path::Path> {
+        Some(&self.path)
+    }
+}
+
+/// Text is read in this process - and stays text: a file swapped for a PDF
+/// meanwhile is not sniffed again here and parsed outside the readers'
+/// process (review 8: it was, as a PDF).
+#[test]
+fn a_file_swapped_while_opened_is_never_parsed_in_this_process() {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    viewer::child::isolate_with(env!("CARGO_BIN_EXE_axross-files-matrix").into());
+    let dir = std::env::temp_dir().join(format!("afm-it-viewer-swap-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("x.pdf");
+    let text = b"just some text\n".repeat(400);
+    std::fs::write(&path, &text).unwrap();
+    let src = Swapped {
+        path,
+        reads: Default::default(),
+        text,
+        pdf: samples::pdf("T", &[vec!["page".into()]]),
+    };
+    let v = viewer::open(&src, "x.pdf", &Progress::default()).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        v.kind,
+        viewer::ViewKind::Text,
+        "parsed here as {:?}",
+        v.kind
+    );
+    assert!(matches!(v.body, Body::Text { .. }));
+}

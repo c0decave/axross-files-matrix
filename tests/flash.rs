@@ -1280,9 +1280,14 @@ fn shown_within_the_rule_at(fps: f32, size: egui::Vec2) {
     );
 }
 
-/// The demo's tour (offered at the first start), its first 30 s as a
-/// display at `fps` shows it, held to the meter.
+/// The demo's tour (offered at the first start), its first 30 s (or
+/// `whole`: every step of its round, the machine's and the free flight's
+/// too - 56 s) as a display at `fps` shows it, held to the meter.
 fn the_tour_within_the_rule_at(fps: f32, size: egui::Vec2) {
+    tour_for(fps, size, None);
+}
+
+fn tour_for(fps: f32, size: egui::Vec2, whole: Option<f32>) {
     if !support::gpu_available() {
         return;
     }
@@ -1297,10 +1302,12 @@ fn the_tour_within_the_rule_at(fps: f32, size: egui::Vec2) {
     opts.step = Some(1.0 / fps);
     let mut h = harness(opts, size);
     settle(&mut h);
-    let seconds: f32 = std::env::var("AFM_TOUR_SECONDS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(30.0);
+    let seconds: f32 = whole.unwrap_or_else(|| {
+        std::env::var("AFM_TOUR_SECONDS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(30.0)
+    });
     let mut m = M11::new(size.x as usize, size.y as usize, fps);
     let mut veiled = 0;
     let frames = (seconds * fps) as usize;
@@ -1386,4 +1393,10 @@ fn the_tour_at_60_hz_smallest_window() {
 #[test]
 fn the_tour_at_60_hz_half_screen() {
     the_tour_within_the_rule_at(60.0, HALF_SCREEN);
+}
+/// The tour's whole round (the machine's steps and the free flight after
+/// 36 s too) at 120 frames a second, in the smallest window.
+#[test]
+fn the_whole_tour_at_120_hz_smallest_window() {
+    tour_for(120.0, SMALLEST, Some(56.0));
 }

@@ -182,6 +182,64 @@ pub fn utf8bom_binary() -> Vec<u8> {
     out
 }
 
+fn varint(v: u64) -> Vec<u8> {
+    if v < 0x80 {
+        return vec![v as u8];
+    }
+    let mut b = Vec::new();
+    let mut v = v;
+    while v > 0 {
+        b.push((v & 0x7f) as u8);
+        v >>= 7;
+    }
+    b.reverse();
+    let n = b.len();
+    b.iter()
+        .enumerate()
+        .map(|(k, x)| if k + 1 < n { x | 0x80 } else { *x })
+        .collect()
+}
+
+/// Review 8's SQLite file of 128 KiB (pages of 64 KiB): page 1 a schema
+/// leaf of 2000 cells, each claiming a payload of some 330 KB that
+/// overflows to page 2 - whose overflow pointer is page 2 itself. It held
+/// 281 MB.
+pub fn sqlite_overflow_loop() -> Vec<u8> {
+    let ps = 65536usize;
+    let u = ps as u64;
+    let m = ((u - 12) * 32 / 255) - 23;
+    // (a total past what fits on the page: the local part is m)
+    let total = m + 65531 + (u - 4) * 4;
+    let mut p1 = vec![0u8; ps];
+    p1[..16].copy_from_slice(b"SQLite format 3\0");
+    p1[16..18].copy_from_slice(&1u16.to_be_bytes());
+    p1[18] = 1;
+    p1[19] = 1;
+    p1[21] = 64;
+    p1[22] = 32;
+    p1[23] = 32;
+    p1[28..32].copy_from_slice(&2u32.to_be_bytes());
+    p1[44..48].copy_from_slice(&4u32.to_be_bytes());
+    p1[56..60].copy_from_slice(&1u32.to_be_bytes());
+    let h = 100;
+    p1[h] = 0x0d;
+    let cells = 2000usize;
+    p1[h + 3..h + 5].copy_from_slice(&(cells as u16).to_be_bytes());
+    let mut cell = varint(total);
+    cell.extend(varint(1));
+    for i in 0..cells {
+        let at = 4200 + 16 * i;
+        p1[h + 8 + 2 * i..h + 10 + 2 * i].copy_from_slice(&(at as u16).to_be_bytes());
+        p1[at..at + cell.len()].copy_from_slice(&cell);
+        let ov = at + cell.len() + m as usize;
+        p1[ov..ov + 4].copy_from_slice(&2u32.to_be_bytes());
+    }
+    let mut p2 = vec![0x41u8; ps];
+    p2[..4].copy_from_slice(&2u32.to_be_bytes());
+    p1.extend(p2);
+    p1
+}
+
 /// Writes them into `dir` (to open them by hand).
 pub fn write_all(dir: &std::path::Path) {
     for (name, bytes) in [

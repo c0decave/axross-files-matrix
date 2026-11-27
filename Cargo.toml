@@ -48,7 +48,7 @@ zbus = "5.19"
 [target.'cfg(windows)'.dependencies]
 # (already in the lock through the window crates: AttachConsole, and the
 # logical drives with their kind)
-windows-sys = { version = "0.61.2", features = ["Win32_System_Console", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61.2", features = ["Win32_System_Console", "Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [profile.release]
 lto = "thin"

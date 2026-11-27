@@ -202,10 +202,7 @@ pub fn hex(bytes: &[u8]) -> String {
 /// bounded.
 pub fn clean_text(text: &str, max: usize) -> String {
     text.chars()
-        .filter(|c| {
-            (*c == '\n' || *c == '\t' || !c.is_control())
-                && !matches!(*c as u32, 0x200b..=0x200f | 0x202a..=0x202e | 0x2066..=0x2069 | 0xfeff)
-        })
+        .filter(|c| *c == '\n' || *c == '\t' || !crate::wire::invisible(*c))
         .take(max)
         .collect()
 }
@@ -739,9 +736,12 @@ fn unique() -> String {
 
 /// The cache folder for a program that cannot be put in place.
 pub fn cache_dir() -> PathBuf {
+    // (no cache folder: the user's own under the temporary one)
     dirs::cache_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("axross-files-matrix")
+        .map_or_else(
+            || crate::cache::private_temp("axross-files-matrix"),
+            |d| d.join("axross-files-matrix"),
+        )
         .join("update")
 }
 
@@ -1380,6 +1380,19 @@ pub fn first_start(target: &Path, current: Version) -> FirstStart {
     match crate::fspath::rename_over(&previous, target) {
         Ok(()) => FirstStart::RolledBack(target.to_path_buf()),
         Err(_) => FirstStart::None,
+    }
+}
+
+/// The window is made once more by the program itself, without the
+/// dedicated GPU it could not draw on (main): that start is still this
+/// first start - "starting" is "installed" again, for it to watch.
+/// (Else it would find "starting" of its own version, take it for a start
+/// that never drew, and roll a working update back: the integrated GPU
+/// would have drawn it.)
+pub fn first_start_again(target: &Path, current: Version) {
+    let marker = first_start_of(target);
+    if fs::read_to_string(&marker).is_ok_and(|t| t == format!("{current}\nstarting\n")) {
+        let _ = fs::write(&marker, format!("{current}\ninstalled\n"));
     }
 }
 
