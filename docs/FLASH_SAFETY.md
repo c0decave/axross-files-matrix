@@ -202,7 +202,8 @@ picture as shown - veiled or not - is held to the meter at 60, 120 and
 program allows (640 x 420) and half a 1366 x 768 laptop's screen
 (683 x 700), for a flight high over 200 000 files (W), a boosted flight
 (Shift+W), Q and Shift+E held, the wheel spun a notch every sixtieth of a
-second and spun freely (240 notches a second), a teleport every 1.5 s -
+second and spun freely (240 notches a second, one and two lines a
+notch), a teleport every 1.5 s -
 and the demo's tour (its first 30 s,
 offered at the first start) at 60, 120 and 240 in the default window and
 at 60 in the two small ones. The adaptive level of detail follows a
@@ -224,28 +225,36 @@ Hz. Every case is within the rule as shown (C at most six):
 | Q held | 640 x 420 | C 0 | C 0 | C 0 |
 | Q held | 683 x 700 | C 0 | C 0 | C 0 |
 | Shift+E held | 1280 x 800 | C 0 | C 0 | C 0 |
-| Shift+E held | 640 x 420 | C 0 | C 1 | C 1 |
+| Shift+E held | 640 x 420 | C 0 | C 0 | C 0 |
 | Shift+E held | 683 x 700 | C 0 | C 0 | C 0 |
-| the wheel | 1280 x 800 | C 0 | C 0 | C 1 |
-| the wheel | 640 x 420 | C 0 | C 0 | C 3 |
-| the wheel | 683 x 700 | C 0 | C 0 | C 1 |
+| the wheel | 1280 x 800 | C 0 | C 0 | C 0 |
+| the wheel | 640 x 420 | C 0 | C 0 | C 0 |
+| the wheel | 683 x 700 | C 0 | C 0 | C 0 |
+| the wheel spun freely (240 notches/s) | 1280 x 800 | C 0 | C 0 | C 0 |
+| the wheel spun freely (240 notches/s) | 640 x 420 | C 0 | C 0 | C 0 |
+| the wheel spun freely (240 notches/s) | 683 x 700 | C 0 | C 0 | C 0 |
+| the same, two lines a notch (480 lines/s) | 1280 x 800 | C 0 | C 0 | C 0 |
+| the same, two lines a notch (480 lines/s) | 640 x 420 | C 0 | C 0 | C 0 |
+| the same, two lines a notch (480 lines/s) | 683 x 700 | C 0 | C 0 | C 0 |
 | teleports | 1280 x 800 | C 1 | C 1 | C 1 |
-| teleports | 640 x 420 | C 1 | C 0 | C 1 |
+| teleports | 640 x 420 | C 0 | C 0 | C 0 |
 | teleports | 683 x 700 | C 1 | C 1 | C 1 |
-| the demo's tour | 1280 x 800 | C 1 | C 1 | C 4 |
+| the demo's tour | 1280 x 800 | C 1 | C 1 | C 1 |
 | the demo's tour | 640 x 420 | C 1 | C 1 | - |
 | the demo's tour | 683 x 700 | C 1 | - | - |
 
 (C: the most field transitions in any second as shown; the rule allows
-six - every case reads four at most (review 8's run, with the viewer's
-panel and the names drawn into the city's picture; the tour at 240 Hz
-read between one and five in earlier runs, the wheel at 240 Hz in the
-smallest window three). Nothing was veiled in any of these runs: the
-calming keeps the picture within the rule, the guard stays out. The
-tour's whole round (56 s, the machine's steps and the free flight too)
-at 120 Hz in the smallest window reads one. Before the calming, review 7
-read at 60 Hz: a boosted flight 31, Q held 19 - 30 in the smallest
-window - the tour 12.)
+six - every case reads one at most (review 9's run, the whole window
+drawn into the guarded frame, the city shown as a 60 Hz display shows
+it). Before review 9 the wheel spun freely read at 240 Hz C 6 in the
+smallest window and C 11 in the half-screen one, two lines a notch C 10
+in both, the wheel at the project's rate C 3, the tour at 240 Hz between
+one and five; now one at most, the wheel nought. Nothing was veiled in
+any of these runs: the calming keeps the picture within the rule, the
+guard stays out. The tour's whole round (56 s, the machine's steps and
+the free flight too) at 120 Hz in the smallest window reads one. Before
+the calming, review 7 read at 60 Hz: a boosted flight 31, Q held 19 - 30
+in the smallest window - the tour 12.)
 
 The same scenes at 30 frames a second (with 20 000, 200 000 and, with
 `AFM_BIG=1`, 2 million files; also at 60 in the smallest window), the
