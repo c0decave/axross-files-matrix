@@ -54,6 +54,8 @@ pub fn axross_opens_paths(path: &Path) -> bool {
 /// nothing through a shell).
 pub fn axross_help(path: &Path) -> String {
     let mut cmd = Command::new(path);
+    // (none of this program's own variables: a program of the user's)
+    crate::offload::for_the_user(&mut cmd);
     cmd.arg("--help")
         .env("QT_QPA_PLATFORM", "offscreen")
         .stdin(Stdio::null())

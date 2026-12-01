@@ -3061,7 +3061,11 @@ pub mod child {
         };
         let mut question = serde_json::to_vec(&ask).map_err(|e| e.to_string())?;
         question.push(b'\n');
-        let mut proc_ = Command::new(exe)
+        let mut command = Command::new(exe);
+        // (none of this window's own variables: the GPU it asked for, its
+        // marks for the copies it starts as itself)
+        crate::offload::for_the_user(&mut command);
+        let mut proc_ = command
             .arg(FLAG)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

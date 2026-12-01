@@ -45,6 +45,7 @@ fn dive(fps: f32, w: f32, hgt: f32, seconds: f32) -> (f64, usize) {
     o.synthetic = Some(200_000);
     o.hardware = false;
     o.fixed_lod = false;
+    o.lod_frame_ms = Some(25.0);
     o.step = Some(1.0 / fps);
     let mut h = support::harness(o, egui::vec2(w, hgt));
     support::settle(&mut h);

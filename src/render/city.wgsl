@@ -25,6 +25,8 @@ struct Globals {
     lens: vec4<f32>,        // x: 2 tan(fov / 2) (metres a pixel = distance * x / height), y: how fast the view moves (0 still .. 1 fast), z: the motion's blend, w: vivid motion (1)
     flow: vec4<f32>,        // xyz: the eye's velocity (m/s), w: how fast the view turns (rad/s)
     overlay: vec4<f32>,     // (the post passes': egui's drawing over the city)
+    frame: vec4<f32>,       // (the post passes': the city's place in the frame)
+    fade: vec4<f32>,        // (the post passes': a cross-fade begun during one)
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;

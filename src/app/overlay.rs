@@ -1,28 +1,37 @@
-//! What egui draws over the city - the names, the viewer's panel and its
-//! line - handed to the city's renderer instead of egui's painter
-//! ([`render::Overlay`]): laid over the scene before the flash guard
-//! measures, the panel's content is guarded as the city is. A file of
-//! stripes scrolled, a page of blocks turned, is calmed by the same veil
-//! as a tower's lights.
+//! Everything egui draws - the bars, the inspector, the viewer's panel,
+//! the names, Help, Settings, the dialogs, tooltips and toasts - handed to
+//! the city's renderer instead of egui's painter ([`render::Overlay`]): the
+//! city's paint callback covers the whole window, the city in its place,
+//! and the frame as shown is measured, averaged and veiled by the flash
+//! guard as one picture. No part of the window is drawn after the guard:
+//! a file of stripes scrolled, a preview swapped, a window opened and
+//! closed at a key's repeat are calmed as a tower's lights are.
 
 use super::*;
 
+/// The least time between two changes of the window as a whole (see
+/// [`App::ui_change_due`]).
+pub const UI_GAP: f32 = 0.5;
+
+/// The most frames running the last overlay stays while a texture of
+/// this frame's is not ready (see [`App::route_overlay`]).
+pub const KEEP_FRAMES: u32 = 3;
+
 /// What the frame's city callback needs to know of the frame drawn after
-/// it: the layer it was added to, where, and the slot it reads.
+/// it: where it covers (the whole window) and the slot it reads.
 pub(super) struct OverlayFrame {
-    pub layer: egui::LayerId,
     pub rect: Rect,
     pub slot: render::OverlaySlot,
 }
 
 impl App {
-    /// Hands what egui drew over the city this frame to the city's
-    /// renderer (and out of egui's painter): the shapes after the city's
-    /// callback in its layer and the viewer's panel - moved, tessellated,
-    /// with the textures they use lent. Once a frame, after every panel
-    /// and window was drawn.
+    /// Hands what egui drew this frame to the city's renderer (and out of
+    /// egui's painter): every layer's shapes, in the order and with the
+    /// transforms egui would paint them, tessellated, with the textures
+    /// they use lent - all but the city's own callback, which egui paints
+    /// (over the whole window). Once a frame, after every panel and window
+    /// was drawn.
     pub(super) fn route_overlay(&mut self, ctx: &egui::Context) {
-        let viewer = self.viewer_layer.take();
         let Some(f) = self.overlay_frame.take() else {
             return;
         };
@@ -30,46 +39,30 @@ impl App {
             return;
         };
         let ppp = ctx.pixels_per_point();
-        // (the picture's first pixel, as the callback's viewport rounds it)
+        // (the frame's first pixel, as the callback's viewport rounds it)
         let origin = (f.rect.min.to_vec2() * ppp).round() / ppp;
-        let mut shapes = Vec::new();
-        let mut taken: Vec<(egui::LayerId, usize)> = Vec::new();
-        ctx.graphics(|g| {
-            let layers = std::iter::once(f.layer).chain(viewer.filter(|v| *v != f.layer));
-            for layer in layers {
-                let Some(list) = g.get(layer) else { continue };
-                let entries: Vec<&egui::epaint::ClippedShape> = list.all_entries().collect();
-                // (in the city's layer: what comes after the city)
-                let start = if layer == f.layer {
-                    match entries
-                        .iter()
-                        .rposition(|e| matches!(e.shape, egui::Shape::Callback(_)))
-                    {
-                        Some(k) => k + 1,
-                        None => continue,
-                    }
-                } else {
-                    0
-                };
-                for (k, e) in entries.iter().enumerate().skip(start) {
-                    // (all of it - a part left to egui would be drawn over
-                    // the rest: what lies past the city is cut off, as its
-                    // clip cuts it; a painter's callback of another is
-                    // egui's)
-                    if matches!(e.shape, egui::Shape::Callback(_) | egui::Shape::Noop) {
-                        continue;
-                    }
-                    let mut e = (*e).clone();
-                    e.transform(egui::emath::TSTransform::from_translation(-origin));
-                    shapes.push(e);
-                    taken.push((layer, k));
-                }
+        // every layer, as egui would paint it (its order, its transforms)
+        let (order, to_global) =
+            ctx.memory(|m| (m.layer_ids().collect::<Vec<_>>(), m.to_global.clone()));
+        let all = ctx.graphics_mut(|g| g.drain(&order, &to_global));
+        if self.opts.keep_drawn {
+            self.drawn = all.clone();
+        }
+        let mut shapes = Vec::with_capacity(all.len());
+        let mut callbacks = Vec::new();
+        for e in &all {
+            if matches!(e.shape, egui::Shape::Callback(_)) {
+                callbacks.push(e.clone());
+            } else if !matches!(e.shape, egui::Shape::Noop) {
+                let mut e = e.clone();
+                e.transform(egui::emath::TSTransform::from_translation(-origin));
+                shapes.push(e);
             }
-        });
+        }
         let prims = ctx.tessellate(shapes, ppp);
         // the textures they use, lent by egui's renderer (one it has not
-        // made yet - a picture that came this frame, a grown atlas: this
-        // frame egui draws them itself, and the last overlay stays)
+        // made yet - a picture that came this frame, a grown atlas: the last
+        // overlay stays a frame longer)
         let mut ids: Vec<egui::TextureId> = Vec::new();
         for p in &prims {
             if let egui::epaint::Primitive::Mesh(m) = &p.primitive
@@ -81,9 +74,20 @@ impl App {
         let atlas = ctx.fonts(|fonts| fonts.font_image_size());
         let mut textures = Vec::with_capacity(ids.len());
         let mut ready = true;
+        // (a texture whose handle went this frame - the viewer closed after
+        // it was drawn - is freed as the frame is painted: not lent; the
+        // last overlay stays a frame longer)
+        let alive = |id: &egui::TextureId| match id {
+            egui::TextureId::Managed(_) => ctx.tex_manager().read().meta(*id).is_some(),
+            egui::TextureId::User(_) => true,
+        };
         {
             let renderer = rs.renderer.read();
             for id in ids {
+                if !alive(&id) {
+                    ready = false;
+                    continue;
+                }
                 match renderer.texture(&id) {
                     Some(eframe::egui_wgpu::Texture {
                         texture: Some(tex),
@@ -100,19 +104,29 @@ impl App {
                 }
             }
         }
-        let fade_start = std::mem::take(&mut self.viewer_fade_start);
-        let fade = ((self.time() - self.viewer_jump_at) / viewer_ui::FADE).clamp(0.0, 1.0);
+        let fade_start = std::mem::take(&mut self.ui_fade_start);
+        let fade_from = self.ui_fade_from;
+        let fade = ((self.time() - self.ui_fade_at) / viewer_ui::FADE).clamp(0.0, 1.0);
         if fade < 1.0 {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
-        let overlay = if ready {
-            ctx.graphics_mut(|g| {
-                for (layer, k) in &taken {
-                    if let Some(list) = g.get_mut(*layer) {
-                        list.reset_shape(egui::layers::ShapeIdx(*k));
-                    }
-                }
-            });
+        // back into egui's painter: the city's callback over the whole
+        // window only - not ready, the last overlay stays a frame longer
+        // (egui drawing this frame itself would show a new picture at once,
+        // then the cross-fade from nothing: a flash a frame long)
+        let whole = f.rect;
+        ctx.graphics_mut(|g| {
+            let list = g.entry(egui::LayerId::background());
+            for c in callbacks {
+                list.add(whole, c.shape);
+            }
+        });
+        // (a texture not ready for a few frames running - one that never
+        // comes: the window drawn on without it, never frozen on an old
+        // picture)
+        let keep = !ready && self.overlay_kept < KEEP_FRAMES;
+        self.overlay_kept = if keep { self.overlay_kept + 1 } else { 0 };
+        let overlay = if !keep {
             render::Overlay {
                 prims,
                 textures,
@@ -120,6 +134,7 @@ impl App {
                 keep: false,
                 fade_start,
                 fade,
+                fade_from,
             }
         } else {
             render::Overlay {
@@ -129,10 +144,61 @@ impl App {
                 keep: true,
                 fade_start,
                 fade,
+                fade_from,
             }
         };
         if let Ok(mut s) = f.slot.lock() {
             *s = Some(overlay);
         }
+    }
+
+    /// Whether a change of the window as a whole may come now: half a
+    /// second after the last ([`UI_GAP`]), whatever it was - a window
+    /// opened by a key, a preview swapped, the viewer's page turned, its
+    /// panel moved: one clock for all, so together they change the window
+    /// at most twice a second (each its own half second, four times; review
+    /// 9's random input read C 4 so).
+    pub(super) fn ui_change_due(&self) -> bool {
+        self.time() - self.ui_fade_at >= UI_GAP
+    }
+
+    /// Something egui draws changes as a whole (a view's content jumped,
+    /// a preview was swapped, a window opened or closed): what is shown
+    /// cross-fades into it over [`viewer_ui::FADE`] - never a change at
+    /// once.
+    pub(super) fn cross_fade(&mut self) {
+        let now = self.time();
+        // (one under way: the new begins from the mix shown now)
+        self.ui_fade_from = ((now - self.ui_fade_at) / viewer_ui::FADE).clamp(0.0, 1.0);
+        self.ui_fade_at = now;
+        self.ui_fade_start = true;
+    }
+
+    /// What is open as a whole (windows, the viewer, the menu, anonymous
+    /// mode), as one number: its change is a change of the picture as a
+    /// whole.
+    pub(super) fn ui_state_now(&self) -> u64 {
+        let bits = [
+            self.help_open,
+            self.settings_open,
+            self.sources_open,
+            self.teleport_open,
+            self.legend_open,
+            self.viewer.is_some(),
+            self.vivid_ask,
+            self.ask_mode_open,
+            self.open_ask.is_some(),
+            crate::anon::on(),
+            self.selected.is_some(),
+        ];
+        bits.iter()
+            .enumerate()
+            .fold(1u64 << 63, |acc, (k, b)| acc | ((*b as u64) << k))
+    }
+
+    /// What egui drew last frame, the city's callback aside (kept with
+    /// [`StartOptions::keep_drawn`]; tests read every text shown in it).
+    pub fn drawn(&self) -> &[egui::epaint::ClippedShape] {
+        &self.drawn
     }
 }

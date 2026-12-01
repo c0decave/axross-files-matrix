@@ -46,8 +46,14 @@ pub struct Globals {
     pub flow: [f32; 4],
     /// What egui draws over the city ([`Overlay`]): x 1 when it is laid
     /// over the picture, y how far its cross-fade from the last is (1: the
-    /// new only). Set by the renderer.
+    /// new only); zw the whole frame's size (pixels). Set by the renderer.
     pub overlay: [f32; 4],
+    /// Where the city lies in the frame (the window): its corner and size,
+    /// each a share of the frame's. Set by the renderer.
+    pub frame: [f32; 4],
+    /// x: how far the cross-fade under way was when a new one began (what
+    /// is shown then is what the new one fades from). Set by the renderer.
+    pub fade: [f32; 4],
 }
 
 /// How much higher the far city is drawn, at most.
@@ -173,6 +179,10 @@ pub struct Overlay {
     pub fade_start: bool,
     /// How far the cross-fade is (1: the new content only).
     pub fade: f32,
+    /// When a cross-fade begins: how far the one before had come (1: it
+    /// was over - the new one fades from the last overlay; less: from the
+    /// mix shown).
+    pub fade_from: f32,
 }
 
 /// Where the window leaves a frame's [`Overlay`] for the paint callback
@@ -204,9 +214,13 @@ pub struct FrameData {
     pub bloom: bool,
     /// The sky and its rain (false: skipped - the benchmark's `--no-sky`).
     pub sky: bool,
-    /// What egui draws over the city this frame (empty: nothing laid
-    /// over - the benchmark, a window without one).
+    /// What egui draws this frame (empty: nothing laid over - the
+    /// benchmark, a window without one).
     pub overlay: OverlaySlot,
+    /// The city's place in the frame the callback covers (points; None:
+    /// all of it). The frame is the whole window: the guard measures and
+    /// veils all of it, the city and everything egui draws.
+    pub city: Option<egui::Rect>,
 }
 
 /// What the renderer tells the window (the flash guard's state, the GPU).
@@ -250,7 +264,10 @@ struct Staging {
 }
 
 struct Targets {
+    /// The city's picture (the scene, its bloom) and the whole frame's
+    /// (the slow average, the guard's grid and veil, egui's drawing).
     size: (u32, u32),
+    frame: (u32, u32),
     samples: u32,
     /// The scene with four samples a pixel, resolved into `scene`.
     scene_ms: Option<wgpu::TextureView>,
@@ -263,13 +280,19 @@ struct Targets {
     current: usize,
     luma: wgpu::Texture,
     luma_view: wgpu::TextureView,
-    /// What egui draws over the city ([`Overlay`]), and what it was when a
-    /// cross-fade began (the full size, premultiplied, sRGB-encoded).
-    overlay: [wgpu::Texture; 2],
-    overlay_view: [wgpu::TextureView; 2],
+    /// What egui draws ([`Overlay`]), what it was when a cross-fade began
+    /// (the frame's size, premultiplied, sRGB-encoded), and a picture to
+    /// mix the two into when a new cross-fade begins during one.
+    overlay: [wgpu::Texture; 3],
+    overlay_view: [wgpu::TextureView; 3],
     bright_bg: wgpu::BindGroup,
     down_bg: Vec<wgpu::BindGroup>,
     up_bg: Vec<wgpu::BindGroup>,
+    /// The frame as shown before the veil (the city, egui's drawing over
+    /// it), blended with the last by the frame's share of a sixtieth of a
+    /// second, and its pass's textures.
+    persist: [wgpu::TextureView; 2],
+    persist_bg: [wgpu::BindGroup; 2],
     final_bg: [wgpu::BindGroup; 2],
     history_bg: [wgpu::BindGroup; 2],
     luma_bg: [wgpu::BindGroup; 2],
@@ -292,6 +315,10 @@ pub struct Renderer {
     up: wgpu::RenderPipeline,
     /// The picture shown, drawn straight into the window's frame.
     final_pipe: wgpu::RenderPipeline,
+    /// The cross-fade under way, mixed into one picture.
+    overlay_mix: wgpu::RenderPipeline,
+    /// The frame as shown, as a 60 Hz display shows it.
+    persist: wgpu::RenderPipeline,
     history: wgpu::RenderPipeline,
     luma: wgpu::RenderPipeline,
     instances: wgpu::Buffer,
@@ -315,6 +342,8 @@ pub struct Renderer {
     overlay_textures: Vec<(egui::TextureId, wgpu::Texture, egui::TextureId)>,
     /// Whether the last frame laid an overlay over the picture.
     overlay_on: bool,
+    /// The frame's pictures were just made (nothing shown in them yet).
+    fresh: bool,
     pub stats: Arc<Mutex<Stats>>,
 }
 
@@ -475,6 +504,7 @@ impl Renderer {
                 },
                 tex_entry(5),
                 tex_entry(6),
+                tex_entry(7),
             ],
         });
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
@@ -738,6 +768,32 @@ impl Renderer {
             None,
             1,
         );
+        let persist = pipeline(
+            "afm frame shown",
+            &post_layout,
+            &post,
+            "vs_full",
+            "fs_frame",
+            SCENE,
+            None,
+            None,
+            &[],
+            None,
+            1,
+        );
+        let overlay_mix = pipeline(
+            "afm overlay mix",
+            &post_layout,
+            &post,
+            "vs_full",
+            "fs_overlay_mix",
+            FINAL,
+            None,
+            None,
+            &[],
+            None,
+            1,
+        );
         let history = pipeline(
             "afm history",
             &post_layout,
@@ -808,6 +864,8 @@ impl Renderer {
             down,
             up,
             final_pipe,
+            overlay_mix,
+            persist,
             history,
             luma,
             instances,
@@ -828,6 +886,7 @@ impl Renderer {
             overlay_egui: None,
             overlay_textures: Vec::new(),
             overlay_on: false,
+            fresh: true,
             stats: Arc::new(Mutex::new(Stats::default())),
         }
     }
@@ -843,6 +902,18 @@ impl Renderer {
         device: &wgpu::Device,
         views: [&wgpu::TextureView; 4],
         over: [&wgpu::TextureView; 2],
+    ) -> wgpu::BindGroup {
+        self.group_all(device, views, over, &self.dummy)
+    }
+
+    /// A pass's textures, the frame shown before (`last`, binding 7)
+    /// included.
+    fn group_all(
+        &self,
+        device: &wgpu::Device,
+        views: [&wgpu::TextureView; 4],
+        over: [&wgpu::TextureView; 2],
+        last: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("afm post textures"),
@@ -876,15 +947,25 @@ impl Renderer {
                     binding: 6,
                     resource: wgpu::BindingResource::TextureView(over[1]),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(last),
+                },
             ],
         })
     }
 
-    fn ensure_targets(&mut self, device: &wgpu::Device, size: (u32, u32), samples: u32) {
+    fn ensure_targets(
+        &mut self,
+        device: &wgpu::Device,
+        size: (u32, u32),
+        frame: (u32, u32),
+        samples: u32,
+    ) {
         if self
             .targets
             .as_ref()
-            .is_some_and(|t| t.size == size && t.samples == samples)
+            .is_some_and(|t| t.size == size && t.frame == frame && t.samples == samples)
         {
             return;
         }
@@ -937,7 +1018,7 @@ impl Renderer {
                 wgpu::TextureUsages::empty(),
             )));
         }
-        let half = ((size.0 / 2).max(1), (size.1 / 2).max(1));
+        let half = ((frame.0 / 2).max(1), (frame.1 / 2).max(1));
         let history = [
             view(&texture(
                 device,
@@ -956,7 +1037,7 @@ impl Renderer {
         ];
         // (the guard's grid: cells of 16 pixels - another picture size,
         // another grid, the guard and its veil begun anew)
-        let grid = crate::flash::grid_for(size.0, size.1);
+        let grid = crate::flash::grid_for(frame.0, frame.1);
         if self.guard.grid != grid {
             self.guard = FlashGuard::with_grid(grid);
             self.veil = veil_texture(device, grid);
@@ -970,16 +1051,16 @@ impl Renderer {
             wgpu::TextureUsages::COPY_SRC,
         );
         let scene = view(&scene_t);
-        let overlay = [0, 1].map(|_| {
+        let overlay = [0, 1, 2].map(|_| {
             texture(
                 device,
                 "afm overlay",
-                size,
+                frame,
                 FINAL,
                 wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
             )
         });
-        let overlay_view = [view(&overlay[0]), view(&overlay[1])];
+        let overlay_view = [view(&overlay[0]), view(&overlay[1]), view(&overlay[2])];
         let ov = [&overlay_view[0], &overlay_view[1]];
         let d = &self.dummy;
         let bright_bg = self.group(device, [&scene, d, d, d]);
@@ -989,44 +1070,59 @@ impl Renderer {
         let up_bg = (1..BLOOM_LEVELS)
             .map(|i| self.group(device, [&bloom[i], d, d, d]))
             .collect();
-        let final_bg = [
-            self.group_over(
+        // the frame as shown before the veil, as a 60 Hz display shows it
+        // (two: read the last, write this frame's; the frame's size)
+        let persist = [0, 1].map(|_| {
+            view(&texture(
+                device,
+                "afm frame shown",
+                frame,
+                SCENE,
+                wgpu::TextureUsages::empty(),
+            ))
+        });
+        let persist_bg = [
+            self.group_all(
                 device,
                 [&scene, &bloom[0], &history[0], &self.veil_view],
                 ov,
+                &persist[0],
             ),
-            self.group_over(
+            self.group_all(
                 device,
                 [&scene, &bloom[0], &history[1], &self.veil_view],
                 ov,
+                &persist[1],
             ),
+        ];
+        // (the passes after read the frame as shown: frame `i` writes
+        // persist[1 - i] - see prepare_frame)
+        let final_bg = [
+            self.group_over(device, [&persist[1], d, &history[0], &self.veil_view], ov),
+            self.group_over(device, [&persist[0], d, &history[1], &self.veil_view], ov),
         ];
         let history_bg = [
-            self.group_over(
-                device,
-                [&scene, &bloom[0], &history[0], &self.veil_view],
-                ov,
-            ),
-            self.group_over(
-                device,
-                [&scene, &bloom[0], &history[1], &self.veil_view],
-                ov,
-            ),
+            self.group_over(device, [&persist[1], d, &history[0], &self.veil_view], ov),
+            self.group_over(device, [&persist[0], d, &history[1], &self.veil_view], ov),
         ];
-        // (the raw picture: the scene and its bloom, before the veil - with
-        // the motion's blend of the slow average, as the final pass makes it)
+        // (the picture before the veil: the city as shown, egui's drawing
+        // over it)
         let luma_bg = [
-            self.group_over(device, [&scene, &bloom[0], &history[0], d], ov),
-            self.group_over(device, [&scene, &bloom[0], &history[1], d], ov),
+            self.group_over(device, [&persist[1], d, &history[0], d], ov),
+            self.group_over(device, [&persist[0], d, &history[1], d], ov),
         ];
+        self.fresh = true;
         self.targets = Some(Targets {
             size,
+            frame,
             samples,
             scene_ms,
             scene,
             depth: view(&depth_t),
             bloom,
             history,
+            persist,
+            persist_bg,
             current: 0,
             luma_view: view(&luma),
             luma,
@@ -1133,14 +1229,16 @@ impl Renderer {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         f: &FrameData,
-        size: (u32, u32),
+        frame: (u32, u32),
+        city: (u32, u32, u32, u32),
     ) {
         let samples = if f.msaa && self.scene_ms.is_some() {
             4
         } else {
             1
         };
-        self.ensure_targets(device, size, samples);
+        let size = (city.2.max(1), city.3.max(1));
+        self.ensure_targets(device, size, frame, samples);
         self.frame += 1;
         if f.guard {
             self.read_guard(device, queue);
@@ -1163,13 +1261,36 @@ impl Renderer {
             // never shows the place left, nor black for long)
             g.params[3] = 1.0;
         }
+        // (the city as a 60 Hz display shows it: this frame by its share of
+        // a sixtieth of a second - all of it at 60 Hz or slower, after a
+        // cut, and in vivid motion)
+        let vivid = g.lens[3] > 0.5;
+        // (a frame just made: nothing shown before it - as a cut)
+        let fresh = std::mem::take(&mut self.fresh);
+        if fresh {
+            g.params[3] = 1.0;
+        }
+        let share = if f.cut || vivid || fresh {
+            1.0
+        } else {
+            (f.dt * 60.0).clamp(0.05, 1.0)
+        };
         // what egui draws over the city, into its own picture (laid over
         // the scene by the passes after: measured, averaged, veiled)
         let overlay = f.overlay.lock().ok().and_then(|mut o| o.take());
-        g.overlay = [0.0, 1.0, 0.0, 0.0];
+        let (fw, fh) = (frame.0.max(1) as f32, frame.1.max(1) as f32);
+        g.overlay = [0.0, 1.0, fw, fh];
+        g.fade = [1.0, share, 0.0, 0.0];
+        g.frame = [
+            city.0 as f32 / fw,
+            city.1 as f32 / fh,
+            size.0 as f32 / fw,
+            size.1 as f32 / fh,
+        ];
         if let Some(o) = overlay {
-            g.overlay = [1.0, o.fade.clamp(0.0, 1.0), 0.0, 0.0];
-            self.draw_overlay(device, queue, encoder, o, size);
+            g.overlay = [1.0, o.fade.clamp(0.0, 1.0), fw, fh];
+            g.fade[0] = o.fade_from.clamp(0.0, 1.0);
+            self.draw_overlay(device, queue, encoder, o, frame);
             self.overlay_on = true;
         } else {
             self.overlay_on = false;
@@ -1315,6 +1436,18 @@ impl Renderer {
                 post(encoder, "afm up", &t.bloom[i], &self.up, &t.up_bg[i], true);
             }
         }
+        // the frame as shown, as a 60 Hz display shows it at any refresh
+        // rate: fine detail swept past by a zoom, text scrolled at 240
+        // frames a second flicker no faster than at 60 (review 9: C 11,
+        // unveiled)
+        post(
+            encoder,
+            "afm frame shown",
+            &t.persist[1 - cur],
+            &self.persist,
+            &t.persist_bg[cur],
+            false,
+        );
         post(
             encoder,
             "afm history",
@@ -1393,9 +1526,33 @@ impl Renderer {
             return;
         };
         if o.fade_start {
-            // (what was shown is what the new content fades in over)
+            // (what was shown is what the new content fades in over: the
+            // last overlay - or, a cross-fade under way, the mix of the two
+            // as shown)
+            let from = if o.fade_from < 0.999 {
+                {
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("afm overlay mix"),
+                        color_attachments: &[color(
+                            &t.overlay_view[2],
+                            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        )],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    pass.set_bind_group(0, &self.globals_bg, &[]);
+                    pass.set_bind_group(1, &t.final_bg[0], &[]);
+                    pass.set_pipeline(&self.overlay_mix);
+                    pass.draw(0..3, 0..1);
+                }
+                &t.overlay[2]
+            } else {
+                &t.overlay[0]
+            };
             encoder.copy_texture_to_texture(
-                t.overlay[0].as_image_copy(),
+                from.as_image_copy(),
                 t.overlay[1].as_image_copy(),
                 t.overlay[0].size(),
             );
@@ -1483,7 +1640,7 @@ impl Renderer {
     /// into the window.
     pub fn draw_calls(&self, guard: bool) -> u32 {
         let boxes = (self.opaque > 0) as u32 + (self.count > self.opaque) as u32;
-        2 + boxes + 1 + 2 * (BLOOM_LEVELS as u32 - 1) + 2 + guard as u32 + 1
+        2 + boxes + 1 + 2 * (BLOOM_LEVELS as u32 - 1) + 3 + guard as u32 + 1
     }
 
     /// The boxes drawn in the last frame.
@@ -1502,7 +1659,7 @@ impl Renderer {
         size: (u32, u32),
         target: &wgpu::TextureView,
     ) {
-        self.prepare_frame(device, queue, encoder, f, size);
+        self.prepare_frame(device, queue, encoder, f, size, (0, 0, size.0, size.1));
         let Some(t) = self.targets.as_ref() else {
             return;
         };
@@ -1550,7 +1707,18 @@ impl CallbackTrait for Paint {
         let ppp = screen.pixels_per_point;
         let w = ((self.rect.width() * ppp).round() as u32).clamp(1, 8192);
         let h = ((self.rect.height() * ppp).round() as u32).clamp(1, 8192);
-        r.prepare_frame(device, queue, encoder, &self.frame, (w, h));
+        // (the city's place in the frame, in its pixels)
+        let city = match self.frame.city {
+            Some(c) => {
+                let x0 = (((c.min.x - self.rect.min.x) * ppp).round() as u32).min(w - 1);
+                let y0 = (((c.min.y - self.rect.min.y) * ppp).round() as u32).min(h - 1);
+                let cw = ((c.width() * ppp).round() as u32).clamp(1, w - x0);
+                let ch = ((c.height() * ppp).round() as u32).clamp(1, h - y0);
+                (x0, y0, cw, ch)
+            }
+            None => (0, 0, w, h),
+        };
+        r.prepare_frame(device, queue, encoder, &self.frame, (w, h), city);
         Vec::new()
     }
 

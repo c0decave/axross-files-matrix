@@ -25,6 +25,16 @@ fn window(s: &Scratch, files: usize) -> Harness<'static, App> {
     h
 }
 
+/// A key that opens or closes a window: pressed, and the frames until its
+/// turn (a window opens or closes at most every half second, on the
+/// window's one clock - a key pressed sooner waits).
+fn window_key(h: &mut Harness<'static, App>, key: Key) {
+    h.key_press(key);
+    for _ in 0..20 {
+        h.step();
+    }
+}
+
 #[test]
 fn keys_switch_the_camera_and_open_the_menus() {
     let s = Scratch::new("keys");
@@ -33,8 +43,7 @@ fn keys_switch_the_camera_and_open_the_menus() {
     h.key_press(Key::F);
     h.run_steps(2);
     assert_eq!(h.state_mut().camera.mode, Mode::Fly);
-    h.key_press(Key::T);
-    h.run_steps(2);
+    window_key(&mut h, Key::T);
     assert!(h.state_mut().teleport_open);
     h.get_by_label("Islands");
     // T puts the keyboard in the menu's filter: typed letters filter
@@ -54,8 +63,7 @@ fn keys_switch_the_camera_and_open_the_menus() {
     h.key_press(Key::Escape);
     h.run_steps(1);
     assert!(!h.state_mut().settings_open);
-    h.key_press(Key::H);
-    h.run_steps(2);
+    window_key(&mut h, Key::H);
     h.get_by_label_contains("capture the mouse");
     // the badge and the write mode, visibly off
     h.get_by_label_contains("READ-ONLY");
@@ -67,8 +75,7 @@ fn keys_switch_the_camera_and_open_the_menus() {
 fn the_teleport_menu_goes_whole_by_keyboard() {
     let s = Scratch::new("tp-keys");
     let mut h = window(&s, 2000);
-    h.key_press(Key::T);
-    h.run_steps(2);
+    window_key(&mut h, Key::T);
     let rows = |h: &mut Harness<'static, App>| h.state_mut().teleport_rows_go();
     let all = rows(&mut h);
     assert!(all.len() >= 3, "{all:?}");
@@ -111,12 +118,11 @@ fn the_teleport_menu_goes_whole_by_keyboard() {
         "Enter took the second row: {:?} of {all:?}",
         h.state_mut().last_teleport_target()
     );
-    // a filter and Enter: its first row
-    h.key_press(Key::T);
-    h.run_steps(1);
+    // a filter and Enter: its first row (the first T may go to the field
+    // that still has the keyboard: then once more)
+    window_key(&mut h, Key::T);
     if !h.state_mut().teleport_open {
-        h.key_press(Key::T);
-        h.run_steps(1);
+        window_key(&mut h, Key::T);
     }
     h.event(egui::Event::Text("synthetic".into()));
     h.run_steps(2);
@@ -127,8 +133,7 @@ fn the_teleport_menu_goes_whole_by_keyboard() {
     // closed and opened again, the old filter is selected: typing replaces it
     h.state_mut().teleport_open = false;
     h.run_steps(1);
-    h.key_press(Key::T);
-    h.run_steps(2);
+    window_key(&mut h, Key::T);
     assert!(h.state_mut().teleport_open);
     h.event(egui::Event::Text("zz".into()));
     h.run_steps(2);

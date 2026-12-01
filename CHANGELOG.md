@@ -152,9 +152,12 @@ The first release: the MVP of the spec.
 - **Settings** in the configuration folder, read robustly (a file that is
   no JSON is set aside, values out of range are brought back); a file or
   folder another user owns or others may write to is not read (it could
-  name the server's command) and never written into; without a home the
-  folder is one of the user's own in the temporary folder, never a shared
-  one (the update's downloads and the background copy's log too).
+  name the server's command) and never written into, nor one reached
+  through a link in the folder's place (it is opened without following
+  one); without a home the folder is the session's own
+  (`$XDG_RUNTIME_DIR`) or one of the user's own in the temporary folder,
+  never a shared one (the update's downloads and the background copy's
+  log too).
 - **Small windows**: below 1000 points the bar's buttons go into a menu,
   the READ-ONLY badge always stays; the status line is cut short with the
   rest in its tooltip; every window scrolls. Keys work with a button in
@@ -301,8 +304,10 @@ The first release: the MVP of the spec.
   that keep changing, a tour with captions that any key takes over, a DEMO
   badge. The same seed, the same town. It runs on settings of its own,
   in memory, never written: nothing of the user's folders, spots, server
-  command or axross shown, read or run, the GPU's model not named, the
-  settings file left as it was (a canary test fills every place the
+  command or axross shown, read or run (a server start under way when
+  the demo comes is given up: its result or error is never shown), the GPU's model not named, the
+  settings file left as it was - only looked at, even a damaged one is
+  neither set aside nor copied (a canary test fills every place the
   settings can name and looks for it in every text the demo shows).
 - **Heights in three modes** (B, the legend, Settings): the skyline (as
   before), logarithmic (every tenfold a step) and true size (the height
@@ -401,7 +406,11 @@ The first release: the MVP of the spec.
   as the picture and its details. A file the access view says
   you may not read is not shown (in the demo's made-up town too). A new view at
   most twice a second, faded in; a scroll or page by the keys at most
-  twice a second, cross-faded; the panel drawn into the city's picture,
+  twice a second, cross-faded (keys that come back leave nothing
+  waiting); the panel changes side only for clearly more room (or when
+  its side is too narrow for it), at most twice a second, cross-faded -
+  kept on the narrower side it is narrower, never over the building; the
+  panel drawn into the city's picture,
   measured and veiled by the flash guard with it (the flash meter holds
   held keys on stripes of text, Markdown, hex, PDF pages and tables, and
   the wheel). Off in anonymous mode (F9 closes an open
@@ -450,7 +459,26 @@ The first release: the MVP of the spec.
   than the other by a quarter. While the view moves, each field of the
   last frame is shifted to line up with this one, and only what the shift
   does not explain counts: the city streaming past is motion, a flash in
-  it is not.
+  it is not (only a shift is lined up: a zoom is no free pass).
+  The guard covers the whole window: everything egui draws - the bars,
+  the inspector, the viewer's panel, the names, Help, Settings, the
+  dialogs, menus, tooltips - is drawn by the city's renderer into one
+  frame with the city, measured and veiled with it (a cell under egui's
+  drawing is measured by its halves too, and never lined up with the
+  view's motion). Before the guard need act, on one clock for all: a
+  window or view opened or closed, the inspector's preview swapped
+  (keeping the last one until the next is ready, said so, its details
+  not taken for the chosen file's; a file with nothing to read swaps to
+  no preview in its turn too), the viewer's page
+  turned or its panel moved, anonymous mode switched - each cross-fades,
+  the next half a second after the last at the soonest (the window as a
+  whole changes at most twice a second); a held key opens or closes no
+  window more than once, a window key pressed too soon waits its turn;
+  the
+  wheel's notches set the zoom's goal half a second ahead at most; the
+  city is shown as a 60 Hz display shows it at any refresh rate (each
+  frame blended with the last by its share of a sixtieth of a second):
+  fine detail under a zoom flickers no faster at 240 Hz than at 60.
   What streams past in a flight is calmed point by point by how fast it
   crosses the picture (window specks, lit windows, code, beams), while the
   skyline ahead, the edges and the rain keep their light: flying keeps the
@@ -516,7 +544,9 @@ The first release: the MVP of the spec.
   driver through PRIME render offload, a Mesa driver through `DRI_PRIME`
   (variables the user set stand; a window that cannot be made so is made
   again without them; the variables the program set are not handed to the
-  programs it opens nor to axross's server) - and the help window and
+  programs it opens nor to axross's server, axross asked for its help,
+  the readers' process or a new version started after an update) - and
+  the help window and
   `--adapters` say what was found and used (`--adapters` choosing as the
   window does, with the saved setting, and marking a software renderer),
   and when OpenGL is used though Vulkan is there or would be with its
@@ -594,10 +624,7 @@ The first release: the MVP of the spec.
 - **The viewer** shows no PDF page as drawn, plays no sound or video, and
   decodes PNG and JPEG only (GIF, WebP, HEIC, TIFF are named and offered
   to axross): the program carries no renderer, player or decoder for
-  them, and none was added. The flash guard measures and veils the
-  viewer's panel with the city (it is drawn into the city's picture); the
-  bars, the inspector and the dialogs beside the city are not measured -
-  still text and buttons (docs/FLASH_SAFETY.md).
+  them, and none was added.
 - **Access by mode only**: ACLs (Linux, macOS) and Windows's access lists
   are not read; such a file is shown by its mode or read-only attribute
   (a read-only mount is read, see above).

@@ -71,6 +71,19 @@ pub(crate) fn own(_: &std::fs::Metadata) -> bool {
 /// shared `NAME`, which any user could have made first. What is read from
 /// it is still checked to be the user's ([`own`]).
 pub fn private_temp(name: &str) -> PathBuf {
+    private_temp_in(std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from), name)
+}
+
+/// [`private_temp`] with `runtime` the session's own folder
+/// (`$XDG_RUNTIME_DIR`): preferred when it is a folder of the user's own,
+/// no link and closed to others - no other user can have made a name
+/// there first.
+pub fn private_temp_in(runtime: Option<PathBuf>, name: &str) -> PathBuf {
+    if let Some(r) = runtime.filter(|r| r.is_absolute())
+        && std::fs::symlink_metadata(&r).is_ok_and(|m| m.is_dir() && own(&m))
+    {
+        return r.join(name);
+    }
     #[cfg(unix)]
     {
         // SAFETY: geteuid only reads the process's id
@@ -82,6 +95,13 @@ pub fn private_temp(name: &str) -> PathBuf {
         // (a user's own temporary folder there)
         std::env::temp_dir().join(name)
     }
+}
+
+/// Whether `dir` is a folder of the user's own, closed to others - the
+/// folder itself, never a link in its place (another user could have put
+/// one under the shared temporary folder and turn it elsewhere).
+pub(crate) fn own_dir(dir: &Path) -> bool {
+    std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && own(&m))
 }
 
 /// A stable key for a source's description (its file's name).
@@ -279,14 +299,34 @@ fn plain_name(name: &[u8]) -> bool {
 pub fn make_private_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
+        use std::os::unix::fs::OpenOptionsExt;
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(dir)?;
+        // (the folder itself, opened without following a link - a link in
+        // its place, another user's, is refused - and looked at and closed
+        // to others through that handle: nothing between the look and the
+        // change)
+        let folder = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+            .open(dir)
+            .map_err(|e| {
+                if e.raw_os_error() == Some(libc::ELOOP) || e.raw_os_error() == Some(libc::ENOTDIR)
+                {
+                    std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "a link or a file stands in the folder's place",
+                    )
+                } else {
+                    e
+                }
+            })?;
         // (one made before, by an older version or a looser umask - but
         // never one of another user's: nothing is written into it)
-        let meta = std::fs::metadata(dir)?;
+        let meta = folder.metadata()?;
         {
             use std::os::unix::fs::MetadataExt;
             // SAFETY: geteuid only reads the process's id
@@ -299,7 +339,7 @@ pub fn make_private_dir(dir: &Path) -> std::io::Result<()> {
         }
         let mode = meta.permissions().mode() & 0o777;
         if mode != 0o700 {
-            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+            folder.set_permissions(std::fs::Permissions::from_mode(0o700))?;
         }
         Ok(())
     }
@@ -342,7 +382,7 @@ pub fn load(dir: &Path, source: &str) -> Option<(Header, Tree)> {
     let path = path_for(dir, source);
     // (the folder and the file the user's own, written by no one else;
     // the file no link)
-    if !own(&std::fs::metadata(dir).ok()?) {
+    if !own_dir(dir) {
         return None;
     }
     let meta = std::fs::symlink_metadata(&path).ok()?;
@@ -749,5 +789,34 @@ mod tests {
         .unwrap();
         assert!(load(dir.path(), "local:/z").is_none());
         assert_eq!(key("a").len(), 20);
+    }
+
+    /// Without a home, the session's own folder is preferred for what
+    /// would go under the shared temporary one - when it is the user's own
+    /// and no link; else the temporary folder's `NAME-UID`.
+    #[cfg(unix)]
+    #[test]
+    fn the_session_s_own_folder_is_preferred_to_the_shared_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let s = Scratch::new("runtime-dir");
+        let run = s.path().join("run");
+        make_private_dir(&run).unwrap();
+        assert_eq!(private_temp_in(Some(run.clone()), "afm"), run.join("afm"));
+        let shared = |p: PathBuf| {
+            p.starts_with(std::env::temp_dir())
+                && p.ends_with(format!(
+                    "afm-{}",
+                    // SAFETY: geteuid only reads the process's id
+                    unsafe { libc::geteuid() }
+                ))
+        };
+        // none, a relative one, a link, one others may write to: not used
+        assert!(shared(private_temp_in(None, "afm")));
+        assert!(shared(private_temp_in(Some("run".into()), "afm")));
+        let link = s.path().join("link");
+        std::os::unix::fs::symlink(&run, &link).unwrap();
+        assert!(shared(private_temp_in(Some(link), "afm")));
+        std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(shared(private_temp_in(Some(run), "afm")));
     }
 }

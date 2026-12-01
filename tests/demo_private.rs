@@ -221,3 +221,103 @@ fn the_demo_does_not_name_the_gpu() {
         "{demo}"
     );
 }
+
+/// "Start the demo" while this machine's server is still starting (a
+/// keyring prompt, a slow uvx): when that start fails after the demo came,
+/// its error - the server's command, its last words on stderr - is not
+/// shown in the demo (review 9: it was).
+#[test]
+fn a_late_failure_of_the_machine_s_server_stays_out_of_the_demo() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Scratch::new("demo-late-server");
+    let bin = s.0.join(format!("{CANARY}-bin"));
+    std::fs::create_dir_all(&bin).unwrap();
+    let srv = bin.join("slow-server");
+    std::fs::write(
+        &srv,
+        format!("#!/bin/sh\necho '{CANARY}-stderr: waiting for the keyring' >&2\nexec sleep 600\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&srv, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::create_dir_all(s.0.join("config")).unwrap();
+    std::fs::write(
+        s.0.join("config/settings.json"),
+        format!(
+            r#"{{"hint_seen": true, "mcp": {{"enabled": true, "command": ["{}"]}}}}"#,
+            srv.display()
+        ),
+    )
+    .unwrap();
+    let mut o = options(&s);
+    o.mcp = true;
+    let mut h = Harness::builder()
+        .allow_missing_glyphs()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .with_max_steps(16)
+        .build_eframe(move |cc| App::new(cc, o));
+    run_a_while(&mut h, 2);
+    h.state_mut().start_demo();
+    // (the machine's start gives up after 30 s)
+    run_a_while(&mut h, 38);
+    let state = format!("{:?}", h.state_mut().mcp);
+    let mut found = leaks(&mut h);
+    if state.contains(CANARY) {
+        found.push(format!("state: {state}"));
+    }
+    assert!(
+        found.is_empty(),
+        "the demo shows the machine's server: {found:#?}"
+    );
+}
+
+/// `--demo` never touches the user's settings file - not even a damaged
+/// one, which a start of the program would set aside or copy (review 9:
+/// the demo read the file with every side effect, then dropped the note).
+#[test]
+fn the_demo_leaves_a_damaged_settings_file_alone() {
+    let s = Scratch::new("demo-damaged");
+    let dir = s.0.join("config");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, body) in [
+        // no JSON at all: a start sets it aside
+        ("broken", "{\"hint_seen\": true, \"theme\": "),
+        // a value of the wrong type: a start keeps a copy beside it
+        ("salvaged", "{\"hint_seen\": true, \"labels\": \"yes\"}"),
+    ] {
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.json"), body).unwrap();
+        let listing = |d: &std::path::Path| {
+            let mut v: Vec<(String, Vec<u8>)> = std::fs::read_dir(d)
+                .unwrap()
+                .map(|e| {
+                    let e = e.unwrap();
+                    (
+                        e.file_name().to_string_lossy().into_owned(),
+                        std::fs::read(e.path()).unwrap_or_default(),
+                    )
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        let before = listing(&dir);
+        let mut o = options(&s);
+        o.demo = true;
+        o.demo_scale = 0.1;
+        let mut h = Harness::builder()
+            .allow_missing_glyphs()
+            .with_size(egui::vec2(1000.0, 700.0))
+            .with_max_steps(16)
+            .build_eframe(move |cc| App::new(cc, o));
+        assert!(h.state_mut().settle(Duration::from_secs(60)));
+        h.run_steps(3);
+        h.state_mut().save_all();
+        drop(h);
+        assert_eq!(
+            listing(&dir),
+            before,
+            "{name}: the demo changed the settings folder"
+        );
+    }
+}

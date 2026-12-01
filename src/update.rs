@@ -820,7 +820,14 @@ pub fn download(
     let (path, mut file, in_place) = match create_new(&folder.join(&temp_name)) {
         Ok(file) => (folder.join(&temp_name), file, true),
         Err(_) => {
-            fs::create_dir_all(cache).map_err(|e| format!("{}: {e}", cache.display()))?;
+            // (the folder and the one it is in the user's own, no link in
+            // their place: the download is run after its check - no one
+            // else may change it in between)
+            cache
+                .parent()
+                .map_or(Ok(()), crate::cache::make_private_dir)
+                .and_then(|()| crate::cache::make_private_dir(cache))
+                .map_err(|e| format!("{}: {e}", cache.display()))?;
             let path = cache.join(&temp_name);
             let file = create_new(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             (path, file, false)
@@ -1206,6 +1213,10 @@ pub fn restart(path: &Path, sha256: &[u8; 32], wait: std::time::Duration) -> Res
         return Err("the new program changed since it was checked; not started".into());
     }
     let mut command = std::process::Command::new(path);
+    // (a start as anew: none of this copy's own variables - the GPU it
+    // asked for, its marks - which the new one would take for its own;
+    // the readiness pipe set after)
+    crate::offload::for_the_user(&mut command);
     command
         .args(RESTART_ARGS)
         .stdin(std::process::Stdio::null());

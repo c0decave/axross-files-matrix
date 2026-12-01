@@ -65,17 +65,7 @@ fn a_new_release_is_said_in_the_window() {
     for _ in 0..3 {
         h.step();
     }
-    let mut shown = Vec::new();
-    fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
-        match shape {
-            egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
-            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
-            _ => {}
-        }
-    }
-    for c in &h.output().shapes {
-        walk(&c.shape, &mut shown);
-    }
+    let shown = support::painted_texts(&mut h);
     assert!(
         shown.iter().any(|t| t.contains("99.0.0 is out")),
         "not said: {shown:?}"

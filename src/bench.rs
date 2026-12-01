@@ -517,6 +517,7 @@ pub fn run(opts: &BenchOptions) -> Result<BenchReport, String> {
             bloom: opts.bloom,
             sky: opts.sky,
             overlay: Default::default(),
+            city: None,
         };
         let t_hand = Instant::now();
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {

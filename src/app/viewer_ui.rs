@@ -15,14 +15,8 @@ type RowFn<'a> = dyn FnMut(&mut Ui, usize) + 'a;
 pub const SWAP_GAP: f32 = 0.5;
 /// How long a new content fades in (and a jump of it cross-fades).
 pub const FADE: f32 = 0.3;
-/// The most often the content jumps - a scroll or a page by the keys or
-/// the buttons: what a held key asks for adds up, and is shown half a
-/// second apart (as a new file is), each jump cross-faded from what was
-/// shown (FADE). A file of stripes scrolled at a key's repeat reverses at
-/// most twice a second, never sharply - a reversal counts as two
-/// transitions (half the panel brightening while half darkens): four in a
-/// second, within the rule's six (and the flash guard sees the panel too).
-pub const JUMP_GAP: f32 = 0.5;
+/// The viewer panel's least width (points).
+const MIN_PANEL: f32 = 320.0;
 
 /// The viewer's state.
 pub struct ViewerUi {
@@ -42,13 +36,18 @@ pub struct ViewerUi {
     /// Lines down (the keys' scrolling).
     pub scroll: f32,
     /// Where the keys and buttons ask to go (lines down, the page), not
-    /// shown yet ([`JUMP_GAP`]).
+    /// shown yet (the window's one clock: [`overlay::UI_GAP`]).
     pub pending: Option<(f32, usize)>,
     /// A text's next window being read.
     pub loading_more: bool,
     /// Where the panel, the building and the legend were drawn last (the
     /// screen's points): never one over another where there is room.
     pub drawn: Option<(Rect, Option<Rect>, Option<Rect>)>,
+    /// The panel's side (left: true) and when it last changed: it moves
+    /// to the other only for clearly more room, at most every half second,
+    /// cross-faded - an orbit round the building is no panel jumping
+    /// across the picture.
+    pub side: Option<(bool, f32)>,
 }
 
 impl App {
@@ -68,7 +67,7 @@ impl App {
         }
         // (one new view every half second at most: see SWAP_GAP)
         let now = self.time();
-        if now - self.viewer_last < SWAP_GAP {
+        if now - self.viewer_last < SWAP_GAP || !self.ui_change_due() {
             self.viewer_pending = Some((i, node));
             return;
         }
@@ -171,6 +170,7 @@ impl App {
             pending: None,
             loading_more: false,
             drawn: None,
+            side: None,
         });
         self.world_version += 1;
         let tx = self.bg_tx.clone();
@@ -182,6 +182,8 @@ impl App {
                 let _ = tx.send(Bg::Viewer(seq, Box::new(r)));
                 wake();
             });
+        // (a change of the window as a whole: on the one clock)
+        self.cross_fade();
     }
 
     /// Closes the viewer (Esc): its reading stops.
@@ -306,12 +308,12 @@ impl App {
             .collect()
         });
         let pages = self.viewer_pages();
-        let now = self.time();
+        let due = self.ui_change_due();
         let Some(v) = self.viewer.as_mut() else {
             return;
         };
         // (what the keys ask adds up to where the last asked: shown at
-        // most every JUMP_GAP)
+        // most every UI_GAP, the window's one clock)
         let (mut scroll, mut page) = v.pending.unwrap_or((v.scroll, v.page));
         for k in &pressed {
             match k {
@@ -332,8 +334,10 @@ impl App {
                 _ => {}
             }
         }
-        if !pressed.is_empty() && (scroll, page) != (v.scroll, v.page) {
-            v.pending = Some((scroll, page));
+        if !pressed.is_empty() {
+            // (back where it is shown: nothing waits - Down, Down, Up ends
+            // a line down, not two)
+            v.pending = ((scroll, page) != (v.scroll, v.page)).then_some((scroll, page));
         }
         if self.viewer_jumps_free {
             // (the tests': every key at once - the guard alone)
@@ -343,11 +347,10 @@ impl App {
             return;
         }
         if let Some((sc, pg)) = v.pending {
-            if now - self.viewer_jump_at >= JUMP_GAP {
+            if due {
                 (v.scroll, v.page) = (sc, pg);
                 v.pending = None;
-                self.viewer_jump_at = now;
-                self.viewer_fade_start = true;
+                self.cross_fade();
             } else {
                 ctx.request_repaint_after(Duration::from_millis(30));
             }
@@ -443,11 +446,36 @@ impl App {
             Some(r) if r.is_positive() => (r.left() - rect.left(), rect.right() - r.right()),
             _ => (rect.width() * 0.5, rect.width() * 0.5),
         };
-        let left_side = room_left >= room_right;
-        let room = room_left.max(room_right) - 24.0;
+        let want_left = room_left >= room_right;
+        let room_of = |left: bool| if left { room_left } else { room_right };
+        let now = self.time();
+        let left_side = match v.side {
+            None => want_left,
+            Some((was, _)) if was == want_left => was,
+            Some((was, at)) => {
+                // (the other side: only for a quarter of the view more
+                // room - or any more when this side has too little for the
+                // narrowest panel, which would lie over the building - and
+                // not again within half a second)
+                let more = room_of(!was) - room_of(was);
+                let cramped = room_of(was) - 24.0 < MIN_PANEL;
+                if (more > rect.width() * 0.25 || (cramped && more > 0.0))
+                    && now - at >= SWAP_GAP
+                    && self.ui_change_due()
+                {
+                    !was
+                } else {
+                    was
+                }
+            }
+        };
+        let side_changed = v.side.is_some_and(|(was, _)| was != left_side);
+        // (the room of the side it stands on: kept on the narrower one, it
+        // is narrower - never over the building)
+        let room = room_of(left_side) - 24.0;
         let w = (rect.width() * 0.48)
-            .clamp(320.0, 900.0)
-            .min(room.max(320.0))
+            .clamp(MIN_PANEL, 900.0)
+            .min(room.max(MIN_PANEL))
             .min(rect.width() - 24.0);
         let mut h = (rect.height() * 0.76).min(rect.height() - 24.0);
         // (a picture: the panel as tall as it and its details, no empty
@@ -513,6 +541,9 @@ impl App {
         let ctx = ui.ctx().clone();
         let v = self.viewer.as_mut().unwrap();
         v.drawn = drawn;
+        if v.side.is_none_or(|(was, _)| was != left_side) {
+            v.side = Some((left_side, now));
+        }
         // the picture's texture, made once
         if v.texture.is_none()
             && let Some(Ok(View {
@@ -529,7 +560,7 @@ impl App {
         // (the view lent out while the panel is drawn: the panel changes
         // its page and scrolling)
         let shown = v.view.take();
-        let area = egui::Area::new(egui::Id::unique("afm-viewer"))
+        egui::Area::new(egui::Id::unique("afm-viewer"))
             .fixed_pos(panel.min)
             .order(egui::Order::Foreground)
             .show(&ctx, |ui| {
@@ -581,7 +612,9 @@ impl App {
                     });
             });
         v.view = shown;
-        self.viewer_layer = Some(area.response.layer_id);
+        if side_changed {
+            self.cross_fade();
+        }
         if close {
             self.close_viewer();
         }

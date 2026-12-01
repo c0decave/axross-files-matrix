@@ -42,8 +42,10 @@ fn env_written(path: &std::path::Path) -> String {
 fn what_the_program_set_for_itself_stays_with_it() {
     // SAFETY: the only test of this process, before it starts any thread
     unsafe {
+        // (a value of its own: a mark a child is given anew - the
+        // restarted version's readiness - is no inherited one)
         for name in OURS {
-            std::env::set_var(name, "1");
+            std::env::set_var(name, "inherited");
         }
         std::env::set_var("AFM_USER_KEEPS", "yes");
     }
@@ -79,7 +81,62 @@ fn what_the_program_set_for_itself_stays_with_it() {
         let env = env_written(path);
         for name in OURS {
             assert!(
-                !env.lines().any(|l| l.starts_with(&format!("{name}="))),
+                !env.lines().any(|l| l == format!("{name}=inherited")),
+                "{who} has {name}"
+            );
+        }
+        assert!(
+            env.contains("AFM_USER_KEEPS=yes"),
+            "{who}: the user's variable"
+        );
+    }
+    // and the programs of its own it starts (review 9): axross asked for
+    // its --help, the readers' process, the new version after an update
+    let script = |name: &str, out: &std::path::Path, then: &str| -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join(name);
+        std::fs::write(
+            &p,
+            format!("#!/bin/sh\nenv > '{}'\n{then}\n", out.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    };
+    let asked = dir.join("asked");
+    let ax = script(
+        "axross",
+        &asked,
+        "echo 'usage: axross [--profile NAME] [PATH ...]'",
+    );
+    let _ = axross_files_matrix::open::axross_help(&ax);
+    let reader = dir.join("reader");
+    let child = script("readers", &reader, "exit 0");
+    let _ = axross_files_matrix::viewer::child::open(
+        &child,
+        // (a picture: read in that process - text is read here)
+        &axross_files_matrix::viewer::MemFile(
+            axross_files_matrix::samples::png(4, 4, 1),
+            "a.png".into(),
+        ),
+        "a.png",
+        &axross_files_matrix::viewer::Progress::default(),
+    );
+    let restarted = dir.join("restarted");
+    let new = script("new-version", &restarted, "exit 0");
+    let bytes = std::fs::read(&new).unwrap();
+    let mut sum = [0u8; 32];
+    sum.copy_from_slice(ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref());
+    let _ = axross_files_matrix::update::restart(&new, &sum, Duration::from_secs(2));
+    for (who, path) in [
+        ("axross asked for its help", &asked),
+        ("the readers' process", &reader),
+        ("the new version", &restarted),
+    ] {
+        let env = env_written(path);
+        for name in OURS {
+            assert!(
+                !env.lines().any(|l| l == format!("{name}=inherited")),
                 "{who} has {name}"
             );
         }

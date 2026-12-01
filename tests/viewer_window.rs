@@ -80,12 +80,17 @@ fn view(h: &mut Harness<'static, App>, name: &str) -> ViewKind {
         h.step();
     }
     h.state_mut().open_viewer();
+    let island = h.state_mut().islands[i].id;
     let start = Instant::now();
     loop {
         h.state_mut().pump(Duration::from_millis(5));
         h.step();
         let app = h.state_mut();
+        // (the view before stays until the new one's turn: the chosen
+        // file's view, not the one shown before it)
         if let Some(v) = &app.viewer
+            && v.island == island
+            && v.node == n
             && let Some(r) = &v.view
         {
             return match r {
@@ -167,12 +172,18 @@ fn local_files_open_in_the_city_and_close_with_esc() {
     view(&mut h, "report.pdf");
     h.run_steps(2);
     h.key_press(egui::Key::ArrowRight);
-    h.run_steps(2);
-    assert!(
-        h.query_all_by_label_contains("page 2 of 3")
-            .next()
-            .is_some()
-    );
+    // (a page turned at most twice a second, on the window's one clock:
+    // the view just came, and the inspector's preview may still swap - the
+    // turn waits for its turn, two seconds at most)
+    let mut turned = false;
+    for _ in 0..60 {
+        h.step();
+        if h.query_all_by_label_contains("page 2 of 3").next().is_some() {
+            turned = true;
+            break;
+        }
+    }
+    assert!(turned, "page 2 never shown");
     let pages = match &h.state_mut().viewer.as_ref().unwrap().view {
         Some(Ok(v)) => match &v.body {
             Body::Pdf { pages } => pages.clone(),

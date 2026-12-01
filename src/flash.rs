@@ -356,14 +356,10 @@ impl FlashGuard {
                 *s = (0, 0);
             }
         }
-        // (and the zoom that lines the whole picture up best: the wheel, a
-        // flight straight ahead - the picture grows or shrinks about its
-        // middle, which no shift of a field explains near the middle)
-        let zoom = if self.moving {
-            motion_zoom(&lum[..n], &self.prev_lum, grid)
-        } else {
-            None
-        };
+        // (a zoom - the wheel, a flight straight ahead - is no free pass:
+        // what it turns at the same moment counts as any change does; only
+        // a shift, a turn's or a pan's, is lined up - review 9: a wheel
+        // spun at 240 Hz flashed, taken for motion)
         let moved = |prev: &[f32], now: &[f32], i: usize| -> f32 {
             let (dx, dy) = shifts[i];
             let (x, y) = ((i % gw) as i32 - dx, (i / gw) as i32 - dy);
@@ -372,11 +368,7 @@ impl FlashGuard {
             } else {
                 i
             };
-            let shifted = (now[i] - prev[j]).abs();
-            match zoom {
-                Some(z) if !fixed[i] => shifted.min((now[i] - zoomed(prev, i, z, grid)).abs()),
-                _ => shifted,
-            }
+            (now[i] - prev[j]).abs()
         };
         for i in 0..n {
             if let Some(d) = self.lum[i].push(lum[i], STEP, true) {
@@ -622,42 +614,6 @@ fn motion_shifts(
     nearest.iter().map(|&k| best[k]).collect()
 }
 
-/// The last frame's value at cell `i` were the picture grown by `z` about
-/// its middle (bilinear between cells).
-fn zoomed(prev: &[f32], i: usize, z: f32, grid: Grid) -> f32 {
-    let (gw, gh) = (grid.w, grid.h);
-    let (cx, cy) = (gw as f32 * 0.5, gh as f32 * 0.5);
-    let x = ((i % gw) as f32 + 0.5 - cx) / z + cx - 0.5;
-    let y = ((i / gw) as f32 + 0.5 - cy) / z + cy - 0.5;
-    let (x0, y0) = (x.floor(), y.floor());
-    let (fx, fy) = (x - x0, y - y0);
-    let at = |xx: f32, yy: f32| {
-        let xx = xx.clamp(0.0, gw as f32 - 1.0) as usize;
-        let yy = yy.clamp(0.0, gh as f32 - 1.0) as usize;
-        prev[yy * gw + xx]
-    };
-    let top = at(x0, y0) * (1.0 - fx) + at(x0 + 1.0, y0) * fx;
-    let bottom = at(x0, y0 + 1.0) * (1.0 - fx) + at(x0 + 1.0, y0 + 1.0) * fx;
-    top * (1.0 - fy) + bottom * fy
-}
-
-/// The zoom (about the picture's middle, from a sixth smaller to a sixth
-/// larger) that explains the change from the last frame much better than
-/// none, if one does.
-fn motion_zoom(now: &[f32], prev: &[f32], grid: Grid) -> Option<f32> {
-    let cost = |z: f32| -> f32 {
-        (0..now.len())
-            .map(|i| (now[i] - zoomed(prev, i, z, grid)).abs())
-            .sum::<f32>()
-    };
-    let still = cost(1.0);
-    let best = [0.85f32, 0.9, 0.95, 0.975, 1.025, 1.05, 1.1, 1.15]
-        .into_iter()
-        .map(|z| (z, cost(z)))
-        .min_by(|a, b| a.1.total_cmp(&b.1))?;
-    (best.1 < still * 0.7).then_some(best.0)
-}
-
 /// A veil's cells with soft edges: the larger of 80 % of a cell's own
 /// level and its neighbourhood's mean (five cells each way).
 fn soften(target: &[f32], grid: Grid) -> Vec<f32> {
@@ -896,7 +852,6 @@ mod tests {
                 let t = std::time::Instant::now();
                 for _ in 0..20 {
                     std::hint::black_box(motion_shifts(&now, &prev, grid, &origins, &nearest));
-                    std::hint::black_box(motion_zoom(&now, &prev, grid));
                 }
                 t.elapsed().as_secs_f64() * 1000.0 / 20.0
             })
@@ -1200,7 +1155,10 @@ mod tests {
             }
             g.engaged
         };
-        assert_eq!(run(false), 0, "over the city: the view's motion");
+        // (over the city too, since review 9: no zoom explains it away -
+        // only a shift is lined up, and a pattern reversing at 15 Hz over a
+        // whole field is a flash wherever it is)
+        assert!(run(false) > 0, "over the city: a flash");
         assert!(run(true) > 0, "over egui's drawing: a flash");
     }
 }

@@ -13,7 +13,7 @@ use support::{Scratch, options};
 
 const CANARY: &str = "CANARY";
 
-fn texts(h: &Harness<'static, App>) -> Vec<String> {
+fn texts(h: &mut Harness<'static, App>) -> Vec<String> {
     let mut out = Vec::new();
     for n in std::iter::once(h.root()).chain(h.root().children_recursive()) {
         let a = n.accesskit_node();
@@ -21,20 +21,12 @@ fn texts(h: &Harness<'static, App>) -> Vec<String> {
         out.extend(a.value());
         out.extend(a.description());
     }
-    fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
-        match shape {
-            egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
-            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
-            _ => {}
-        }
-    }
-    for c in &h.output().shapes {
-        walk(&c.shape, &mut out);
-    }
+    // (what is painted: egui's output and what the city's renderer drew)
+    out.extend(support::painted_texts(h));
     out
 }
 
-fn leaks(h: &Harness<'static, App>, step: &str, found: &mut Vec<String>) {
+fn leaks(h: &mut Harness<'static, App>, step: &str, found: &mut Vec<String>) {
     for t in texts(h) {
         if t.to_uppercase().contains(CANARY) {
             found.push(format!("{step}: {t:?}"));
@@ -65,7 +57,7 @@ fn the_gpus_model_is_a_part_too() {
         }
         h.run_steps(3);
         let _ = h.render();
-        leaks(&h, step, &mut found);
+        leaks(&mut h, step, &mut found);
     }
     // (the level of detail's line, as written to stderr)
     for _ in 0..40 {
@@ -78,5 +70,5 @@ fn the_gpus_model_is_a_part_too() {
     h.state_mut().set_anonymous(false);
     h.state_mut().settings_open = true;
     h.run_steps(3);
-    assert!(texts(&h).iter().any(|t| t.contains(CANARY)));
+    assert!(texts(&mut h).iter().any(|t| t.contains(CANARY)));
 }

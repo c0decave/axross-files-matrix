@@ -82,6 +82,9 @@ pub const VIVID_TURN_RATE: f32 = 80.0 * std::f32::consts::PI / 180.0;
 /// How fast the orbit's zoom may go: this many times nearer or farther a
 /// second at most.
 pub const ZOOM_RATE: f32 = 2.0;
+/// How far ahead of the view the wheel's notches may set the zoom's goal
+/// (seconds of zoom at [`ZOOM_RATE`]).
+pub const ZOOM_AHEAD: f32 = 0.5;
 
 pub const WARP_SECONDS: f32 = 0.6;
 /// How fast free flight takes up a new velocity, and lets go of one (s).
@@ -382,7 +385,16 @@ impl Camera {
                 let far = (self.world * ORBIT_FAR).max(2000.0);
                 if input.scroll != 0.0 {
                     let from = self.zoom_goal.unwrap_or(self.distance);
-                    self.zoom_goal = Some((from * 0.88f32.powf(input.scroll)).clamp(2.0, far));
+                    let mut goal = (from * 0.88f32.powf(input.scroll)).clamp(2.0, far);
+                    // (notches add up to half a second of zoom ahead at
+                    // most: a wheel spun freely - hundreds of notches a
+                    // second - zooms as a steady one does, and stops soon
+                    // after it)
+                    if !self.vivid {
+                        let ahead = ZOOM_RATE.powf(ZOOM_AHEAD);
+                        goal = goal.clamp(self.distance / ahead, self.distance * ahead);
+                    }
+                    self.zoom_goal = Some(goal);
                 }
                 if let Some(goal) = self.zoom_goal {
                     // (vivid motion: as far as asked at once)
@@ -818,14 +830,16 @@ mod tests {
             d0 / cam.distance
         );
         assert!(most <= ZOOM_RATE.powf(1.0 / 60.0) * 1.001);
+        // let go: the zoom goes on half a second at most (the notches set
+        // its goal no further ahead) and stops
+        let at_stop = cam.distance;
         for _ in 0..1200 {
             cam.update(1.0 / 60.0, &Input::default(), &|_| false);
         }
-        let asked = d0 * 0.88f32.powi(60);
+        let after = at_stop / cam.distance;
         assert!(
-            (cam.distance - asked.max(2.0)).abs() < 1.0,
-            "{} {asked}",
-            cam.distance
+            after <= ZOOM_RATE.powf(ZOOM_AHEAD) * 1.01,
+            "went on {after} times nearer"
         );
         assert!(cam.zoom_goal.is_none());
     }

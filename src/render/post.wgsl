@@ -25,7 +25,9 @@ struct Globals {
     look: vec4<f32>,
     lens: vec4<f32>,
     flow: vec4<f32>,        // xyz: the eye's velocity (m/s), w: how fast the view turns (rad/s)
-    overlay: vec4<f32>,     // x: egui's drawing laid over (1), y: its cross-fade from the last (1: the new only)
+    overlay: vec4<f32>,     // x: egui's drawing laid over (1), y: its cross-fade from the last (1: the new only), zw: the frame's size (pixels)
+    frame: vec4<f32>,       // the city's corner and size in the frame (shares of it)
+    fade: vec4<f32>,        // x: how far the cross-fade under way was when a new one began, y: this frame's share of the city as shown
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -38,6 +40,8 @@ struct Globals {
 // it was when a cross-fade began: premultiplied, sRGB-encoded
 @group(1) @binding(5) var t5: texture_2d<f32>;
 @group(1) @binding(6) var t6: texture_2d<f32>;
+// the frame as shown the frame before (the frame pass reads it)
+@group(1) @binding(7) var t7: texture_2d<f32>;
 
 struct FullOut {
     @builtin(position) pos: vec4<f32>,
@@ -142,12 +146,21 @@ fn veil_at(uv: vec2<f32>) -> f32 {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
-// the picture as the city makes it: the scene and its bloom, toned,
-// sRGB-encoded (and the tests' signal) - what the flash guard measures
-fn raw_at(uv: vec2<f32>) -> vec3<f32> {
+// the picture as the city makes it at `uv` of the city's own picture:
+// the scene and its bloom, toned, sRGB-encoded (and the tests' signal)
+fn city_at(uv: vec2<f32>) -> vec3<f32> {
     let c = textureSampleLevel(t0, s, uv, 0.0).rgb + textureSampleLevel(t1, s, uv, 0.0).rgb * g.rain.w;
     let o = to_srgb(1.0 - exp(-c * g.params.y));
     return test_picture(o, uv);
+}
+
+// a place of the frame (the whole window) in the city's picture
+fn to_city(uv: vec2<f32>) -> vec2<f32> {
+    return (uv - g.frame.xy) / max(g.frame.zw, vec2<f32>(1e-6));
+}
+
+fn in_city(cuv: vec2<f32>) -> bool {
+    return all(cuv >= vec2<f32>(0.0)) && all(cuv <= vec2<f32>(1.0));
 }
 
 // egui's drawing over the city at `uv` (premultiplied; none: 0)
@@ -164,12 +177,6 @@ fn over_at(uv: vec2<f32>) -> vec4<f32> {
     return mix(textureSampleLevel(t6, s, uv, 0.0), now, fade);
 }
 
-// the picture as shown before the veil: the city's, egui's drawing over it
-// - what the flash guard measures and the slow average follows
-fn shown_at(uv: vec2<f32>) -> vec3<f32> {
-    let o = over_at(uv);
-    return raw_at(uv) * (1.0 - o.a) + o.rgb;
-}
 
 // The tests' flashing pictures (debug.x the signal 0..1, .y which, .z and
 // .w its sizes; all 0 in use): for the guard's tests.
@@ -208,21 +215,38 @@ fn test_picture(o: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
     return mix(o, col, k);
 }
 
-// the picture shown: the warp, scanlines, vignette, the veil; sRGB out
+// the cross-fade under way as shown (a new one begins from it)
 @fragment
-fn fs_final(in: FullOut) -> @location(0) vec4<f32> {
+fn fs_overlay_mix(in: FullOut) -> @location(0) vec4<f32> {
+    let now = textureSampleLevel(t5, s, in.uv, 0.0);
+    return mix(textureSampleLevel(t6, s, in.uv, 0.0), now, g.fade.x);
+}
+
+// the picture shown: the warp, scanlines, vignette, the veil; sRGB out
+// The frame as shown, before the veil: the city (the warp's streaks, the
+// motion's blend with the slow average) and egui's drawing over it - as a
+// 60 Hz display shows it, at any refresh rate: blended with the frame shown
+// before (t7) by this frame's share of a sixtieth of a second (all of it at
+// 60 Hz): fine detail swept past by a zoom, text scrolled, flicker per
+// pixel no faster than a 60 Hz display can show (review 9: the wheel at
+// 240 Hz read C 11, unveiled). Alpha: what of it is not the city (egui's
+// drawing over it, and all beside it) - no scanlines, no vignette there.
+@fragment
+fn fs_frame(in: FullOut) -> @location(0) vec4<f32> {
     let warp = g.highlight.w;
     var o = vec3<f32>(0.0);
-    if (warp > 0.001) {
-        // streaks towards the middle
+    let cuv = to_city(in.uv);
+    let inside = in_city(cuv);
+    if (inside && warp > 0.001) {
+        // streaks towards the city's middle
         let center = vec2<f32>(0.5, 0.5);
         for (var k = 0; k < 8; k++) {
             let f = f32(k) / 7.0;
-            o += raw_at(center + (in.uv - center) * (1.0 - warp * 0.12 * f));
+            o += city_at(center + (cuv - center) * (1.0 - warp * 0.12 * f));
         }
         o /= 8.0;
-    } else {
-        o = raw_at(in.uv);
+    } else if (inside) {
+        o = city_at(cuv);
     }
     // a fast turn or flight: the picture a little towards its slow average
     // (the large shapes sweeping across it change each pixel less sharply;
@@ -233,10 +257,21 @@ fn fs_final(in: FullOut) -> @location(0) vec4<f32> {
         o = mix(o, slow.rgb, mb * (1.0 - slow.a));
     }
     // egui's drawing laid over: the veil, the guard's measure and the slow
-    // average take it as part of the picture (no scanlines, no vignette
-    // on it - as egui draws them)
+    // average take it as part of the picture
     let ov = over_at(in.uv);
     o = o * (1.0 - ov.a) + ov.rgb;
+    let not_city = select(1.0, ov.a, inside);
+    let last = textureSampleLevel(t7, s, in.uv, 0.0);
+    return mix(last, vec4<f32>(o, not_city), g.fade.y);
+}
+
+// the picture shown: the frame as shown (t0), the veil, scanlines and the
+// vignette on the city; sRGB out
+@fragment
+fn fs_final(in: FullOut) -> @location(0) vec4<f32> {
+    let shown = textureSampleLevel(t0, s, in.uv, 0.0);
+    var o = shown.rgb;
+    let cuv = to_city(in.uv);
     // the flash guard's veil: towards the picture's own slow average
     // (a third of a second: what flickers is held still), dimmed by at
     // most 40 % - never black: the city stays in sight where it is calmed
@@ -249,10 +284,10 @@ fn fs_final(in: FullOut) -> @location(0) vec4<f32> {
     // scanlines: every third pixel row a little darker, never flickering
     let row = in.pos.y;
     let line = 0.5 - 0.5 * cos(row * 6.2831853 / 3.0);
-    let city = 1.0 - ov.a;
+    let city = 1.0 - shown.a;
     o *= 1.0 - g.sky_horizon.w * line * city;
     // vignette
-    let q = in.uv * 2.0 - 1.0;
+    let q = cuv * 2.0 - 1.0;
     o *= mix(1.0, smoothstep(1.6, 0.35, length(q)), 0.4 * city);
     o = clamp(o, vec3<f32>(0.0), vec3<f32>(1.0));
     // (straight into the window's frame: linear where it wants linear)
@@ -263,13 +298,13 @@ fn fs_final(in: FullOut) -> @location(0) vec4<f32> {
 }
 
 // the slow average of the picture (the veil's ground, the motion's
-// blend), at half the size: t2 the average so far, t0 and t1 the scene and
-// its bloom now
+// blend), at half the size: t2 the average so far, t0 the frame as shown
 @fragment
 fn fs_history(in: FullOut) -> @location(0) vec4<f32> {
     let before = textureSample(t2, s, in.uv);
     let prev = before.rgb;
-    var now = shown_at(in.uv);
+    let frame = textureSample(t0, s, in.uv);
+    var now = frame.rgb;
     // (of the picture as shown: where the veil lies, veiled - the average
     // follows what is seen, and a flash under the veil settles in it)
     if (g.params.z > 0.5) {
@@ -278,7 +313,7 @@ fn fs_history(in: FullOut) -> @location(0) vec4<f32> {
     }
     // (alpha: where egui's drawing has been lately - the motion's blend
     // leaves it out)
-    let cover = over_at(in.uv).a;
+    let cover = frame.a;
     return vec4<f32>(mix(prev, now, g.params.w), mix(before.a, cover, g.params.w));
 }
 
@@ -294,7 +329,8 @@ const LUMA_TAPS: i32 = 16;
 @fragment
 fn fs_luma(in: FullOut) -> @location(0) vec4<f32> {
     // (the grid's size: cells of 16 pixels, as crate::flash::grid_for)
-    let cells = clamp(ceil(g.viewport.xy / 16.0), vec2<f32>(24.0, 14.0), vec2<f32>(160.0, 100.0));
+    // (of the whole frame)
+    let cells = clamp(ceil(g.overlay.zw / 16.0), vec2<f32>(24.0, 14.0), vec2<f32>(160.0, 100.0));
     let base = floor(in.pos.xy) / cells;
     let n = f32(LUMA_TAPS);
     var l = 0.0;
@@ -304,13 +340,14 @@ fn fs_luma(in: FullOut) -> @location(0) vec4<f32> {
     for (var y = 0; y < LUMA_TAPS; y++) {
         for (var x = 0; x < LUMA_TAPS; x++) {
             let uv = base + (vec2<f32>(f32(x), f32(y)) + 0.5) / (n * cells);
-            let c = from_srgb(shown_at(uv));
+            let shown = textureSampleLevel(t0, s, uv, 0.0);
+            let c = from_srgb(shown.rgb);
             let v = luma(c);
             l += v;
             if (y < LUMA_TAPS / 2) {
                 top += v;
             }
-            cover += over_at(uv).a;
+            cover += shown.a;
             let sum = c.r + c.g + c.b;
             if (sum > 0.0 && c.r / sum >= 0.8) {
                 red += 320.0 * max(0.0, c.r - c.g - c.b);

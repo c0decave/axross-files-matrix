@@ -48,8 +48,33 @@ pub fn options(scratch: &Scratch) -> StartOptions {
         step: Some(1.0 / 30.0),
         // (no axross of this machine's: the tests give their own)
         axross: Some(PathBuf::from("/nonexistent/axross")),
+        // (what is drawn kept: egui's output no longer holds it - the
+        // city's renderer draws it)
+        keep_drawn: true,
         ..StartOptions::default()
     }
+}
+
+/// Every text the window painted last frame: egui's own output and what
+/// the city's renderer drew for it.
+pub fn painted_texts(
+    h: &mut egui_kittest::Harness<'static, axross_files_matrix::app::App>,
+) -> Vec<String> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for c in &h.output().shapes {
+        walk(&c.shape, &mut out);
+    }
+    for c in h.state_mut().drawn() {
+        walk(&c.shape, &mut out);
+    }
+    out
 }
 
 /// Whether a GPU (or lavapipe) is there to render with; without one the

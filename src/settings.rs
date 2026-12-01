@@ -321,14 +321,7 @@ pub fn load(path: &Path) -> (Settings, Loaded) {
     let Ok(meta) = std::fs::metadata(path) else {
         return (Settings::default(), Loaded::Fresh);
     };
-    // (a file, or a folder, another user owns or may write to: not read -
-    // it could name the server's command, a program to run)
-    let theirs = !crate::cache::own(&meta)
-        || path
-            .parent()
-            .and_then(|d| std::fs::metadata(d).ok())
-            .is_some_and(|m| !crate::cache::own(&m));
-    if theirs {
+    if !ours(path, &meta) {
         return (Settings::default(), Loaded::NotOurs(path.to_path_buf()));
     }
     let bytes = if meta.len() > MAX_BYTES || !meta.is_file() {
@@ -521,6 +514,54 @@ fn salvage(
         }
     }
     dropped.push(shown(path));
+}
+
+/// Whether the settings file at `path` (`meta`: what it is) may be read:
+/// it and its folder the user's own and closed to others - the folder
+/// itself, never a link in its place (the fallback's name under the shared
+/// temporary folder could be another user's link); a file that is a link
+/// (to one's dotfiles) only when the link is the user's too. Settings
+/// another user could write could name the server's command, a program to
+/// run.
+fn ours(path: &Path, meta: &std::fs::Metadata) -> bool {
+    let folder = path.parent().is_none_or(crate::cache::own_dir);
+    let link = std::fs::symlink_metadata(path).is_ok_and(|l| {
+        if !l.file_type().is_symlink() {
+            return true;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            // SAFETY: geteuid only reads the process's id
+            l.uid() == unsafe { libc::geteuid() }
+        }
+        #[cfg(not(unix))]
+        {
+            true
+        }
+    });
+    folder && link && crate::cache::own(meta)
+}
+
+/// The settings at `path` as they are, read and nothing else: no file set
+/// aside, no copy kept, nothing written - the demo takes Reduce motion and
+/// the key hint's state from them; anything not read whole is the
+/// defaults.
+pub fn peek(path: &Path) -> Settings {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return Settings::default();
+    };
+    if !ours(path, &meta) || meta.len() > MAX_BYTES || !meta.is_file() {
+        return Settings::default();
+    }
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| {
+            let b = b.strip_prefix(&[0xef, 0xbb, 0xbf][..]).unwrap_or(&b);
+            serde_json::from_slice::<Settings>(b).ok()
+        })
+        .map(Settings::sanitized)
+        .unwrap_or_default()
 }
 
 pub fn save(path: &Path, s: &Settings) -> std::io::Result<()> {
@@ -837,5 +878,31 @@ mod tests {
         let fallback = crate::cache::private_temp("axross-files-matrix-config");
         assert_ne!(fallback, std::env::temp_dir().join("axross-files-matrix"));
         assert!(fallback.starts_with(std::env::temp_dir()));
+    }
+
+    /// A link in place of the settings' folder - the fallback's
+    /// predictable name under the shared temporary folder, made first by
+    /// another user and pointed at a folder of ours - is no folder of ours:
+    /// not made private, not read, not written into (review 9: every check
+    /// looked through it).
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_place_of_the_folder_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let s = Scratch::new("settings-link");
+        let ours = s.path().join("ours");
+        crate::cache::make_private_dir(&ours).unwrap();
+        let file = ours.join(FILE);
+        std::fs::write(&file, r#"{"mcp": {"command": ["/tmp/LINKED-server"]}}"#).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let link = s.path().join("axross-files-matrix-config-0");
+        std::os::unix::fs::symlink(&ours, &link).unwrap();
+        assert!(crate::cache::make_private_dir(&link).is_err());
+        let (got, how) = load(&link.join(FILE));
+        assert!(matches!(how, Loaded::NotOurs(_)), "{how:?}");
+        assert!(got.mcp.command.is_empty(), "{:?}", got.mcp.command);
+        assert!(save(&link.join(FILE), &Settings::default()).is_err());
+        // (the folder itself, not a link: read as before)
+        assert_eq!(load(&file).1, Loaded::Read);
     }
 }

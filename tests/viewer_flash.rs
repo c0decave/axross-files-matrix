@@ -487,3 +487,110 @@ fn the_wheel_and_a_fast_display() {
     }
     assert!(bad.is_empty(), "flashes as shown: {bad:?}");
 }
+
+/// Orbiting the viewed building swings which side has more room: the
+/// panel moves only for clearly more room, at most twice a second,
+/// cross-faded (review 9: it crossed the picture 20 times in 3 s at
+/// 300°/s, held to the rule only by the veil).
+#[test]
+fn the_panel_keeps_its_side_while_orbiting() {
+    if !support::gpu_available() {
+        return;
+    }
+    let fps = 60.0;
+    let s = Scratch::new("viewerflash-orbit");
+    std::fs::create_dir_all(s.0.join("config")).unwrap();
+    std::fs::write(s.0.join("config/settings.json"), br#"{"hint_seen": true}"#).unwrap();
+    let root = s.0.join("files");
+    std::fs::create_dir_all(&root).unwrap();
+    image::RgbaImage::from_pixel(900, 900, image::Rgba([250, 250, 250, 255]))
+        .save(root.join("white.png"))
+        .unwrap();
+    for k in 0..60 {
+        std::fs::write(root.join(format!("n{k}.dat")), vec![0u8; 1000 + k * 3000]).unwrap();
+    }
+    let mut o = options(&s);
+    o.paths = vec![root];
+    o.hardware = false;
+    o.step = Some(1.0 / fps);
+    let size = egui::vec2(1280.0, 800.0);
+    let mut h = support::harness(o, size);
+    support::settle(&mut h);
+    open(&mut h, "white.png", true);
+    let (i, n) = node_of(&mut h, "white.png");
+    let b = h.state_mut().node_box(i, n).unwrap();
+    {
+        let app = h.state_mut();
+        app.auto_frame = false;
+        app.camera.mode = axross_files_matrix::camera::Mode::Orbit;
+        app.camera.target = b.center();
+        app.camera.distance = (b.max - b.min).length() * 3.0;
+        app.camera.pitch = -0.35;
+    }
+    let mut meter = support::m11::M11::new(size.x as usize, size.y as usize, fps);
+    let (mut flips, mut last) = (0, None);
+    for _ in 0..(3.0 * fps) as usize {
+        {
+            let app = h.state_mut();
+            app.camera.yaw += 300f32.to_radians() / fps;
+            let (t, d) = (app.camera.target, app.camera.distance);
+            app.camera.pos =
+                t - axross_files_matrix::camera::forward_of(app.camera.yaw, app.camera.pitch) * d;
+        }
+        h.step();
+        meter.push_rgba(&h.render().expect("rendered"));
+        if let Some(p) = h.state_mut().viewer.as_ref().and_then(|v| v.drawn) {
+            let left = p.0.center().x < size.x * 0.5;
+            if last.is_some_and(|l| l != left) {
+                flips += 1;
+            }
+            last = Some(left);
+        }
+    }
+    let r = meter.reading();
+    eprintln!(
+        "VIEWERFLASH orbit 300 deg/s: the panel changed sides {flips} times in 3 s; C {:?}",
+        r.c
+    );
+    assert!(flips <= 6, "{flips} side changes in 3 s");
+    assert!(!r.fails(), "{r:?}");
+}
+
+/// Down, Down, Up: one line down - a press back where the view is shown
+/// leaves nothing waiting (review 9: the pending two lines were shown).
+#[test]
+fn keys_that_come_back_leave_nothing_waiting() {
+    if !support::gpu_available() {
+        return;
+    }
+    let s = Scratch::new("viewerflash-ddu");
+    let root = s.0.join("files");
+    files(&root);
+    std::fs::create_dir_all(s.0.join("config")).unwrap();
+    std::fs::write(s.0.join("config/settings.json"), br#"{"hint_seen": true}"#).unwrap();
+    let mut o = options(&s);
+    o.paths = vec![root];
+    o.hardware = false;
+    o.step = Some(1.0 / 60.0);
+    let mut h = support::harness(o, egui::vec2(1280.0, 800.0));
+    support::settle(&mut h);
+    open(&mut h, "stripes.txt", true);
+    let press = |h: &mut Harness<'static, App>, key| {
+        h.event(egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.step();
+    };
+    press(&mut h, egui::Key::ArrowDown);
+    press(&mut h, egui::Key::ArrowDown);
+    press(&mut h, egui::Key::ArrowUp);
+    for _ in 0..60 {
+        h.step();
+    }
+    let v = h.state_mut().viewer.as_ref().map(|v| (v.scroll, v.pending));
+    assert_eq!(v, Some((1.0, None)), "Down, Down, Up");
+}

@@ -347,7 +347,11 @@ fn halves_squares_red_and_flashes_in_flight_are_caught() {
         pat("half-strength-10Hz", 6.0, 0.5, 0.0, 10.0),
     ];
     for (name, which, a, b, hz) in [
-        ("flight+half-strength-5Hz", 6.0, 0.5, 0.0, 5.0),
+        // (three quarters: since review 9 the slow average follows the
+        // picture as shown, and a half-strength strobe behind a boosted
+        // flight is calmed below the meter's threshold - C 4 unguarded;
+        // a stronger one still flashes, for the guard to catch)
+        ("flight+three-quarters-5Hz", 6.0, 0.75, 0.0, 5.0),
         ("flight+whole-4Hz", 0.0, 0.0, 0.0, 4.0),
         ("flight+square-10Hz", 1.0, 0.5, 0.25, 10.0),
         ("flight+checks-6-7.5Hz", 2.0, 6.0, 0.0, 7.5),
@@ -385,6 +389,9 @@ fn veiled_with(
     opts.synthetic = Some(files);
     opts.hardware = false;
     opts.fixed_lod = false;
+    // (the adaptive detail under a slow frame, as the wall clock of a
+    // software renderer says - the same on a busy machine as on an idle one)
+    opts.lod_frame_ms = Some(25.0);
     // (AFM_NO_GUARD=1 with AFM_VEIL_METER=1: what the scene shows unguarded)
     opts.flash_guard = guard;
     opts.step = Some(1.0 / fps);
@@ -567,6 +574,43 @@ fn wheel(h: &mut Harness<'static, App>, k: usize, fps: f32) {
     h.event(egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Line,
         delta: egui::vec2(0.0, dir),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    });
+}
+
+fn wheel_spun(h: &mut Harness<'static, App>, k: usize, fps: f32) {
+    // the wheel spun freely: 240 notches a second at any frame rate (a
+    // notch a frame at 240 Hz, four at 60), in for 0.8 s and out again,
+    // over the picture's middle (review 9: C 11 at 240 Hz in the
+    // half-screen window)
+    wheel_lines(h, k, fps, 240.0);
+}
+
+fn wheel_spun_hard(h: &mut Harness<'static, App>, k: usize, fps: f32) {
+    // the same, two lines a notch: 480 lines a second (review 9: C 10 at
+    // 240 Hz in the smallest window, twice)
+    wheel_lines(h, k, fps, 480.0);
+}
+
+fn wheel_lines(h: &mut Harness<'static, App>, k: usize, fps: f32, per_second: f32) {
+    if k == 0 {
+        h.state_mut().home();
+    }
+    if k < (1.0 * fps) as usize {
+        return;
+    }
+    let mid = h.ctx.content_rect().center();
+    h.hover_at(mid);
+    let dir = if ((k as f32 / fps / 0.8) as usize).is_multiple_of(2) {
+        1.0
+    } else {
+        -1.0
+    };
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, dir * per_second / fps),
         phase: egui::TouchPhase::Move,
         source: egui::MouseWheelSource::Wheel,
         modifiers: egui::Modifiers::NONE,
@@ -844,6 +888,9 @@ fn flight_keeps_the_look_of_the_city() {
     opts.synthetic = Some(200_000);
     opts.hardware = false;
     opts.fixed_lod = false;
+    // (the adaptive detail under a slow frame, as the wall clock of a
+    // software renderer says - the same on a busy machine as on an idle one)
+    opts.lod_frame_ms = Some(25.0);
     opts.step = Some(1.0 / fps);
     let mut h = harness(opts, egui::vec2(1280.0, 800.0));
     settle(&mut h);
@@ -1046,6 +1093,9 @@ fn high_up_is_calm(files: usize) {
     opts.synthetic = Some(files);
     opts.hardware = false;
     opts.fixed_lod = false;
+    // (the adaptive detail under a slow frame, as the wall clock of a
+    // software renderer says - the same on a busy machine as on an idle one)
+    opts.lod_frame_ms = Some(25.0);
     opts.step = Some(1.0 / fps);
     let mut h = harness(opts, egui::vec2(960.0, 600.0));
     settle(&mut h);
@@ -1133,6 +1183,9 @@ fn the_demo_is_never_veiled() {
         // (AFM_NO_GUARD: the town as drawn, the meter's P read on it)
         opts.flash_guard = std::env::var_os("AFM_NO_GUARD").is_none();
         opts.fixed_lod = false;
+        // (the adaptive detail under a slow frame, as the wall clock of a
+        // software renderer says - the same on a busy machine as on an idle one)
+        opts.lod_frame_ms = Some(25.0);
         opts.step = Some(1.0 / fps);
         let mut h = harness(opts, egui::vec2(1280.0, 800.0));
         settle(&mut h);
@@ -1197,6 +1250,9 @@ fn shown_within_the_rule_at(fps: f32, size: egui::Vec2) {
     opts.synthetic = Some(200_000);
     opts.hardware = false;
     opts.fixed_lod = false;
+    // (the adaptive detail under a slow frame, as the wall clock of a
+    // software renderer says - the same on a busy machine as on an idle one)
+    opts.lod_frame_ms = Some(25.0);
     opts.flash_guard = true;
     opts.step = Some(1.0 / fps);
     let mut h = harness(opts, size);
@@ -1206,12 +1262,14 @@ fn shown_within_the_rule_at(fps: f32, size: egui::Vec2) {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(3.0);
-    let scenarios: [(&str, Act, Act); 6] = [
+    let scenarios: [(&str, Act, Act); 8] = [
         ("fly", high_over_the_city, fly),
         ("boost", high_over_the_city, boost),
         ("turn-q", over_the_roofs, turn_left),
         ("turn-shift-e", in_a_street, turn_right_fast),
         ("wheel", first_view, wheel),
+        ("wheel-240", first_view, wheel_spun),
+        ("wheel-480", first_view, wheel_spun_hard),
         ("teleports", first_view, teleports),
     ];
     let mut bad = Vec::new();
@@ -1238,7 +1296,7 @@ fn shown_within_the_rule_at(fps: f32, size: egui::Vec2) {
             let _ = h.render();
         }
         let mut m = M11::new(size.x as usize, size.y as usize, fps);
-        let frames = ((seconds + if name == "wheel" { 1.0 } else { 0.0 }) * fps) as usize;
+        let frames = ((seconds + if name.starts_with("wheel") { 1.0 } else { 0.0 }) * fps) as usize;
         let mut veiled = 0;
         for k in 0..frames {
             act(&mut h, k, fps);
@@ -1247,9 +1305,11 @@ fn shown_within_the_rule_at(fps: f32, size: egui::Vec2) {
             if img.width() as f32 == size.x && img.height() as f32 == size.y {
                 m.push_rgba(&img);
             }
-            // (AFM_RATES_SHOTS=DIR: three frames in a row, to look at)
+            // (AFM_RATES_SHOTS=DIR: three frames in a row, to look at;
+            // AFM_RATES_ALL=1: every frame)
             if let Some(dir) = std::env::var_os("AFM_RATES_SHOTS")
-                && (frames / 2..frames / 2 + 3).contains(&k)
+                && (std::env::var_os("AFM_RATES_ALL").is_some()
+                    || (frames / 2..frames / 2 + 3).contains(&k))
             {
                 let dir = std::path::PathBuf::from(dir);
                 std::fs::create_dir_all(&dir).unwrap();
@@ -1260,12 +1320,14 @@ fn shown_within_the_rule_at(fps: f32, size: egui::Vec2) {
         }
         let r = m.reading();
         eprintln!(
-            "RATES {name} {}x{} {fps} fps: veiled {veiled} of {frames}; as shown C {:?} P {:.2} F {:?}{}",
+            "RATES {name} {}x{} {fps} fps: veiled {veiled} of {frames}; as shown C {:?} P {:.2} F {:?} (worst at frame {}, field {:?}){}",
             size.x,
             size.y,
             r.c,
             r.p[0],
             r.f,
+            r.c_at,
+            r.c_field,
             if r.fails() { " FAILS" } else { "" }
         );
         if r.fails() {
@@ -1299,6 +1361,9 @@ fn tour_for(fps: f32, size: egui::Vec2, whole: Option<f32>) {
     opts.demo_scale = 0.3;
     opts.flash_guard = true;
     opts.fixed_lod = false;
+    // (the adaptive detail under a slow frame, as the wall clock of a
+    // software renderer says - the same on a busy machine as on an idle one)
+    opts.lod_frame_ms = Some(25.0);
     opts.step = Some(1.0 / fps);
     let mut h = harness(opts, size);
     settle(&mut h);

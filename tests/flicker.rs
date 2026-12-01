@@ -73,6 +73,7 @@ fn flight(files: usize, way: Way, flight: Flight, seconds: f32) -> (f32, f32, us
     o.synthetic = Some(files);
     o.hardware = false;
     o.fixed_lod = false;
+    o.lod_frame_ms = Some(25.0);
     o.debug_lod = true;
     o.lod_morph = way != Way::AtOnce;
     o.step = Some(1.0 / fps);

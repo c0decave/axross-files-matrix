@@ -59,6 +59,10 @@ pub struct StartOptions {
     pub frame_stats: bool,
     /// No adaptive level of detail (measurements).
     pub fixed_lod: bool,
+    /// The adaptive level of detail follows this frame time (ms) instead
+    /// of the wall clock's (tests: the same reading on a busy machine as
+    /// on an idle one).
+    pub lod_frame_ms: Option<f32>,
     /// A district between block and buildings grows or sinks over a few
     /// frames (off: at once; measurements).
     pub lod_morph: bool,
@@ -90,6 +94,10 @@ pub struct StartOptions {
     /// The program started again (after the GPU was lost) is counted here
     /// instead (tests).
     pub restart_log: Option<Arc<Mutex<u32>>>,
+    /// What egui drew last frame - handed to the city's renderer, so no
+    /// longer in egui's output - kept to be read (tests: every text the
+    /// window shows).
+    pub keep_drawn: bool,
     /// An Open's check takes this long (tests: a disk that does not answer).
     pub open_check_delay: Option<Duration>,
     /// This axross program instead of the one on the PATH (tests).
@@ -122,6 +130,7 @@ impl Default for StartOptions {
             hardware: true,
             frame_stats: false,
             fixed_lod: false,
+            lod_frame_ms: None,
             lod_morph: true,
             debug_lod: false,
             system_root: None,
@@ -136,6 +145,7 @@ impl Default for StartOptions {
             probe: None,
             launch_log: None,
             restart_log: None,
+            keep_drawn: false,
             open_check_delay: None,
             axross: None,
             opener: None,
@@ -174,7 +184,9 @@ type McpFound = (
 );
 
 enum Bg {
-    Mcp(Result<McpFound, Option<String>>),
+    /// A server connect's result (its number: one from a connect given
+    /// up - the demo came, the server was shut down - is dropped).
+    Mcp(u64, Result<McpFound, Option<String>>),
     Preview(u64, NodeId, Box<Preview>),
     Opened(Result<String, String>),
     /// What a start's thread found (its number: one before the demo
@@ -876,8 +888,13 @@ fn preview_worker(rx: Receiver<PreviewJob>, tx: Sender<Bg>, wake: walk::Wake) {
 struct PreviewView {
     island: u64,
     node: NodeId,
+    /// The chosen file's preview is still coming (what is shown is the
+    /// one before, if any).
     loading: bool,
     preview: Option<Preview>,
+    /// Which file `preview` is of (island, node): the one before while
+    /// the chosen file's is read - its details are not the chosen one's.
+    of: Option<(u64, NodeId)>,
     texture: Option<egui::TextureHandle>,
 }
 
@@ -967,6 +984,9 @@ pub struct App {
     /// The Teleport menu's filter takes the keyboard next frame (T).
     focus_filter: bool,
     preview: Option<PreviewView>,
+    /// A preview that came before its turn (the window's one clock:
+    /// [`overlay::UI_GAP`]).
+    preview_waiting: Option<(u64, NodeId, Box<Preview>)>,
     pub mcp: McpState,
     machine: Option<Machine>,
     sampler: Option<hw::Sampler>,
@@ -988,18 +1008,28 @@ pub struct App {
     has_gpu: bool,
     /// egui's wgpu renderer (the textures it lends the city's overlay).
     render_state: Option<eframe::egui_wgpu::RenderState>,
-    /// This frame's city callback, for what is drawn over it after
-    /// ([`overlay`]); the viewer panel's layer this frame.
+    /// This frame's city callback, for everything egui draws after it
+    /// ([`overlay`]).
     overlay_frame: Option<overlay::OverlayFrame>,
-    viewer_layer: Option<egui::LayerId>,
+    /// What egui drew last frame ([`StartOptions::keep_drawn`]).
+    drawn: Vec<egui::epaint::ClippedShape>,
     /// When the viewer's content last jumped (a page, a scroll by the
-    /// keys: cross-faded from what was shown), and whether a cross-fade is
-    /// to begin this frame.
-    viewer_jump_at: f32,
-    viewer_fade_start: bool,
+    /// keys).
+    /// What egui draws cross-fades ([`App::cross_fade`]): since when,
+    /// whether it begins this frame, and how far the one before had come.
+    ui_fade_at: f32,
+    ui_fade_start: bool,
+    ui_fade_from: f32,
     /// The tests': the viewer's jumps shown at once, not half a second
     /// apart (the flash guard alone between them and the eye).
     pub viewer_jumps_free: bool,
+    /// Window keys pressed before their turn (see [`App::keys`]).
+    keys_waiting: Vec<Key>,
+    /// What windows and views were open last frame: a change cross-fades
+    /// ([`App::cross_fade`]).
+    ui_state: u64,
+    /// Frames running the last overlay was kept (a texture not ready).
+    overlay_kept: u32,
     /// Set by wgpu when the GPU's device is lost (a driver reset, the GPU
     /// taken away): the window is started again ([`device_lost`]).
     pub device_lost: Arc<std::sync::atomic::AtomicBool>,
@@ -1101,6 +1131,8 @@ pub struct App {
     /// An Open's check under way: since when, and whether its slowness was
     /// said (a disk that does not answer).
     open_waiting: Option<(Instant, bool)>,
+    /// The server connects' number (see [`Bg::Mcp`]).
+    mcp_gen: u64,
     /// The Opens' number: anonymous mode turned on or off makes every Open
     /// still under way (its checks on their threads) one of the past.
     open_gen: u64,
@@ -1196,13 +1228,16 @@ impl App {
         }
         let config = opts.config_dir.clone().unwrap_or_else(settings::config_dir);
         let settings_path = config.join(settings::FILE);
-        let (settings, loaded) = settings::load(&settings_path);
         // (the demo: settings of its own - nothing of the user's folders,
-        // spots, server or axross)
+        // spots, server or axross; the user's file only looked at, never
+        // set aside or copied)
         let (settings, loaded) = if opts.demo {
-            (demo_settings(&settings), settings::Loaded::Read)
+            (
+                demo_settings(&settings::peek(&settings_path)),
+                settings::Loaded::Read,
+            )
         } else {
-            (settings, loaded)
+            settings::load(&settings_path)
         };
         // anonymous mode first of all: nothing is shown before it holds
         let style = opts.anonymous.unwrap_or(if settings.anonymous_at_start {
@@ -1280,6 +1315,7 @@ impl App {
             focus_search: false,
             focus_filter: false,
             preview: None,
+            preview_waiting: None,
             mcp: McpState::Off,
             machine: None,
             sampler: None,
@@ -1297,10 +1333,14 @@ impl App {
             has_gpu,
             render_state: None,
             overlay_frame: None,
-            viewer_layer: None,
-            viewer_jump_at: f32::MIN,
-            viewer_fade_start: false,
+            drawn: Vec::new(),
+            ui_fade_at: f32::MIN,
+            ui_fade_start: false,
+            ui_fade_from: 1.0,
             viewer_jumps_free: false,
+            ui_state: 0,
+            overlay_kept: 0,
+            keys_waiting: Vec::new(),
             device_lost: Default::default(),
             device_lost_handled: false,
             updater,
@@ -1356,6 +1396,7 @@ impl App {
             open_ask: None,
             open_waiting: None,
             open_gen: 0,
+            mcp_gen: 0,
             trust_type: false,
             add_source_text: String::new(),
             focused: true,
@@ -1942,6 +1983,8 @@ impl App {
 
     fn connect_mcp(&mut self) {
         self.mcp = McpState::Looking;
+        self.mcp_gen += 1;
+        let gen_ = self.mcp_gen;
         let tx = self.bg_tx.clone();
         let wake = self.wake.clone();
         let configured = self.settings.mcp.command.clone();
@@ -1962,13 +2005,13 @@ impl App {
                             systems,
                         )
                     });
-                    let _ = tx.send(Bg::Mcp(result.map_err(Some)));
+                    let _ = tx.send(Bg::Mcp(gen_, result.map_err(Some)));
                     wake();
                     return;
                 }
                 let found = mcp::find_server(Some(&configured), allow);
                 let Some((cmd, label)) = found else {
-                    let _ = tx.send(Bg::Mcp(Err(None)));
+                    let _ = tx.send(Bg::Mcp(gen_, Err(None)));
                     wake();
                     return;
                 };
@@ -1999,7 +2042,7 @@ impl App {
                     let systems = c.systems(Duration::from_secs(30));
                     Ok((c, label, line, backends, systems))
                 });
-                let _ = tx.send(Bg::Mcp(result.map_err(Some)));
+                let _ = tx.send(Bg::Mcp(gen_, result.map_err(Some)));
                 wake();
             });
     }
@@ -2715,6 +2758,8 @@ impl App {
     /// Ends axross's server: killed and reaped, a call still waiting
     /// included (the walks holding the client hear "ended").
     pub fn shutdown_mcp(&mut self) {
+        // (a connect under way: given up - its result is not taken)
+        self.mcp_gen += 1;
         if let McpState::Connected { client, .. } = &self.mcp {
             client.shutdown();
         }
@@ -3005,6 +3050,7 @@ impl App {
         // a view that waited for its turn (one every half second)
         if let Some((i, n)) = self.viewer_pending
             && self.time() - self.viewer_last >= viewer_ui::SWAP_GAP
+            && self.ui_change_due()
         {
             self.viewer_pending = None;
             if self.selected == Some((i, n)) {
@@ -3067,11 +3113,17 @@ impl App {
             match bg {
                 // (a server of this machine's, looked for before the demo
                 // came: let go, never shown in it)
-                Bg::Mcp(Ok((client, label, ..))) if self.opts.demo && label != "given" => {
+                // (a connect given up since - the demo came, the server was
+                // shut down: what it found, or why it failed, is not shown)
+                Bg::Mcp(g, Ok((client, ..))) if g != self.mcp_gen => {
                     client.shutdown();
                 }
-                Bg::Mcp(Err(_)) if self.opts.demo && self.opts.mcp_client.is_none() => {}
-                Bg::Mcp(Ok((client, label, command, backends, systems))) => {
+                Bg::Mcp(g, Err(_)) if g != self.mcp_gen => {}
+                Bg::Mcp(_, Ok((client, label, ..))) if self.opts.demo && label != "given" => {
+                    client.shutdown();
+                }
+                Bg::Mcp(_, Err(_)) if self.opts.demo && self.opts.mcp_client.is_none() => {}
+                Bg::Mcp(_, Ok((client, label, command, backends, systems))) => {
                     self.systems_version += 1;
                     let again = self.stale_systems.take().is_some();
                     self.server_restart_at = None;
@@ -3137,8 +3189,8 @@ impl App {
                         self.teleport_system(&name, Vec::new());
                     }
                 }
-                Bg::Mcp(Err(None)) => self.mcp = McpState::NotFound,
-                Bg::Mcp(Err(Some(e))) => {
+                Bg::Mcp(_, Err(None)) => self.mcp = McpState::NotFound,
+                Bg::Mcp(_, Err(Some(e))) => {
                     self.mcp = McpState::Failed(e);
                     if self.stale_systems.is_some() {
                         // (a start again after the server ended: once more,
@@ -3153,13 +3205,14 @@ impl App {
                     }
                 }
                 Bg::Preview(island, node, p) => {
-                    if let Some(v) = self.preview.as_mut()
-                        && v.island == island
-                        && v.node == node
+                    if self
+                        .preview
+                        .as_ref()
+                        .is_some_and(|v| v.island == island && v.node == node)
                     {
-                        v.loading = false;
-                        v.preview = Some(*p);
-                        v.texture = None;
+                        // (shown in its turn: see show_waiting_preview)
+                        self.preview_waiting = Some((island, node, p));
+                        self.show_waiting_preview();
                     }
                 }
                 Bg::Opened(Ok(how)) => self.toast(format!("Opened with {how}")),
@@ -4270,12 +4323,21 @@ impl App {
         };
         let Some(n) = isl.tree.get(node) else { return };
         let id = isl.id;
+        // (what was shown stays until the new one is ready - never a blank
+        // "reading" between two pictures: stepping through white pages is
+        // no strobe)
+        let (shown, of, texture) = match self.preview.take() {
+            Some(v) => (v.preview, v.of, v.texture),
+            None => (None, None, None),
+        };
+        self.preview_waiting = None;
         self.preview = Some(PreviewView {
             island: id,
             node,
             loading: true,
-            preview: None,
-            texture: None,
+            preview: shown,
+            of,
+            texture,
         });
         let not_open = matches!(isl.source, IslandSource::Mcp { .. }) && isl.walker.is_none();
         let at = match &isl.source {
@@ -4308,9 +4370,18 @@ impl App {
             _ => None,
         };
         let Some(at) = at else {
-            if let Some(v) = self.preview.as_mut() {
-                v.loading = false;
-            }
+            // (nothing to read: no preview - in its turn, as any other, and
+            // never the one before shown as this file's)
+            self.preview_waiting = Some((
+                id,
+                node,
+                Box::new(Preview {
+                    content: Content::Empty,
+                    truncated: false,
+                    details: Default::default(),
+                }),
+            ));
+            self.show_waiting_preview();
             return;
         };
         let name = n.name.to_string_lossy().into_owned();
@@ -4607,6 +4678,8 @@ impl App {
             ],
             flow: self.flow,
             overlay: [0.0; 4],
+            frame: [0.0; 4],
+            fade: [0.0; 4],
         };
         (frustum, g)
     }
@@ -4808,7 +4881,7 @@ impl App {
             return;
         }
         self.viewer_keys(ctx);
-        let (pressed, mods) = ctx.input(|i| {
+        let (mut pressed, mods) = ctx.input(|i| {
             let keys = [
                 Key::F,
                 Key::T,
@@ -4837,9 +4910,45 @@ impl App {
                 Key::Num8,
                 Key::Num9,
             ];
-            let p: Vec<Key> = keys.into_iter().filter(|k| i.key_pressed(*k)).collect();
+            // (a key held repeats: only N and Enter - the next search hit
+            // - go on with it; every other key is one press, whatever its
+            // repeat - a held H is no window opened and closed twenty
+            // times a second)
+            let p: Vec<Key> = keys
+                .into_iter()
+                .filter(|k| {
+                    if matches!(k, Key::N | Key::Enter) {
+                        i.key_pressed(*k)
+                    } else {
+                        i.events.iter().any(|e| {
+                            matches!(e, egui::Event::Key { key, pressed: true, repeat: false, .. } if key == k)
+                        })
+                    }
+                })
+                .collect();
             (p, i.modifiers)
         });
+        // (a window opened or closed by a key: on the window's one clock -
+        // half a second after the last change of the window as a whole,
+        // keys pressed as fast as fingers go included)
+        // keys pressed before their turn wait for it (two at most): never
+        // lost, never more than the clock allows
+        let toggle_ok = self.ui_change_due();
+        let toggles = |k: &Key| matches!(k, Key::H | Key::F1 | Key::T | Key::L | Key::V);
+        if toggle_ok && !self.keys_waiting.is_empty() && !pressed.iter().any(toggles) {
+            pressed.insert(0, self.keys_waiting.remove(0));
+        }
+        if !toggle_ok && pressed.iter().any(toggles) {
+            for k in pressed.iter().filter(|k| toggles(k)) {
+                if self.keys_waiting.len() < 2 {
+                    self.keys_waiting.push(*k);
+                }
+            }
+            pressed.retain(|k| !toggles(k));
+        }
+        if !self.keys_waiting.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(30));
+        }
         for k in pressed {
             match k {
                 Key::F if mods.command => self.focus_search = true,
@@ -5763,12 +5872,16 @@ impl App {
             bloom: true,
             sky: true,
             overlay: overlay.clone(),
+            city: Some(rect),
         });
         if self.has_gpu {
-            ui.painter().add(render::callback(rect, frame));
+            // (the callback covers the whole window: the city in its place,
+            // everything egui draws over and beside it - the guard sees and
+            // veils the whole frame; see overlay.rs)
+            let whole = ui.ctx().content_rect();
+            ui.painter().add(render::callback(whole, frame));
             self.overlay_frame = Some(overlay::OverlayFrame {
-                layer: ui.layer_id(),
-                rect,
+                rect: whole,
                 slot: overlay,
             });
         } else {
@@ -7225,12 +7338,22 @@ impl App {
                 ));
             }
         }
+        // (the shown preview's details: the chosen file's own - or, while
+        // its preview is read, the one before's rows with no values, so
+        // nothing below them moves until the new one comes, cross-faded)
         let details = self
             .preview
             .as_ref()
-            .filter(|p| p.island == isl.id && p.node == node)
-            .and_then(|p| p.preview.as_ref())
-            .map(|p| p.details.rows.clone())
+            .and_then(|p| {
+                let own = p.of == Some((isl.id, node));
+                p.preview.as_ref().map(|pr| {
+                    pr.details
+                        .rows
+                        .iter()
+                        .map(|(k, v)| (k.clone(), if own { v.clone() } else { "…".into() }))
+                        .collect::<Vec<_>>()
+                })
+            })
             .unwrap_or_default();
         for (k, v) in details {
             if !rows.iter().any(|(a, _)| *a == k) {
@@ -7356,11 +7479,21 @@ impl App {
         let Some(pv) = self.preview.as_mut() else {
             return;
         };
-        if pv.loading {
-            ui.label(RichText::new("reading…").color(t.muted));
+        let Some(p) = pv.preview.as_ref() else {
+            if pv.loading {
+                ui.label(RichText::new("reading…").color(t.muted));
+            }
             return;
-        }
-        let Some(p) = pv.preview.as_ref() else { return };
+        };
+        // (the one before stays while this one is read; the line is always
+        // there, one line high - the preview never moves when a reading
+        // begins or ends, which no cross-fade covers)
+        let note = if pv.loading {
+            "reading the chosen file … (shown: the one before)"
+        } else {
+            " "
+        };
+        ui.add(egui::Label::new(RichText::new(note).color(t.muted)).truncate());
         match &p.content {
             Content::Text(text) => {
                 if p.truncated {
@@ -8792,11 +8925,45 @@ impl App {
         }
     }
 
+    /// Shows the preview that came, in its turn: on the window's one clock
+    /// ([`overlay::UI_GAP`]), cross-faded (once a frame, and when one
+    /// comes) - stepping through search hits or clicking from file to file
+    /// as fast as one can is no flashing picture.
+    pub(super) fn show_waiting_preview(&mut self) {
+        let Some((island, node, _)) = &self.preview_waiting else {
+            return;
+        };
+        if !self.ui_change_due() {
+            self.egui_ctx
+                .request_repaint_after(Duration::from_millis(30));
+            return;
+        }
+        let (island, node) = (*island, *node);
+        let Some((_, _, p)) = self.preview_waiting.take() else {
+            return;
+        };
+        if let Some(v) = self.preview.as_mut()
+            && v.island == island
+            && v.node == node
+        {
+            v.loading = false;
+            v.preview = Some(*p);
+            v.of = Some((island, node));
+            v.texture = None;
+            self.cross_fade();
+        }
+    }
+
     /// Waits for the chosen file's preview (tests).
     pub fn wait_preview(&mut self, timeout: Duration) -> bool {
         let start = Instant::now();
         while start.elapsed() < timeout {
             self.pump(Duration::from_millis(5));
+            // (no frames drawn here: its turn now)
+            if self.preview_waiting.is_some() {
+                self.ui_fade_at = f32::MIN;
+                self.show_waiting_preview();
+            }
             if self.preview.as_ref().is_some_and(|p| !p.loading) {
                 return true;
             }
@@ -9203,6 +9370,9 @@ impl App {
             self.set_capture(&ctx, false);
         }
         self.pump(Duration::from_millis(6));
+        // (before anything is drawn: a preview's texture never goes in the
+        // middle of a frame that drew it)
+        self.show_waiting_preview();
         let t_pump = t0.elapsed();
         self.step_search(Duration::from_millis(3));
         self.teleport_keys(&ctx);
@@ -9251,8 +9421,15 @@ impl App {
                 });
         }
         let t_panels = t0.elapsed();
+        // (no fill of its own where the city is drawn: the city lies under
+        // everything egui draws, in one guarded frame)
+        let central = if self.has_gpu {
+            Color32::TRANSPARENT
+        } else {
+            Color32::BLACK
+        };
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(Color32::BLACK))
+            .frame(egui::Frame::new().fill(central))
             .show(ui, |ui| self.view(ui));
         let t_view = t0.elapsed();
         self.teleport_window(&ctx);
@@ -9267,7 +9444,16 @@ impl App {
             self.settings.update_mode = mode.key().to_string();
             let _ = self.save_settings();
         }
-        // what was drawn over the city: to the city's renderer, guarded
+        // a window opened or closed, a view come or gone, anonymous mode
+        // changed - however (a key, a click): what is shown cross-fades
+        let state = self.ui_state_now();
+        if state != self.ui_state {
+            if self.ui_state != 0 {
+                self.cross_fade();
+            }
+            self.ui_state = state;
+        }
+        // what egui drew: to the city's renderer, guarded with the city
         self.route_overlay(&ctx);
         // the adaptive level of detail: fewer boxes when frames are slow
         let work = t0.elapsed().as_secs_f32();
@@ -9287,7 +9473,10 @@ impl App {
         // detail - a district flipping between a block and its buildings
         // while one looks at it is a flicker)
         if !self.opts.fixed_lod && self.times.frames.len() >= 30 && self.view_moving() {
-            let ms = FrameTimes::mean_ms(&self.times.frames);
+            let ms = self
+                .opts
+                .lod_frame_ms
+                .unwrap_or_else(|| FrameTimes::mean_ms(&self.times.frames));
             if ms > 20.0 && self.last_frame_instances > 20_000 {
                 self.lod.collapse = (self.lod.collapse * 1.04).min(0.2);
             } else if ms < 13.0 {
