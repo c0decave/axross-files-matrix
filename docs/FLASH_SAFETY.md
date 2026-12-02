@@ -464,6 +464,130 @@ behind a boosted flight. What the guard does not veil - dense detail
 streaming past, which it takes for motion by design - is what vivid
 motion lets through.
 
+## In VR
+
+`--vr` (the `vr` feature, off by default; src/vr/) shows the city in a
+headset. A headset's picture covers about a hundred degrees each way, in
+two eyes, at 72 to 120 frames a second, and the head never holds still:
+the window's guard as it is would judge a third of a 100-degree picture
+as one field - far more than the 10-degree field the rule means. So in VR
+the same guard (`src/flash.rs`, the same thresholds, hysteresis, the
+quarter of a field at the same time, the veil at four transitions in a
+second) runs on another grid, `src/vr/guard.rs`:
+
+- **A field is 10 degrees each way, wherever it is.** The picture is
+  measured on a grid of the head's own angles, a degree a cell, over all
+  that either eye sees (`src/vr/angular.rs`, `src/vr/measure.wgsl`); a
+  field is ten cells each way, at a stride of two.
+- **Both eyes are measured.** Each eye's picture as shown is measured on
+  the same grid, and each has a guard of its own; a cell one eye does not
+  see takes the other eye's measure. A field that transits in either eye
+  counts.
+- **One veil, the same in both eyes.** The veil is the larger of the two
+  guards' and is laid on each eye at the same angles of the head - a
+  veil on one eye only would set the eyes against each other.
+- **The head's turn is told exactly.** The guard knows from the head's
+  pose (and the turn of the place the player stands in) where each cell's
+  picture was in the frame before, and tells a change against that, not
+  against a shift it has to guess: the world turning in the picture as
+  the head turns changes nothing in place; a strobe in the world, a
+  pattern reversing, does - whatever the head does. The veil, made from a
+  frame measured a frame or two before, is turned with the head to where
+  that part of the world is now.
+- **Every frame, at the headset's rate.** There is no 60 Hz display to
+  stand in for: the guard takes every frame at 72, 90 or 120 Hz, and its
+  40 ms of "at the same time" are counted at that rate. The window's
+  60 Hz blend is off (blended against the head's motion it would smear the
+  world), and so is the motion's blend with the slow average.
+- **Nothing is drawn after it.** The panels (inspector, search, viewer,
+  comfort) are egui drawn into a texture and shown on a quad in the world,
+  in each eye's picture before the guard measures it; the pointer's ray,
+  the teleport's ring, the comfort vignette and the blink are in it too.
+  No compositor layer is laid over the picture after the guard.
+- **Motion as a headset needs it.** Teleports and snap turns (45 degrees)
+  are cuts, together at most twice a second; there is no warp (widening
+  one eye's view would break the stereo picture). The optional blink only
+  dims, by a fifth at most, over 0.3 s. Smooth flight and smooth turns are
+  opt-in, with a tunnel vignette that grows with the speed and the turn
+  at the head's angles, eased in over 0.15 s and out over 0.4 s. The
+  panel's changes as a whole (a tab, shown or hidden) cross-fade over
+  0.3 s, at most twice a second; the stick scrolls it at most about eight
+  lines a second. Vivid motion is not offered in VR, nor are the designs
+  (Datastream, Lightgrid: measured in the window above, not in VR) - VR
+  shows Matrix.
+
+- **The veil at its strongest from the first.** In the window the veil
+  is 85 % from four transitions in a second and 95 % from six; in VR it is
+  95 % from the first (the window's levels scaled, soft edges with them):
+  85 % left a strobe's residue under a turning head swinging by 0.1.
+
+**Measured.** `tests/vr_flash.rs` makes each eye's picture from a world as
+the head moves, measures it as the GPU does (the CPU reference of
+`measure.wgsl`) two frames late, lays the veil on each eye as post.wgsl
+lays it, and holds the pictures as shown to the independent meter
+(`tests/support/m11.rs`; fields of 10 degrees, at a quarter's stride), at
+72, 90 and 120 frames a second, read twice: **on the display** (each eye's
+pixels where they are) and **in the world** (each eye's picture read at
+fixed directions of the world, a 24-degree window kept in sight - what an
+eye held on the world sees as the head turns). With the head still the
+two are the same and the display's is held; with the head moving the
+world's is held - the head's own motion sweeps the world across the
+display, which no guard of flashes calms - and the display's is said.
+Each test picture reads past the rule without the guard:
+
+| Scene (both eyes alike) | unguarded | guarded, display | guarded, world |
+|---|---|---|---|
+| the whole world flashing at 7.5 Hz, head still | C 15 | C 3 | C 3 |
+| the same, the head looking about (8 degrees each way, 1.5 Hz, a nod) | C 16 | C 4 | C 3 |
+| a checkerboard of 4-degree checks reversing at 6 Hz, head still | C 12 | C 3 | C 3 |
+| the same, the head looking about | C 21 - 23 (world 12) | C 6 - 7 | C 4 - 5 |
+| saturated red flashing at 8 Hz | C 16, red 16 | C 1, red 1 | C 1, red 1 |
+| a flash only the right eye sees | C 14 (right) | C 3 | - |
+| the head shaken (up to about 250 degrees a second) over still bars | C 24 - 26 | never veiled | C 0 |
+
+The same at each of 72, 90 and 120 Hz. The eyes' veils differ by at most
+0.05 at the same angles. The last row is the limit of the display's
+reading: high-contrast bars swept past by a fast turn of the head read far
+over the rule on the display, in any VR program; nothing changes in the
+world, the guard does not veil it, and an eye held on the world sees it
+still. The city calms its own fine detail by how fast the view turns, the
+head's turn included (`Globals::flow`) - in VR followed at once as the
+head turns and let go over a second (a head looking about speeds up and
+slows three times a second; followed as the window follows a held key,
+the calming came and went with it, the rain dimming and coming back in
+place, and the guard veiled it). `tests/vr_gpu.rs` draws a city of 3 000
+files for two eyes with the renderer's VR mode on Mesa's software Vulkan
+(176 x 176 pixels an eye) - the panel in the picture, every frame
+measured on the GPU (its measure checked against the CPU reference), the
+guard's veil laid on both eyes - and holds it to the meter at 72, 90 and
+120 Hz:
+
+| Scene | display | world | veiled |
+|---|---|---|---|
+| the city, head still | C 0 | C 0 | never |
+| the city, the head looking about | C 17 - 22 | C 0 | never |
+| the city, the head turning 45 degrees a second | C 16 - 19 | C 0 | never |
+| the renderer's test picture flashing the whole view at 7.5 Hz, head still (unguarded C 15) | C 3 | - | caught |
+
+The display's readings with the head moving are the head's own sweep of
+the city across the display (the window calms a turn of its view with its
+60 Hz and motion blends, both off in VR: blended against the head they
+would smear the world).
+
+**Not claimed in VR.** These are the eyes' pictures as the program draws
+them at test sizes, on a software renderer, not a headset: what the lenses
+do, a panel's brightness (a headset's nits) and its low-persistence
+strobing are not measured. What the runtime does after the program - its
+own menus and overlays, the boundary or passthrough shown when the player
+leaves the play area, its reprojection (ATW, ASW) - is outside the guard.
+The display's reading of the head's own fast turns over high contrast (the
+table's last row) is not held. Detail finer than the guard's degree-cells
+is the meter's to find, not the guard's; and with the head turning, a
+pattern of checks a degree or two wide reversing can read as motion to it
+(each cell's last picture is read between cells, allowing what that can
+miss of an edge moving across). If you or anyone watching has epilepsy or
+feels unwell, take the headset off.
+
 ## Not claimed
 
 The tests cover the scenes above, rendered by Mesa's software renderer

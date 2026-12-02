@@ -228,3 +228,69 @@ jobs:
           name: flash-output-${{ matrix.shard }}
           path: target-flash.log
           if-no-files-found: ignore
+
+  # VR (the `vr` feature, off by default - src/vr/): no crate that sends
+  # data off the machine in the lock; built and linted with the feature;
+  # its tests (the math, the guard on the head's angular grid held to the
+  # meter at 72, 90 and 120 Hz in both eyes); then a session on Monado's
+  # simulated headset with its null compositor on Mesa's software Vulkan -
+  # no GPU, no headset: the runtime makes the Vulkan instance and device
+  # for wgpu (XR_KHR_vulkan_enable2: v1 needs extensions lavapipe lacks),
+  # frames are drawn into its swapchains and measured by the guard, the
+  # session ends. (Ubuntu 24.04's Monado is a 2023 snapshot: OpenXR 1.0,
+  # 20 frames a second, small views - the program falls back to 1.0.)
+  vr:
+    needs: supply-chain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No crate that sends data off the machine (security/telemetry-denylist.txt)
+        run: python3 -I scripts/no_telemetry.py
+      - name: Rust 1.100.0 (rustup, with clippy)
+        run: rustup toolchain install 1.100.0 --profile minimal --component clippy && rustup default 1.100.0
+      - name: Linux libraries (Mesa's software Vulkan, the Khronos loader, Monado)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libopenxr-loader1 libopenxr1-monado monado-service openxr-layer-corevalidation
+      - run: cargo clippy --locked --all-targets --features vr -- -D warnings
+      - name: Tests (the VR math and guard; both eyes drawn by the renderer on lavapipe; held to the meter at 72, 90 and 120 Hz)
+        shell: bash
+        env:
+          AFM_REQUIRE_GPU: "1"
+        run: |
+          set -o pipefail
+          { cargo test --locked --features vr --lib -- vr:: flash:: && cargo test --locked --features vr --test vr_flash --test vr_gpu; } 2>&1 | tee target-vr.log \
+            || { python3 scripts/test_failures.py target-vr.log; exit 1; }
+      - name: A session on Monado's simulated headset (null compositor, lavapipe)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build --locked --features vr
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"
+          mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+          VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
+          export VK_ICD_FILENAMES
+          export XR_RUNTIME_JSON=/usr/share/openxr/1/openxr_monado.json
+          # (monado-service watches its standard input: a pipe held open -
+          # it fails on /dev/null; closing the pipe stops it)
+          mkfifo "$RUNNER_TEMP/monado-stdin"
+          XRT_COMPOSITOR_NULL=1 SIMULATED_ENABLE=1 \
+            monado-service < "$RUNNER_TEMP/monado-stdin" > monado-service.log 2>&1 &
+          exec 3> "$RUNNER_TEMP/monado-stdin"
+          for _ in $(seq 120); do [ -S "$XDG_RUNTIME_DIR/monado_comp_ipc" ] && break; sleep 0.5; done
+          [ -S "$XDG_RUNTIME_DIR/monado_comp_ipc" ] || { cat monado-service.log; exit 1; }
+          # (the API's validation layer: misuse of OpenXR fails the run)
+          XR_ENABLE_API_LAYERS=XR_APILAYER_LUNARG_core_validation \
+            timeout 900 target/debug/axross-files-matrix --vr --synthetic 2000 --frames 120 --no-msaa 2>&1 | tee vr-session.log
+          grep -q '^vr frames drawn 120 of 120, measured [1-9]' vr-session.log
+          exec 3>&-
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: vr-output
+          path: |
+            target-vr.log
+            vr-session.log
+            monado-service.log
+          if-no-files-found: ignore

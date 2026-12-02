@@ -644,6 +644,82 @@ stands in the bar - a click on it turns it off. A file that cannot be read is se
 cache lives in the cache folder (`~/.cache/axross-files-matrix/`), a
 folder and files only you can read.
 
+## VR
+
+*Work in progress (P0, the desktop; not yet in a release).* Built with the
+`vr` feature (off by default: without it the program and its crates are as
+they are), `axross-files-matrix --vr [FOLDER]` shows the city in a VR
+headset through the desktop's OpenXR runtime - plain Khronos OpenXR, no
+vendor SDK, no engine:
+
+```sh
+cargo build --release --features vr
+axross-files-matrix --vr ~/src          # a folder (default: home)
+axross-files-matrix --vr --demo         # a made-up city: nothing of this machine's read
+```
+
+- **Runtimes and headsets.** Linux: Monado (Index, Vive, WMR headsets and
+  others) or WiVRn (Quest, Pico, streamed from the PC); SteamVR on Linux
+  and Windows. A Quest also through Steam Link, ALVR, Virtual Desktop or
+  Meta's Horizon Link. The runtime must offer Vulkan
+  (`XR_KHR_vulkan_enable2`); the program asks for OpenXR 1.1 and takes 1.0.
+  macOS has no OpenXR runtime.
+- **Controllers.** Khronos's simple controller everywhere; Index, Touch
+  (Quest 2/3/3S/Pro), Pico 4 / Neo 3, WMR / HP Reverb G2 and the Vive wand
+  with their own bindings (a vendor's profile only where the runtime has
+  its extension). The trigger points and chooses, the right stick pushed
+  ahead aims a teleport, left or right turns 45 degrees, the left menu
+  button shows the panel (inspector, search with a keyboard of its own,
+  viewer, comfort).
+- **Comfort.** Teleport and snap turns by default; smooth flight and
+  smooth turns in the panel, with a vignette. No warp in VR.
+- **Design.** VR shows Matrix. Datastream and Lightgrid (the window's
+  *Settings › Design*) are not offered in VR yet: their flash readings
+  are the window's, not yet a headset's.
+- **Photosensitivity.** The flash guard measures both eyes on 10-degree
+  fields of the head's angles, lays the same veil on both, and tells the
+  head's turn from its pose; everything shown, the panels too, is inside
+  what it measures ([docs/FLASH_SAFETY.md](docs/FLASH_SAFETY.md), "In
+  VR").
+
+### Privacy in VR
+
+What this program guarantees, in VR as in the window:
+
+- **The files stay on this machine.** `--vr` reads local folders and
+  mounts only: no axross MCP server, no update check, no socket - nothing
+  in the VR code talks to a network (a test reads its sources for it).
+  The runtime gets the eyes' pictures and nothing else; the search's
+  keyboard is the program's own, never the system's.
+- **No telemetry crate.** None of the crates the program is built from -
+  any feature, any platform - sends data anywhere: `Cargo.lock` is held
+  to a deny-list of telemetry, analytics and crash-reporting crates in
+  CI (`security/telemetry-denylist.txt`, `scripts/no_telemetry.py`), on
+  top of the supply-chain gate's review of every crate.
+- **No vendor SDK.** Only the Khronos OpenXR loader, found at run time,
+  and the `openxr` bindings; vendor extensions are asked for only where a
+  runtime offers them, and only for controllers.
+- **Anonymous names** (Comfort tab) replace every name shown, for casting
+  and recording; the viewer then shows no file's content.
+
+What it cannot change - the headset and its runtime are someone else's
+software and see what they show:
+
+- **Meta Quest.** Horizon OS needs a Meta account and always sends
+  "essential" data (device and app status, performance - the name of the
+  app running among it; the streaming client's name with WiVRn or Steam
+  Link); crash logs can carry hand and body poses; captures, casting and
+  Meta AI see what is on the display. Meta's Horizon Link on the PC means
+  a Meta account there too, and Meta's closed runtime gets the pictures:
+  the most private way to a Quest is WiVRn from Linux (no Meta software
+  on the PC), then Steam Link or ALVR (Valve's account and SteamVR's own
+  data policy).
+- **Pico** needs a ByteDance account and is no better; **SteamVR** comes
+  with Steam and its own data collection; **Monado** with a wired headset
+  sends nothing anywhere.
+- Whatever a streaming client or headset does with the video it
+  receives - the pictures show your file names - is up to it.
+
 ## Building
 
 ```sh
