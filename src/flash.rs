@@ -211,6 +211,22 @@ pub struct Over<'a> {
     pub cover: &'a [f32],
 }
 
+/// `v`, measured on grid `from`, on grid `to`: each cell the nearest of
+/// the old grid's by its place in the picture (a frame measured before a
+/// resize, read after it).
+pub fn resample(v: &[f32], from: Grid, to: Grid) -> Vec<f32> {
+    if from == to || v.len() < from.n() || from.w == 0 || from.h == 0 {
+        return v.to_vec();
+    }
+    (0..to.n())
+        .map(|i| {
+            let x = (((i % to.w) as f32 + 0.5) * from.w as f32 / to.w as f32) as usize;
+            let y = (((i / to.w) as f32 + 0.5) * from.h as f32 / to.h as f32) as usize;
+            v[y.min(from.h - 1) * from.w + x.min(from.w - 1)]
+        })
+        .collect()
+}
+
 /// A frame's cells, kept to tell the next one's changes against.
 #[derive(Clone, Debug, Default)]
 struct Past {
@@ -219,9 +235,13 @@ struct Past {
     halves: [Vec<f32>; 2],
 }
 
-/// How often the guard takes a frame at the most: as a 60 Hz display shows
-/// the picture (a millisecond's grace: 59.5 Hz is taken whole).
-const SAMPLE: f32 = 1.0 / 60.0 - 0.001;
+/// How often the sampled guard takes a frame: as a 60 Hz display shows the
+/// picture (the time left over carried to the next: 60 a second at any
+/// refresh rate, never in step with what changes at the frame rate).
+const SAMPLE: f32 = 1.0 / 60.0;
+
+/// The grace in taking a frame (a 59.5 Hz display is taken whole).
+const GRACE: f32 = 0.001;
 
 /// The guard's state.
 #[derive(Clone, Debug)]
@@ -239,8 +259,21 @@ pub struct FlashGuard {
     /// are a flash the cell's mean averages away.
     halves: [Vec<Track>; 2],
     fields: Vec<Field>,
-    /// Per cell: the veil now (0..0.95).
+    /// Per cell: the veil now (0..0.95) - the larger of its own (from the
+    /// frames taken) and the per-frame guard's (`fast`).
     pub veil: Vec<f32>,
+    /// Per cell: the veil of the frames taken, coming and going.
+    own: Vec<f32>,
+    /// Above 60 Hz: a guard of the frame as shown - each frame blended
+    /// with the last by its share of a sixtieth of a second, as the screen
+    /// shows it - taking every frame (review 11: flicker at the frame rate
+    /// is the same in every frame taken a sixtieth apart, and the screen
+    /// still shows it); and its picture so far.
+    fast: Option<Box<FlashGuard>>,
+    shown: [Vec<f32>; 4],
+    /// Whether this guard takes a frame a sixtieth of a second (false:
+    /// every frame - the per-frame guard).
+    sampling: bool,
     time: f32,
     /// The last frame's cells taken (the picture moving is told from
     /// them).
@@ -255,10 +288,11 @@ pub struct FlashGuard {
     /// same moment counts then - over a few frames, motion changes cells
     /// one after another, which is no flash.
     pub moving: bool,
-    /// The time since the last frame the guard took: above 60 Hz it takes
-    /// a frame every sixtieth of a second ([`SAMPLE`]), as a 60 Hz display
-    /// shows the picture.
+    /// The time since the last frame the guard took, and the time towards
+    /// the next: above 60 Hz it takes a frame every sixtieth of a second
+    /// ([`SAMPLE`]), as a 60 Hz display shows the picture.
     since: f32,
+    phase: f32,
 }
 
 impl Default for FlashGuard {
@@ -284,6 +318,10 @@ impl FlashGuard {
             red: Vec::new(),
             halves: [Vec::new(), Vec::new()],
             veil: vec![0.0; grid.n()],
+            own: vec![0.0; grid.n()],
+            fast: None,
+            shown: Default::default(),
+            sampling: true,
             time: 0.0,
             prev: Past::default(),
             frame: 0,
@@ -292,7 +330,101 @@ impl FlashGuard {
             engaged: 0,
             moving: false,
             since: 0.0,
+            phase: 0.0,
         }
+    }
+
+    /// A guard taking every frame (the per-frame one above 60 Hz).
+    fn per_frame(grid: Grid) -> FlashGuard {
+        FlashGuard {
+            sampling: false,
+            ..FlashGuard::with_grid(grid)
+        }
+    }
+
+    /// This guard on another grid (the window resized): every cell's
+    /// tracks, the last frame and the veil taken from the nearest cell of
+    /// the old grid, every field's transitions and veil from the nearest
+    /// field - the guard goes on where it was, never begun anew (review
+    /// 11: a resize dropped the veil and what the guard had seen, and a
+    /// strobe showed unveiled while the window was being resized).
+    pub fn regrid(&self, grid: Grid) -> FlashGuard {
+        let mut g = FlashGuard {
+            sampling: self.sampling,
+            ..FlashGuard::with_grid(grid)
+        };
+        let (ow, oh) = (self.grid.w, self.grid.h);
+        let (nw, nh) = (grid.w, grid.h);
+        if ow == 0 || oh == 0 || nw == 0 || nh == 0 {
+            return g;
+        }
+        // (each new cell's nearest old cell, by its place in the picture)
+        let map: Vec<usize> = (0..nw * nh)
+            .map(|i| {
+                let x = (((i % nw) as f32 + 0.5) * ow as f32 / nw as f32) as usize;
+                let y = (((i / nw) as f32 + 0.5) * oh as f32 / nh as f32) as usize;
+                y.min(oh - 1) * ow + x.min(ow - 1)
+            })
+            .collect();
+        let pick = |v: &[f32]| -> Vec<f32> {
+            if v.len() == ow * oh {
+                map.iter().map(|&j| v[j]).collect()
+            } else {
+                Vec::new()
+            }
+        };
+        g.veil = pick(&self.veil);
+        g.own = pick(&self.own);
+        if g.veil.is_empty() || g.own.is_empty() {
+            return g;
+        }
+        g.time = self.time;
+        g.frame = self.frame;
+        g.dt_mean = self.dt_mean;
+        g.engaged = self.engaged;
+        g.moving = self.moving;
+        g.since = self.since;
+        g.phase = self.phase;
+        if self.started && self.lum.len() == ow * oh {
+            g.lum = map.iter().map(|&j| self.lum[j]).collect();
+            g.red = map.iter().map(|&j| self.red[j]).collect();
+            g.halves = [0, 1].map(|h| map.iter().map(|&j| self.halves[h][j]).collect());
+            g.prev = Past {
+                lum: pick(&self.prev.lum),
+                red: pick(&self.prev.red),
+                halves: [0, 1].map(|h| pick(&self.prev.halves[h])),
+            };
+            // (each new field's nearest old field, by its middle)
+            let centre = |gr: Grid, (x, y): (usize, usize)| {
+                (
+                    (x as f32 + gr.fw() as f32 * 0.5) / gr.w as f32,
+                    (y as f32 + gr.fh() as f32 * 0.5) / gr.h as f32,
+                )
+            };
+            let old_centres: Vec<(f32, f32)> =
+                self.origins.iter().map(|&o| centre(self.grid, o)).collect();
+            g.fields = g
+                .origins
+                .iter()
+                .map(|&o| {
+                    let (cx, cy) = centre(grid, o);
+                    old_centres
+                        .iter()
+                        .enumerate()
+                        .min_by(|a, b| {
+                            let d = |c: &(f32, f32)| (c.0 - cx).powi(2) + (c.1 - cy).powi(2);
+                            d(a.1).total_cmp(&d(b.1))
+                        })
+                        .map_or_else(Field::default, |(k, _)| self.fields[k].clone())
+                })
+                .collect();
+            g.started = true;
+        }
+        if self.shown.iter().all(|v| v.len() == ow * oh) {
+            g.shown = [0, 1, 2, 3].map(|k| pick(&self.shown[k]));
+        }
+        g.fast = self.fast.as_ref().map(|f| Box::new(f.regrid(grid)));
+        g
     }
 
     /// Whether a veil lies anywhere now.
@@ -315,12 +447,65 @@ impl FlashGuard {
         over: Option<Over<'_>>,
         dt: f32,
     ) -> &[f32] {
+        let n = self.grid.n();
+        if lum.len() < n || red.len() < n {
+            return &self.veil;
+        }
+        // above 60 Hz (from the first frame faster than a sixtieth): the
+        // frame as shown too, every frame - the measured frame (before the
+        // 60 Hz blend) blended as the screen blends it
+        if self.sampling && (self.fast.is_some() || (dt > 0.0 && dt + GRACE < SAMPLE)) {
+            let share = (dt * 60.0).clamp(0.05, 1.0);
+            let over_n =
+                over.filter(|o| o.top.len() >= n && o.bottom.len() >= n && o.cover.len() >= n);
+            let now: [&[f32]; 4] = match &over_n {
+                Some(o) => [&lum[..n], &red[..n], &o.top[..n], &o.bottom[..n]],
+                None => [&lum[..n], &red[..n], &lum[..n], &lum[..n]],
+            };
+            for (s, v) in self.shown.iter_mut().zip(now) {
+                if s.len() != n {
+                    *s = v.to_vec();
+                } else {
+                    for (a, b) in s.iter_mut().zip(v) {
+                        *a += (b - *a) * share;
+                    }
+                }
+            }
+            let grid = self.grid;
+            let fast = self
+                .fast
+                .get_or_insert_with(|| Box::new(FlashGuard::per_frame(grid)));
+            fast.moving = self.moving;
+            let before = fast.engaged;
+            let [l, r, t, b] = &self.shown;
+            let shown_over = over_n.map(|o| Over {
+                top: t,
+                bottom: b,
+                cover: &o.cover[..n],
+            });
+            fast.update_over(l, r, shown_over, dt);
+            self.engaged += fast.engaged - before;
+        }
+        self.measure(lum, red, over, dt);
+        for i in 0..n {
+            let mut v = self.own[i];
+            if let Some(f) = &self.fast {
+                v = v.max(f.veil[i]);
+            }
+            self.veil[i] = v;
+        }
+        &self.veil
+    }
+
+    /// One measured frame for the guard's own veil (`own`): a frame every
+    /// sixtieth of a second above 60 Hz, every frame else.
+    fn measure(&mut self, lum: &[f32], red: &[f32], over: Option<Over<'_>>, dt: f32) {
         let grid = self.grid;
         let (gw, gh) = (grid.w, grid.h);
         let (fw, fh) = (grid.fw(), grid.fh());
         let n = grid.n();
         if lum.len() < n || red.len() < n {
-            return &self.veil;
+            return;
         }
         let (halves, fixed): ([&[f32]; 2], Vec<bool>) = match over {
             Some(o) if o.top.len() >= n && o.bottom.len() >= n && o.cover.len() >= n => (
@@ -332,15 +517,20 @@ impl FlashGuard {
         // (above 60 Hz: a frame every sixtieth of a second, as a 60 Hz
         // display shows the picture - review 10: taken at 120 and 240 Hz
         // frame by frame, a flash in flight reached the guard over several
-        // blended frames, never "in place" at once, and flashed unveiled;
-        // the frames between keep the veil as it is)
-        if self.started {
+        // blended frames, never "in place" at once, and flashed unveiled.
+        // The time left over goes on to the next: 60 a second at 75 or 90
+        // Hz too, never always the same frame of what changes with the
+        // frame rate - review 11; the frames between are the per-frame
+        // guard's)
+        if self.started && self.sampling {
             self.since += dt.max(0.0);
-            if self.since < SAMPLE {
-                return &self.veil;
+            self.phase += dt.max(0.0);
+            if self.phase + GRACE < SAMPLE {
+                return;
             }
+            self.phase = (self.phase - SAMPLE).clamp(0.0, SAMPLE - GRACE);
         }
-        let dt = if self.started {
+        let dt = if self.started && self.sampling {
             std::mem::take(&mut self.since)
         } else {
             dt
@@ -358,7 +548,11 @@ impl FlashGuard {
             // (the interval between frames taken, from the first: at
             // least a sixtieth of a second - see SAMPLE)
             if dt > 0.0 {
-                self.dt_mean = dt.clamp(SAMPLE, 0.5);
+                self.dt_mean = if self.sampling {
+                    dt.clamp(SAMPLE - GRACE, 0.5)
+                } else {
+                    dt.clamp(0.001, 0.5)
+                };
             }
             self.lum = lum[..n].iter().map(|&v| Track::new(v)).collect();
             self.red = red[..n].iter().map(|&v| Track::new(v)).collect();
@@ -369,7 +563,7 @@ impl FlashGuard {
                 halves: halves.map(|h| h.to_vec()),
             };
             self.started = true;
-            return &self.veil;
+            return;
         }
         // (what changed in place is told against the last frame taken - a
         // sixtieth of a second back at most rates: the frames taken are
@@ -566,10 +760,9 @@ impl FlashGuard {
         // and a little inside it - never a hard-edged block)
         let target = soften(&target, grid);
         // the veil comes at once and goes over about two seconds
-        for (v, t) in self.veil.iter_mut().zip(target) {
+        for (v, t) in self.own.iter_mut().zip(target) {
             *v = if t > *v { t } else { (*v - dt * 0.5).max(t) };
         }
-        &self.veil
     }
 
     /// The veil as bytes (a texture's rows).
@@ -966,20 +1159,28 @@ mod tests {
         // review 10: at 120 and 240 Hz a strobe behind a flight flashed
         // unveiled. The guard takes a frame every sixtieth of a second -
         // the frame before the 60 Hz blend, what a 60 Hz display shows -
-        // and sees at any refresh rate what it sees at 60 Hz: the picture
-        // moving is motion, a strobe or a square flashing in it is caught.
-        let texture =
-            |x: usize, y: usize| -> f32 { if (x * 7 + y * 3) % 5 < 2 { 0.5 } else { 0.04 } };
+        // and sees at any refresh rate what it sees at 60 Hz; it judges
+        // every frame as shown too (review 11). A picture moving smoothly -
+        // a soft pattern, 60 cells a second, a little further each frame,
+        // as the city moves on the screen - is motion; a strobe or a
+        // square flashing in it is caught. (The dense picture stepping a
+        // cell a frame is tested at 60 Hz:
+        // a_picture_moving_is_told_from_one_changing_in_place.)
+        let soft = |x: usize, y: usize, t: f32| -> f32 {
+            let xf = x as f32 + t * 60.0;
+            let wave = (xf * std::f32::consts::TAU / 12.0).cos();
+            let rows = 0.6 + 0.4 * (y as f32 * std::f32::consts::TAU / 7.0).cos();
+            0.3 + 0.2 * wave * rows
+        };
         let on = |t: f32, hz: f32| ((t * hz * 2.0 + 1e-3) as u32) % 2 == 1;
-        let at = |t: f32| (t * 60.0 + 1e-3) as usize;
-        for fps in [60.0, 120.0, 144.0, 240.0] {
+        for fps in [60.0, 75.0, 120.0, 144.0, 240.0] {
             assert!(
-                !engages_as(true, fps, 3.0, |x, y, t| texture(x + at(t), y)),
+                !engages_as(true, fps, 3.0, soft),
                 "{fps} Hz: motion taken for a flash"
             );
             assert!(
                 engages_as(true, fps, 2.0, |x, y, t| {
-                    texture(x + at(t), y) + if on(t, 5.0) { 0.3 } else { 0.0 }
+                    soft(x, y, t) + if on(t, 5.0) { 0.3 } else { 0.0 }
                 }),
                 "{fps} Hz: a strobe in motion missed"
             );
@@ -988,12 +1189,78 @@ mod tests {
                     if (8..24).contains(&x) && (4..14).contains(&y) && on(t, 7.5) {
                         0.7
                     } else {
-                        texture(x + at(t), y)
+                        soft(x, y, t)
                     }
                 }),
                 "{fps} Hz: a square flashing in motion missed"
             );
         }
+    }
+
+    #[test]
+    fn flicker_at_the_frame_rate_is_caught() {
+        // review 11: the frames taken a sixtieth of a second apart see the
+        // same phase of a picture that changes with every frame (every
+        // second at 240 Hz) - a still picture to them, while the screen
+        // shows the flicker. The per-frame guard of the frame as shown
+        // catches it, still and in motion; a picture that changes slower
+        // than the frame rate is not taken for it.
+        let texture =
+            |x: usize, y: usize| -> f32 { if (x * 7 + y * 3) % 5 < 2 { 0.5 } else { 0.04 } };
+        for (fps, run) in [(75.0, 1), (90.0, 1), (120.0, 1), (144.0, 1), (240.0, 2)] {
+            let flick = move |t: f32| ((t * fps + 0.5) as usize / run) % 2 == 1;
+            for moving in [false, true] {
+                assert!(
+                    engages_as(moving, fps, 2.0, |x, y, t| {
+                        let base = if moving {
+                            texture(x + (t * 60.0 + 1e-3) as usize, y)
+                        } else {
+                            0.1
+                        };
+                        base + if flick(t) { 0.8 } else { 0.0 }
+                    }),
+                    "{fps} Hz, {run} on {run} off, moving {moving}: missed"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_resize_carries_the_guard_over() {
+        // review 11: the window resized every 8 frames at 240 Hz (its grid
+        // 40 and 38 cells wide in turn) while the whole picture strobes at
+        // 5 Hz - begun anew with each grid the guard never saw enough to
+        // veil it; carried over to the new grid, it veils it as without
+        // the resizes.
+        let wide = grid_for(640, 420);
+        let narrow = grid_for(608, 420);
+        assert_ne!(wide, narrow);
+        let fps = 240.0;
+        let run = |carry: bool| -> (u64, f32) {
+            let mut g = FlashGuard::with_grid(wide);
+            for k in 0..(2.0 * fps) as usize {
+                let grid = if (k / 8) % 2 == 0 { wide } else { narrow };
+                if g.grid != grid {
+                    g = if carry {
+                        g.regrid(grid)
+                    } else {
+                        FlashGuard::with_grid(grid)
+                    };
+                }
+                let t = k as f32 / fps;
+                let v = if ((t * 10.0 + 1e-3) as u32) % 2 == 1 {
+                    0.9
+                } else {
+                    0.05
+                };
+                let n = grid.n();
+                g.update(&vec![v; n], &vec![0.0; n], 1.0 / fps);
+            }
+            (g.engaged, g.veil.iter().cloned().fold(0.0, f32::max))
+        };
+        assert_eq!(run(false).0, 0, "begun anew: never veiled");
+        let (engaged, veil) = run(true);
+        assert!(engaged > 0 && veil > 0.5, "carried over: {engaged} {veil}");
     }
 
     #[test]

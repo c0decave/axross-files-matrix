@@ -171,10 +171,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # the guard's own test pictures, still and in flight, at 60, 120
-          # and 240 Hz; the veil's tests; the never-veiled flights
+          # the guard's own test pictures at 60 Hz; the veil's tests; the
+          # never-veiled flights
           - shard: guard
-            args: --test flash -- --skip ordinary_use_at --skip tour
+            args: --test flash -- --skip ordinary_use_at --skip tour --skip flicker_at_the_frame_rate --skip a_resized_window --skip flashes_in_flight
+          # the guard above 60 Hz: flashes in flight, flicker at the frame
+          # rate, a resize
+          - shard: guard-rates
+            args: --test flash -- flicker_at_the_frame_rate a_resized_window flashes_in_flight
           - shard: matrix-60
             args: --test flash -- ordinary_use_at_60
           - shard: matrix-120

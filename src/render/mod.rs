@@ -346,6 +346,9 @@ pub struct Renderer {
     overlay_textures: Vec<(egui::TextureId, wgpu::Texture, egui::TextureId)>,
     /// Whether the last frame laid an overlay over the picture.
     overlay_on: bool,
+    /// The veil's texture was made anew (a resize): the guard's veil is
+    /// written into it before the next frame.
+    veil_fresh: bool,
     /// The frame's pictures were just made (nothing shown in them yet).
     fresh: bool,
     pub stats: Arc<Mutex<Stats>>,
@@ -890,6 +893,7 @@ impl Renderer {
             overlay_egui: None,
             overlay_textures: Vec::new(),
             overlay_on: false,
+            veil_fresh: false,
             fresh: true,
             stats: Arc::new(Mutex::new(Stats::default())),
         }
@@ -1040,12 +1044,15 @@ impl Renderer {
             )),
         ];
         // (the guard's grid: cells of 16 pixels - another picture size,
-        // another grid, the guard and its veil begun anew)
+        // another grid: the guard carried over to it, its veil written at
+        // once - review 11: begun anew, a resize dropped the veil and what
+        // the guard had seen, and a strobe being veiled showed)
         let grid = crate::flash::grid_for(frame.0, frame.1);
         if self.guard.grid != grid {
-            self.guard = FlashGuard::with_grid(grid);
+            self.guard = self.guard.regrid(grid);
             self.veil = veil_texture(device, grid);
             self.veil_view = view(&self.veil);
+            self.veil_fresh = true;
         }
         let luma = texture(
             device,
@@ -1157,6 +1164,31 @@ impl Renderer {
         }
     }
 
+    /// The guard's veil into its texture.
+    fn write_veil(&self, queue: &wgpu::Queue) {
+        let (gw, gh) = (self.guard.grid.w, self.guard.grid.h);
+        let bytes = self.guard.veil_bytes();
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.veil,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(gw as u32),
+                rows_per_image: Some(gh as u32),
+            },
+            wgpu::Extent3d {
+                width: gw as u32,
+                height: gh as u32,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
     fn read_guard_once(&mut self, queue: &wgpu::Queue) {
         for k in 0..self.staging.len() {
             let st = &self.staging[k];
@@ -1198,11 +1230,12 @@ impl Renderer {
                     }
                     st.buffer.unmap();
                     st.state.store(FREE, Ordering::Release);
-                    // (measured on another grid than the guard's now: a
-                    // picture of the size before)
-                    if grid != self.guard.grid {
-                        continue;
-                    }
+                    // (measured on another grid than the guard's now - a
+                    // picture of the size before a resize: taken onto the
+                    // guard's grid, never left out)
+                    let to = self.guard.grid;
+                    let [lum, red, top, bottom, cover] = [lum, red, top, bottom, cover]
+                        .map(|v| crate::flash::resample(&v, grid, to));
                     let dt = st.dt;
                     self.guard.moving = st.moving;
                     let over = crate::flash::Over {
@@ -1211,26 +1244,7 @@ impl Renderer {
                         cover: &cover,
                     };
                     self.guard.update_over(&lum, &red, Some(over), dt);
-                    let bytes = self.guard.veil_bytes();
-                    queue.write_texture(
-                        wgpu::TexelCopyTextureInfo {
-                            texture: &self.veil,
-                            mip_level: 0,
-                            origin: wgpu::Origin3d::ZERO,
-                            aspect: wgpu::TextureAspect::All,
-                        },
-                        &bytes,
-                        wgpu::TexelCopyBufferLayout {
-                            offset: 0,
-                            bytes_per_row: Some(gw as u32),
-                            rows_per_image: Some(gh as u32),
-                        },
-                        wgpu::Extent3d {
-                            width: gw as u32,
-                            height: gh as u32,
-                            depth_or_array_layers: 1,
-                        },
-                    );
+                    self.write_veil(queue);
                     if let Ok(mut s) = self.stats.lock() {
                         s.veil = self.guard.active();
                         s.engaged = self.guard.engaged;
@@ -1257,6 +1271,9 @@ impl Renderer {
         };
         let size = (city.2.max(1), city.3.max(1));
         self.ensure_targets(device, size, frame, samples);
+        if std::mem::take(&mut self.veil_fresh) {
+            self.write_veil(queue);
+        }
         self.frame += 1;
         if f.guard {
             self.read_guard(device, queue, f.guard_sync);

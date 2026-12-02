@@ -181,6 +181,15 @@ struct Pattern {
     b: f32,
     hz: f32,
     moving: bool,
+    /// Driven by the frames, not the time: `n` frames on, `n` off
+    /// (flicker at the frame rate, or half of it).
+    flick: usize,
+    /// The `hz` square wave dark on every fourth frame `k % 4 == gap - 1`
+    /// (0: no gap) - bright except on the frames a 60 Hz sample may take.
+    gap: usize,
+    /// The window's width changed by 32 points every `resize` frames (0:
+    /// never) - the guard's grid with it.
+    resize: usize,
 }
 
 const fn pat(name: &'static str, which: f32, a: f32, b: f32, hz: f32) -> Pattern {
@@ -191,6 +200,9 @@ const fn pat(name: &'static str, which: f32, a: f32, b: f32, hz: f32) -> Pattern
         b,
         hz,
         moving: false,
+        flick: 0,
+        gap: 0,
+        resize: 0,
     }
 }
 
@@ -229,20 +241,36 @@ fn pattern_run(p: &Pattern, fps: f32, guard: bool, seconds: f32, vivid: bool) ->
         let _ = h.render();
     }
     let frames = ((seconds + 1.0) * fps) as usize;
-    let mut m = M11::new(W as usize, H as usize, fps);
+    // (resized: the part of the window both sizes show)
+    let mw = W - if p.resize > 0 { 32.0 } else { 0.0 };
+    let mut m = M11::new(mw as usize, H as usize, fps);
     let mut veiled = 0;
     for k in 0..frames {
         let t = k as f32 / fps;
-        let on = p.hz > 0.0 && ((t * p.hz * 2.0 + 1e-3) as u32) % 2 == 1;
+        let on = if let Some(phase) = k.checked_div(p.flick) {
+            phase % 2 == 1
+        } else {
+            p.hz > 0.0
+                && ((t * p.hz * 2.0 + 1e-3) as u32) % 2 == 1
+                && (p.gap == 0 || k % 4 != p.gap - 1)
+        };
         {
             let app = h.state_mut();
             app.test_signal = if on { 1.0 } else { 0.0 };
             app.test_pattern = [p.which, p.a, p.b];
         }
+        if p.resize > 0 && k % p.resize == 0 {
+            let wide = (k / p.resize).is_multiple_of(2);
+            h.set_size(egui::vec2(if wide { W } else { W - 32.0 }, H));
+        }
         h.step();
         let img = h.render().expect("rendered");
         if k >= fps as usize {
-            m.push_rgba(&img);
+            if p.resize > 0 {
+                m.push_rgba(&image::imageops::crop_imm(&img, 0, 0, mw as u32, H as u32).to_image());
+            } else {
+                m.push_rgba(&img);
+            }
         }
         if h.state_mut().guard_veiling() {
             veiled += 1;
@@ -267,6 +295,18 @@ fn patterns_are_caught_as(list: &[Pattern], fps: f32, vivid: bool) {
 /// [`patterns_are_caught_as`], and (`must_veil`) the guard must have veiled
 /// each - the picture held by the guard, not by chance.
 fn patterns_are_veiled_as(list: &[Pattern], fps: f32, vivid: bool, must_veil: bool) {
+    patterns_are_veiled_seen(list, fps, vivid, must_veil, true);
+}
+
+/// [`patterns_are_veiled_as`]; `one_seen`: at least one of them must be a
+/// flash the meter sees unguarded.
+fn patterns_are_veiled_seen(
+    list: &[Pattern],
+    fps: f32,
+    vivid: bool,
+    must_veil: bool,
+    one_seen: bool,
+) {
     if !support::gpu_available() {
         return;
     }
@@ -305,7 +345,7 @@ fn patterns_are_veiled_as(list: &[Pattern], fps: f32, vivid: bool, must_veil: bo
         seen += off.fails() as usize;
     }
     // (at least one of them a flash the meter sees, for the guard to catch)
-    if must_veil && only.is_none() && seen == 0 {
+    if must_veil && one_seen && only.is_none() && seen == 0 {
         bad.push("no picture flashed unguarded".into());
     }
     assert!(bad.is_empty(), "{bad:#?}");
@@ -398,6 +438,82 @@ fn in_flight() -> Vec<Pattern> {
 /// of them within the rule with the guard (review 10: at 120 and 240 Hz
 /// the strobe read C 11, the checkerboard 31, the square 21 - none
 /// veiled).
+/// Flicker at the frame rate - every frame bright and dark in turn (two
+/// and two at 240 Hz) - still and, at 120 Hz, behind a flight; at 240 Hz
+/// a 5 Hz strobe dark on every fourth frame, in each of the four phases
+/// (bright on every frame but those a sixtieth-of-a-second sample may
+/// take). The guard takes a frame every sixtieth of a second and every
+/// frame as shown: what the meter sees flash is veiled, all within the
+/// rule (review 11: C 75 at 75 Hz, 25 at 120 - 120 in flight - 25 at 240,
+/// 30 for the strobe in one phase, none veiled).
+fn frame_rate_flicker(fps: f32) -> Vec<Pattern> {
+    let mut list = Vec::new();
+    let mut flick = |name: &'static str, n: usize, moving: bool| {
+        let mut p = pat(name, 0.0, 0.0, 0.0, 0.0);
+        p.flick = n;
+        p.moving = moving;
+        list.push(p);
+    };
+    flick("flicker-1-1", 1, false);
+    if fps == 120.0 {
+        flick("flight+flicker-1-1", 1, true);
+    }
+    if fps == 240.0 {
+        flick("flicker-2-2", 2, false);
+        for (gap, name) in [
+            (1, "strobe-5Hz-dark-phase-0"),
+            (2, "strobe-5Hz-dark-phase-1"),
+            (3, "strobe-5Hz-dark-phase-2"),
+            (4, "strobe-5Hz-dark-phase-3"),
+        ] {
+            let mut p = pat(name, 0.0, 0.0, 0.0, 5.0);
+            p.gap = gap;
+            list.push(p);
+        }
+    }
+    list
+}
+
+fn frame_rate_flicker_at(fps: f32) {
+    // (a flicker the screen's blend leaves under the meter's step needs no
+    // veil - at 144 Hz and over a frame's flicker reads C 0 unguarded)
+    patterns_are_veiled_seen(&frame_rate_flicker(fps), fps, false, true, false);
+}
+
+#[test]
+fn flicker_at_the_frame_rate_is_caught_at_60_and_75_hz() {
+    frame_rate_flicker_at(60.0);
+    frame_rate_flicker_at(75.0);
+}
+
+#[test]
+fn flicker_at_the_frame_rate_is_caught_at_120_hz() {
+    frame_rate_flicker_at(120.0);
+}
+
+#[test]
+fn flicker_at_the_frame_rate_is_caught_at_144_and_165_hz() {
+    frame_rate_flicker_at(144.0);
+    frame_rate_flicker_at(165.0);
+}
+
+#[test]
+fn flicker_at_the_frame_rate_is_caught_at_240_hz() {
+    frame_rate_flicker_at(240.0);
+}
+
+/// A 5 Hz strobe of the whole picture at 240 Hz while the window is
+/// resized every 8 frames (its width by 32 points, the guard's grid with
+/// it): the veil is held over the new grid until the guard has seen it
+/// again (review 11: each new grid began without a veil - C 21, none
+/// veiled).
+#[test]
+fn a_resized_window_keeps_its_veil() {
+    let mut p = pat("strobe-5Hz-resized", 0.0, 0.0, 0.0, 5.0);
+    p.resize = 8;
+    patterns_are_veiled_as(&[p], 240.0, false, true);
+}
+
 #[test]
 fn flashes_in_flight_are_caught_at_120_hz() {
     patterns_are_veiled_as(&in_flight(), 120.0, false, true);

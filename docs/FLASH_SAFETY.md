@@ -61,12 +61,16 @@ flash, and what is not claimed:
   sixtieth of a second (all of it at 60 Hz or slower, half at 120, a
   quarter at 240; a still picture is shown as it is; a cut starts anew;
   Vivid motion keeps the sharp frames): fine detail swept past - lit
-  windows and edges under a zoom - flickers per pixel no faster than a
-  60 Hz display can show it. The blend is exponential, not a window of a
+  windows and edges under a zoom - is calmed towards what a 60 Hz display
+  shows. It is calmed, not removed: a picture that changes with every
+  frame still swings by a third of its contrast at 120 Hz and by two
+  thirds at 75 Hz - the guard watches the frame as shown for that (see
+  The guard). The blend is exponential, not a window of a
   sixtieth: a change still shows a trace of what was before it after a
   sixtieth of a second - about a third at 240 Hz (32 %), a quarter at
   120 - a tenth after a thirtieth (10 %, 6 %) and nothing to see after a
-  twentieth (3 %, 2 %; the time constant is about 15 ms at either rate).
+  twentieth (3 %, 2 %; the time constant is 14.5 ms at 240 Hz, 12 ms at
+  120).
   On a 240 Hz screen a change of the window is whole to nine tenths
   after about 33 ms, where a 60 Hz screen shows it in its one frame:
   a faint trail, the price of no flicker faster than 60 Hz. Review 9 found the wheel spun at 240
@@ -123,7 +127,10 @@ flash, and what is not claimed:
   C 20). On top of the guard, what changes the window as a whole is
   spaced and faded before the guard need act, on one clock for all: a
   window or a view opened or closed - by a key, a click on the bar, its
-  own close button or Esc - the inspector's preview swapped (the last
+  own close button or Esc (the viewer's own Close and Cancel buttons and
+  the inspector's View here act at once, cross-faded: opening is spaced
+  by the viewer's own half second; review 11 read C 0 for both clicked
+  7.5 times a second) - the inspector's preview swapped (the last
   one stays until the next is ready), the viewer's page turned or its
   panel moved to the other side - each cross-fades over 0.3 s, and the
   next comes half a second after the last at the soonest, whatever it
@@ -164,16 +171,29 @@ As axross-amp's, at the output (`src/flash.rs`, `src/render/post.wgsl`):
   16 pixels in any window (80 x 50 at 1280 x 800, 40 x 27 at the smallest
   window, 640 x 420; from 2560 x 1600 on the cells grow): each cell's mean
   relative luminance over its pixels and saturated-red value (WCAG's
-  definitions), read back two frames later. Above 60 Hz the guard takes
-  the frame before the 60 Hz blend (the blend undone exactly, pixel by
-  pixel: what a 60 Hz display shows) once a sixtieth of a second - so at
-  any refresh rate it judges the frames it judges at 60 Hz. Measured
-  frame by frame on the blended picture, a step reached it over several
-  frames and nothing changed "in place" in flight (review 10: at 120 and
-  240 Hz a strobe behind a flight read C 11, a checkerboard 31, a square
-  21 - none veiled); measured frame by frame unblended, it saw the fast
-  detail the blend calms and veiled ordinary input three frames in four
-  at 240 Hz. The veil lies on the picture as shown.
+  definitions), read back two frames later. Above 60 Hz the guard
+  judges two pictures and veils by the worse: the frame before the 60
+  Hz blend (the blend undone exactly, pixel by pixel: what a 60 Hz
+  display shows) taken once a sixtieth of a second, the time left over
+  carried to the next - so at any refresh rate it judges the frames it
+  judges at 60 Hz - and every frame as shown (those frames blended again
+  as the screen blends them). The first catches a flash in flight
+  (review 10: measured only on the blended picture, a step reached the
+  guard over several frames and nothing changed "in place" in flight -
+  at 120 and 240 Hz a strobe behind a flight read C 11, a checkerboard
+  31, a square 21, none veiled); the second catches what changes with
+  every frame, which the frames taken a sixtieth apart see always in the
+  same phase (review 11: flicker at the frame rate read C 75 at 75 Hz,
+  25 at 120 - 120 in flight - 25 at 240, none veiled). Measured frame by
+  frame unblended, the guard saw the fast detail the blend calms and
+  veiled ordinary input three frames in four at 240 Hz. The veil lies on
+  the picture as shown. A resize that changes the grid carries the
+  guard over to the new one - each cell's history and veil from the
+  nearest old cell, each field's transitions from the nearest old field
+  - and a frame measured before the resize is taken onto the new grid
+  (review 11: begun anew, the guard dropped its veil and what it had
+  seen; a strobe with the window resized every 8 frames at 240 Hz read
+  C 21, none veiled - now C 0).
 - Where egui's drawing covers most of a cell (the viewer's panel), its
   top and bottom halves are measured too, and for the concurrent rule
   below a cell counts as its two halves: lines of text 15 pixels apart

@@ -463,10 +463,12 @@ The first release: the MVP of the spec.
   last frame is shifted to line up with this one, and only what the
   shift does not explain counts: the city streaming past is motion, a
   flash in it is not (only a shift is lined up: a zoom is no free pass).
-  Above 60 Hz the guard takes the frame before the 60 Hz blend (undone
-  exactly) once a sixtieth of a second - what a 60 Hz display shows - so
-  it judges at 120 and 240 Hz what it judges at 60: a strobe, a square
-  or a checkerboard flashing behind a flight is veiled at every rate.
+  Above 60 Hz the guard judges both the frame before the 60 Hz blend
+  (undone exactly), taken once a sixtieth of a second - what a 60 Hz
+  display shows - and every frame as the screen shows it: a strobe, a
+  square or a checkerboard flashing behind a flight, and a picture that
+  flickers with the frame rate, are veiled at every rate from 60 to 240
+  Hz; a resize carries the guard and its veil over to the new grid.
   The guard covers the whole window: everything egui draws - the bars,
   the inspector, the viewer's panel, the names, Help, Settings, the
   dialogs, menus, tooltips - is drawn by the city's renderer into one
@@ -474,7 +476,8 @@ The first release: the MVP of the spec.
   drawing is measured by its halves too, and never lined up with the
   view's motion). Before the guard need act, on one clock for all: a
   window or view opened or closed (a key, a click on the bar, its close
-  button, Esc), the inspector's preview swapped
+  button, Esc; the viewer's own Close and the inspector's View here at
+  once, cross-faded), the inspector's preview swapped
   (keeping the last one until the next is ready, said so, its details
   not taken for the chosen file's; a file with nothing to read swaps to
   no preview in its turn too), the viewer's page
