@@ -1409,18 +1409,22 @@ fn shown_within_the_rule_at(fps: f32, size: egui::Vec2) {
 /// rule by themselves - the guard is a net, not the design). A design is
 /// flown through as well (curved flights to search hits, one every 3 s)
 /// and switched (a design asked for every 0.15 s, round the three).
+/// "DESIGN+low": the design in its low detail (one sample a pixel).
 fn shown_within_the_rule_in(fps: f32, size: egui::Vec2, design: Option<&str>, guard: bool) {
+    let low = design.is_some_and(|d| d.ends_with("+low"));
+    let design = design.map(|d| d.trim_end_matches("+low"));
     if !support::gpu_available() {
         return;
     }
     let s = Scratch::new(&format!(
-        "rates-{fps}-{}-{}-{guard}",
+        "rates-{fps}-{}-{}{}-{guard}",
         size.x,
-        design.unwrap_or("default")
+        design.unwrap_or("default"),
+        if low { "-low" } else { "" }
     ));
     std::fs::create_dir_all(s.0.join("config")).unwrap();
     let settings = match design {
-        Some(d) => format!(r#"{{"hint_seen": true, "theme": "{d}"}}"#),
+        Some(d) => format!(r#"{{"hint_seen": true, "theme": "{d}", "low_detail": {low}}}"#),
         None => r#"{"hint_seen": true}"#.to_string(),
     };
     std::fs::write(s.0.join("config/settings.json"), settings).unwrap();
@@ -1437,6 +1441,7 @@ fn shown_within_the_rule_in(fps: f32, size: egui::Vec2, design: Option<&str>, gu
     settle(&mut h);
     if let Some(d) = design {
         assert_eq!(h.state_mut().design(), d);
+        assert_eq!(h.state_mut().settings.low_detail, low);
     }
     let only = std::env::var("AFM_RATES_ONLY").ok();
     let seconds: f32 = std::env::var("AFM_RATES_SECONDS")
@@ -1755,6 +1760,10 @@ design_rows! {
     lightgrid_guarded_at_240_hz_default_window: "lightgrid", 240.0, DEFAULT_WINDOW, true;
     lightgrid_guarded_at_240_hz_smallest_window: "lightgrid", 240.0, SMALLEST, true;
     lightgrid_guarded_at_240_hz_half_screen: "lightgrid", 240.0, HALF_SCREEN, true;
+    datastream_low_detail_at_60_hz_smallest_window: "datastream+low", 60.0, SMALLEST, false;
+    datastream_low_detail_at_240_hz_smallest_window: "datastream+low", 240.0, SMALLEST, false;
+    lightgrid_low_detail_at_60_hz_smallest_window: "lightgrid+low", 60.0, SMALLEST, false;
+    lightgrid_low_detail_at_240_hz_smallest_window: "lightgrid+low", 240.0, SMALLEST, false;
 }
 
 #[test]

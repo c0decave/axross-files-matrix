@@ -6016,7 +6016,9 @@ impl App {
             version: self.version,
             guard: self.opts.flash_guard,
             dt,
-            msaa: self.settings.msaa,
+            // (the low detail draws one sample a pixel: on a weaker GPU,
+            // and a software renderer, the most of a frame's cost)
+            msaa: self.settings.msaa && !self.settings.low_detail,
             cut: std::mem::take(&mut self.cut),
             moving: self.view_moving(),
             bloom: true,
@@ -8838,7 +8840,7 @@ impl App {
                 ui.checkbox(&mut s.msaa, "Smooth edges (four samples a pixel)");
                 ui.checkbox(
                     &mut s.low_detail,
-                    "Low detail (weaker GPUs: the designs' text, streams and sheen as their mean light)",
+                    "Low detail (weaker GPUs: one sample a pixel; the designs' text, streams and sheen as their mean light)",
                 );
                 ui.add(
                     egui::Slider::new(&mut s.idle_fps, 0..=30)

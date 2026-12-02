@@ -190,7 +190,7 @@ jobs:
           # the designs (Datastream, Lightgrid) in the three windows: without
           # the guard (they keep the rule by themselves), and with it
           - shard: designs-60
-            args: --test flash -- datastream_at_60 lightgrid_at_60
+            args: --test flash -- datastream_at_60 lightgrid_at_60 datastream_low_detail lightgrid_low_detail
           - shard: designs-120
             args: --test flash -- datastream_at_120 lightgrid_at_120
           - shard: designs-240

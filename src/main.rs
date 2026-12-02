@@ -60,7 +60,8 @@ a name that starts with a dash.
                     rain, --no-post without all three (what each costs);
                     --path spiral|fly|orbit|teleport the camera's way;
                     --design matrix|datastream|lightgrid the design
-                    drawn, --low-detail with its low detail;
+                    drawn, --low-detail with its low detail (one
+                    sample a pixel, the designs' detail as its mean);
                     --json. Each frame is drawn into a texture (no window,
                     no vsync) and waited for; the GPU's own time is said
                     where the backend has timestamp queries

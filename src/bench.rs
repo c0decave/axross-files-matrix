@@ -522,7 +522,8 @@ pub fn run(opts: &BenchOptions) -> Result<BenchReport, String> {
             version: k as u64,
             guard: opts.guard,
             dt: 1.0 / 60.0,
-            msaa: opts.msaa,
+            // (the low detail draws one sample a pixel, as the window does)
+            msaa: opts.msaa && !opts.low_detail,
             cut: false,
             moving: true,
             bloom: opts.bloom,

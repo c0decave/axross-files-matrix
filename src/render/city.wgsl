@@ -301,7 +301,10 @@ fn sea_lines(p: vec3<f32>, cell: f32) -> f32 {
 // horizon's glow far off.
 fn sea_datastream(dir: vec3<f32>, p: vec3<f32>, t: f32) -> vec3<f32> {
     let fade = exp(-t * 0.0012);
-    var c = g.fog.rgb * 0.4 + g.grid.rgb * (sea_lines(p, 100.0) * 0.06 + sea_lines(p, 20.0) * 0.015) * fade;
+    var c = g.fog.rgb * 0.4 + g.grid.rgb * sea_lines(p, 100.0) * 0.06 * fade;
+    if (!low_detail()) {
+        c += g.grid.rgb * sea_lines(p, 20.0) * 0.015 * fade;
+    }
     let fog = 1.0 - exp(-t * g.fog.w * 1.6);
     return mix(c, horizon() + g.grid.rgb * 0.012, fog);
 }
@@ -316,7 +319,10 @@ fn sea_lightgrid(dir: vec3<f32>, p: vec3<f32>, t: f32) -> vec3<f32> {
         let fres = pow(1.0 - clamp(-dir.y, 0.0, 1.0), 5.0);
         c += (horizon() * 1.5 + g.grid.rgb * 0.01) * fres;
     }
-    c += g.grid.rgb * (sea_lines(p, 20.0) * 0.10 + sea_lines(p, 100.0) * 0.22) * fade;
+    c += g.grid.rgb * sea_lines(p, 100.0) * 0.22 * fade;
+    if (!low_detail()) {
+        c += g.grid.rgb * sea_lines(p, 20.0) * 0.10 * fade;
+    }
     let fog = 1.0 - exp(-t * g.fog.w * 1.6);
     return mix(c, horizon() + g.grid.rgb * 0.016, fog);
 }
@@ -929,6 +935,10 @@ fn lit_matrix(in: BoxOut, f: Face) -> Lit {
 // face's mean more the smaller they are, rows streaming past faster than
 // the rule allows wholly, dots streaming past to their row's. 0..1.
 fn text_lines(a: f32, b: f32, width: f32, seed: f32, lh: f32, cw: f32, ps: f32) -> f32 {
+    // (the low detail: the lines' mean light alone - no rows dealt)
+    if (low_detail()) {
+        return 0.065;
+    }
     let row = floor(b / lh);
     let fy = fract(b / lh);
     let indent = floor(hash21(vec2<f32>(row, seed * 91.0)) * 4.0) * 2.0 * cw;
@@ -994,7 +1004,9 @@ fn island_lit(in: BoxOut, f: Face, ground: vec3<f32>, grid: f32) -> Lit {
     if (f.is_top && f.hardware) {
         c += board(in, 1.0);
     } else if (f.is_top) {
-        c += g.grid.rgb * sea_lines(in.world, 10.0) * grid;
+        if (!low_detail()) {
+            c += g.grid.rgb * sea_lines(in.world, 10.0) * grid;
+        }
         if (f.denied) {
             c += hatching(in);
         }
@@ -1075,7 +1087,7 @@ fn lit_datastream(in: BoxOut, f: Face) -> Lit {
         case 2u: {
             let away = smoothstep(150.0, 900.0, length(in.world - g.eye.xyz));
             var c = base * 0.015 + g.sky_horizon.rgb * 0.6 + g.grid.rgb * 0.03 * away;
-            if (f.is_top) {
+            if (f.is_top && !low_detail()) {
                 c += g.grid.rgb * sea_lines(in.world, 10.0) * 0.025;
             }
             return Lit(c, 0.55 * (1.0 - glow * 0.6) * (1.0 + away) * in.form, edge_color, crisp);
@@ -1156,7 +1168,7 @@ fn lit_lightgrid(in: BoxOut, f: Face) -> Lit {
         case 2u: {
             let away = smoothstep(150.0, 900.0, length(in.world - g.eye.xyz));
             var c = vec3<f32>(0.0018, 0.0024, 0.0032) + base * 0.008 + g.grid.rgb * 0.03 * away;
-            if (f.is_top) {
+            if (f.is_top && !low_detail()) {
                 c += horizon() * sheen * 1.5 + g.grid.rgb * sea_lines(in.world, 10.0) * 0.06;
             }
             return Lit(c, 0.7 * (1.0 - glow * 0.5) * (1.0 + away) * in.form, edge_color, crisp);

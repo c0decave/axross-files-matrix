@@ -116,9 +116,10 @@ pub struct Settings {
     pub idle_fps: u32,
     /// Smooth edges (four samples a pixel).
     pub msaa: bool,
-    /// Low detail, for weaker GPUs: the designs' costly detail (the text
-    /// glyphs, the streams of light, the sheen and the traced lines) drawn
-    /// as its mean light.
+    /// Low detail, for weaker GPUs: one sample a pixel (whatever smooth
+    /// edges says), and the designs' costly detail (the text lines, the
+    /// streams of light, the sheen, the traced lines and the fine grids)
+    /// drawn as its mean light.
     pub low_detail: bool,
     /// Less motion: no warp streaks, slower camera flights, still rain.
     pub reduce_motion: bool,
