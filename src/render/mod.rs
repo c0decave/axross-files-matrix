@@ -1331,7 +1331,9 @@ impl Renderer {
         let samples = if f.msaa && self.scene.msaa_ok { 4 } else { 1 };
         let size = (city.2.max(1), city.3.max(1));
         self.ensure_targets(device, size, frame, samples);
-        if std::mem::take(&mut self.veil_fresh) {
+        // (VR: the eyes' guard puts the veil - xr_set_veil, before this -
+        // and the renderer's own guard is not used)
+        if std::mem::take(&mut self.veil_fresh) && !self.xr {
             self.write_veil(queue);
         }
         self.frame += 1;

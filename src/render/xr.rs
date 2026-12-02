@@ -27,11 +27,7 @@ impl Renderer {
     /// The eye's pictures made for a picture of `size` (before its overlay
     /// is drawn: the overlay is one of them).
     pub fn xr_targets(&mut self, device: &wgpu::Device, size: (u32, u32), msaa: bool) {
-        let samples = if msaa && self.scene_ms.is_some() {
-            4
-        } else {
-            1
-        };
+        let samples = if msaa && self.scene.msaa_ok { 4 } else { 1 };
         let size = (size.0.max(1), size.1.max(1));
         self.ensure_targets(device, size, size, samples);
     }

@@ -99,6 +99,19 @@ fn main() -> eframe::Result {
         unsafe { std::env::remove_var("WGPU_BACKEND") };
     }
     let all: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    // (VR: `--vr ...`, the `vr` feature - src/vr/; the runtime picks the
+    // GPU the headset is on)
+    if all.first().is_some_and(|a| a == "--vr") {
+        #[cfg(feature = "vr")]
+        std::process::exit(axross_files_matrix::vr::run::main(&all[1..]));
+        #[cfg(not(feature = "vr"))]
+        {
+            eprintln!(
+                "axross-files-matrix: this build has no VR (it was built without the `vr` feature)"
+            );
+            std::process::exit(2);
+        }
+    }
     let command = match cli::parse(&all) {
         Ok(c) => c,
         Err(cli::Error(e)) => {
