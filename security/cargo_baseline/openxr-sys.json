@@ -1,0 +1,103 @@
+{
+ "name": "openxr-sys",
+ "versions": {
+  "0.14.0": {
+   "accepted_findings": [
+    "rs-url|build.rs|a01547938a22d3ce",
+    "yara|capability_filesystem_delete|OpenXR-SDK/src/external/jsoncpp/devtools/batchbuild.py|3e0b3917aed17cc0",
+    "yara|capability_filesystem_delete|OpenXR-SDK/src/external/jsoncpp/doxybuild.py|15618dabe099d751",
+    "yara|capability_filesystem_delete|OpenXR-SDK/src/external/jsoncpp/test/cleantests.py|3aff20afa032dec4",
+    "yara|capability_filesystem_read|OpenXR-SDK/src/external/jsoncpp/amalgamate.py|d48c7d9fd354b59f",
+    "yara|capability_filesystem_read|OpenXR-SDK/src/external/jsoncpp/devtools/fixeol.py|deba238831141998",
+    "yara|capability_filesystem_read|OpenXR-SDK/src/external/jsoncpp/devtools/licenseupdater.py|81d0fc4498e69544",
+    "yara|capability_filesystem_read|OpenXR-SDK/src/external/jsoncpp/doxybuild.py|15618dabe099d751",
+    "yara|capability_filesystem_read|OpenXR-SDK/src/external/jsoncpp/test/generate_expected.py|4c3669361e35bf8d",
+    "yara|capability_filesystem_read|OpenXR-SDK/src/external/jsoncpp/test/pyjsontestrunner.py|76f2665704d19d5a",
+    "yara|capability_filesystem_read|OpenXR-SDK/src/external/jsoncpp/test/runjsontests.py|74b16bf38907107f",
+    "yara|capability_process_spawn|OpenXR-SDK/src/external/jsoncpp/devtools/batchbuild.py|3e0b3917aed17cc0",
+    "yara|capability_process_spawn|OpenXR-SDK/src/external/jsoncpp/doxybuild.py|15618dabe099d751",
+    "yara|capability_process_spawn|OpenXR-SDK/src/external/jsoncpp/test/runjsontests.py|74b16bf38907107f",
+    "yara|capability_process_spawn|OpenXR-SDK/src/external/jsoncpp/test/rununittests.py|ab719a1a40aed60a",
+    "yara|lolbas_net|OpenXR-SDK/src/external/jsoncpp/dev.makefile|cfe0a8bd103a84f2",
+    "yara|suspicious_network_tools|OpenXR-SDK/src/external/jsoncpp/dev.makefile|cfe0a8bd103a84f2"
+   ],
+   "archive": {
+    "build_scripts": {
+     "build.rs": "19453ece6ef59b9b438d3ab514e612f84d9d2a623d4822a0eaddd163cc395371"
+    },
+    "files": 435,
+    "links": "openxr_loader",
+    "manifest": "07348db3991b0143a1e4f2a3baec30d7b87f51235676953ea84b7238048b1c20",
+    "native": {},
+    "native_profiles": {},
+    "native_sources": {
+     "OpenXR-SDK": 87
+    },
+    "proc_macro": false,
+    "sha256": "febb5d50cee7b964b69d5b7a810ed9620fc64f41382ffefe05434754c7a48877",
+    "vcs": {
+     "git": {
+      "sha1": "eba4c6a75081348a6e6ef77147e05958f34f882a"
+     },
+     "path_in_vcs": "sys"
+    }
+   },
+   "crates_io": {
+    "checksum": "febb5d50cee7b964b69d5b7a810ed9620fc64f41382ffefe05434754c7a48877",
+    "crate_size": 850888,
+    "created_at": "2026-09-17T17:50:16.436587Z",
+    "description": "OpenXR FFI bindings",
+    "lib_links": "openxr_loader",
+    "license": "MIT OR Apache-2.0",
+    "published_by": "Ralith",
+    "repository": "https://github.com/Ralith/openxrs"
+   },
+   "name": "openxr-sys",
+   "reviewed": {
+    "by": "claude",
+    "date": "2026-12-02",
+    "note": "OpenXR FFI (Ralith/openxrs, git eba4c6a7, path sys), the vr feature only, used without its features. build.rs does nothing unless 'static' (cmake build of the bundled loader) or 'linked' (links libopenxr_loader) is on - neither is (cmake is optional and not in the lock). The 87 bundled OpenXR-SDK files (Khronos loader C++, jsoncpp, registry XML, Python generators) are compiled only by 'static'. YARA suspicious_network_tools (curl in jsoncpp's dev.makefile), capability_filesystem_*/process_spawn/lolbas_net: jsoncpp's and the SDK's maintainer scripts (doxybuild.py, batchbuild.py, rununittests.py) and the API's own xrGetSystem names - never built nor run. src/ is generated type and function-pointer declarations. Published by Ralith on 2026-09-17."
+   },
+   "scans": {
+    "capa": {},
+    "keys": [
+     "yara|capability_filesystem_delete|OpenXR-SDK/src/external/jsoncpp/devtools/batchbuild.py|3e0b3917aed17cc0",
+     "yara|capability_filesystem_delete|OpenXR-SDK/src/external/jsoncpp/doxybuild.py|15618dabe099d751",
+     "yara|capability_filesystem_delete|OpenXR-SDK/src/external/jsoncpp/test/cleantests.py|3aff20afa032dec4",
+     "yara|capability_filesystem_read|OpenXR-SDK/src/external/jsoncpp/amalgamate.py|d48c7d9fd354b59f",
+     "yara|capability_filesystem_read|OpenXR-SDK/src/external/jsoncpp/devtools/fixeol.py|deba238831141998",
+     "yara|capability_filesystem_read|OpenXR-SDK/src/external/jsoncpp/devtools/licenseupdater.py|81d0fc4498e69544",
+     "yara|capability_filesystem_read|OpenXR-SDK/src/external/jsoncpp/doxybuild.py|15618dabe099d751",
+     "yara|capability_filesystem_read|OpenXR-SDK/src/external/jsoncpp/test/generate_expected.py|4c3669361e35bf8d",
+     "yara|capability_filesystem_read|OpenXR-SDK/src/external/jsoncpp/test/pyjsontestrunner.py|76f2665704d19d5a",
+     "yara|capability_filesystem_read|OpenXR-SDK/src/external/jsoncpp/test/runjsontests.py|74b16bf38907107f",
+     "yara|capability_process_spawn|OpenXR-SDK/src/external/jsoncpp/devtools/batchbuild.py|3e0b3917aed17cc0",
+     "yara|capability_process_spawn|OpenXR-SDK/src/external/jsoncpp/doxybuild.py|15618dabe099d751",
+     "yara|capability_process_spawn|OpenXR-SDK/src/external/jsoncpp/test/runjsontests.py|74b16bf38907107f",
+     "yara|capability_process_spawn|OpenXR-SDK/src/external/jsoncpp/test/rununittests.py|ab719a1a40aed60a",
+     "yara|lolbas_net|OpenXR-SDK/src/external/jsoncpp/dev.makefile|cfe0a8bd103a84f2",
+     "yara|suspicious_network_tools|OpenXR-SDK/src/external/jsoncpp/dev.makefile|cfe0a8bd103a84f2"
+    ],
+    "yara": [
+     "axross_backdoor_rules:suspicious_network_tools OpenXR-SDK/src/external/jsoncpp/dev.makefile",
+     "capability_filesystem_delete:capability_filesystem_delete OpenXR-SDK/src/external/jsoncpp/devtools/batchbuild.py",
+     "capability_filesystem_delete:capability_filesystem_delete OpenXR-SDK/src/external/jsoncpp/doxybuild.py",
+     "capability_filesystem_delete:capability_filesystem_delete OpenXR-SDK/src/external/jsoncpp/test/cleantests.py",
+     "capability_filesystem_read:capability_filesystem_read OpenXR-SDK/src/external/jsoncpp/amalgamate.py",
+     "capability_filesystem_read:capability_filesystem_read OpenXR-SDK/src/external/jsoncpp/devtools/fixeol.py",
+     "capability_filesystem_read:capability_filesystem_read OpenXR-SDK/src/external/jsoncpp/devtools/licenseupdater.py",
+     "capability_filesystem_read:capability_filesystem_read OpenXR-SDK/src/external/jsoncpp/doxybuild.py",
+     "capability_filesystem_read:capability_filesystem_read OpenXR-SDK/src/external/jsoncpp/test/generate_expected.py",
+     "capability_filesystem_read:capability_filesystem_read OpenXR-SDK/src/external/jsoncpp/test/pyjsontestrunner.py",
+     "capability_filesystem_read:capability_filesystem_read OpenXR-SDK/src/external/jsoncpp/test/runjsontests.py",
+     "capability_network_lolbas:lolbas_net OpenXR-SDK/src/external/jsoncpp/dev.makefile",
+     "capability_process_spawn:capability_process_spawn OpenXR-SDK/src/external/jsoncpp/devtools/batchbuild.py",
+     "capability_process_spawn:capability_process_spawn OpenXR-SDK/src/external/jsoncpp/doxybuild.py",
+     "capability_process_spawn:capability_process_spawn OpenXR-SDK/src/external/jsoncpp/test/runjsontests.py",
+     "capability_process_spawn:capability_process_spawn OpenXR-SDK/src/external/jsoncpp/test/rununittests.py"
+    ]
+   },
+   "version": "0.14.0"
+  }
+ }
+}

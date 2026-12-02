@@ -1,0 +1,32 @@
+# Crates that send data off the machine - telemetry, analytics, crash
+# reporting, error tracking - may not enter Cargo.lock, for any feature or
+# platform (scripts/no_telemetry.py, the CI's job "vr"; README, "Privacy").
+# A pattern a line (shell-style: * any characters); # comments.
+*telemetry*
+*analytics*
+sentry
+sentry-*
+opentelemetry*
+tracing-opentelemetry
+datadog*
+dd-trace*
+newrelic*
+honeycomb*
+posthog*
+mixpanel*
+segment-*
+rudderstack*
+amplitude*
+bugsnag*
+rollbar*
+honeybadger*
+crashpad*
+breakpad*
+appinsights*
+azure_monitor*
+firebase*
+google-analytics*
+aptabase*
+countly*
+glean
+glean-*

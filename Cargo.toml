@@ -31,6 +31,18 @@ serde = { version = "1.0.229", features = ["derive"] }
 skrifa = "0.44.0"
 serde_json = { version = "1.0.154", features = ["raw_value"] }
 ureq = { version = "3.5.1", default-features = false, features = ["rustls"] }
+# (the `vr` feature only: Khronos OpenXR, its loader found at run time
+# through libloading 0.9 - no vendor SDK; and raw Vulkan, already in the
+# lock through wgpu-hal, for the instance and device the runtime makes -
+# src/vr/)
+openxr = { version = "0.22.0", optional = true }
+ash = { version = "0.38.0", optional = true }
+
+[features]
+# VR through Khronos OpenXR on the desktop's runtimes (SteamVR, Monado,
+# WiVRn): off by default - without it the program, its build and its
+# crates are as they were.
+vr = ["dep:openxr", "dep:ash"]
 
 [dev-dependencies]
 egui_kittest = { version = "0.37.0", features = ["wgpu", "snapshot", "eframe"] }

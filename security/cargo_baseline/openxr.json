@@ -1,0 +1,60 @@
+{
+ "name": "openxr",
+ "versions": {
+  "0.22.0": {
+   "accepted_findings": [
+    "rs-include-bytes|examples/vulkan.rs|5dcdd4ff94ee736b",
+    "rs-include-bytes|examples/vulkan.rs|ccdc20b53e2cfb26",
+    "yara|capability_process_spawn|examples/hello.rs|c457a89e71d3c89e",
+    "yara|capability_process_spawn|examples/vulkan.rs|83fd645a80948bdd",
+    "yara|capability_process_spawn|src/instance.rs|3a79c06e0d04f7c0"
+   ],
+   "archive": {
+    "build_scripts": {},
+    "files": 35,
+    "links": "",
+    "manifest": "9d21076720bc06241ffbb5afa2b653b367b93df0665563b8fd8bc04e86ad4f53",
+    "native": {},
+    "native_profiles": {},
+    "native_sources": {},
+    "proc_macro": false,
+    "sha256": "53770c8f7d3f185bcb577b78f2ed8e33bbf7cdf5cd57fb68b5ec0b4117b79de6",
+    "vcs": {
+     "git": {
+      "sha1": "eba4c6a75081348a6e6ef77147e05958f34f882a"
+     },
+     "path_in_vcs": "openxr"
+    }
+   },
+   "crates_io": {
+    "checksum": "53770c8f7d3f185bcb577b78f2ed8e33bbf7cdf5cd57fb68b5ec0b4117b79de6",
+    "crate_size": 96869,
+    "created_at": "2026-09-17T17:50:18.839818Z",
+    "description": "High-level, mostly-safe OpenXR bindings",
+    "license": "MIT OR Apache-2.0",
+    "published_by": "Ralith",
+    "repository": "https://github.com/Ralith/openxrs"
+   },
+   "name": "openxr",
+   "reviewed": {
+    "by": "claude",
+    "date": "2026-12-02",
+    "note": "Khronos OpenXR bindings (Ralith/openxrs, git eba4c6a7, path openxr), the vr feature only. No build script, no native files. src/ is safe wrappers over openxr-sys function pointers; entry.rs loads the Khronos loader by its system name through libloading (the default 'loaded' feature) - no network, no process, no file access beyond that. YARA capability_process_spawn: OpenXR's own xrGetSystem wrapper ('fn system(') and the examples; rs-include-bytes: SPIR-V shaders of examples/vulkan.rs, never built for dependents. Name: not a typo of 'opener' - the Khronos API's crate. Published by Ralith on 2026-09-17."
+   },
+   "scans": {
+    "capa": {},
+    "keys": [
+     "yara|capability_process_spawn|examples/hello.rs|c457a89e71d3c89e",
+     "yara|capability_process_spawn|examples/vulkan.rs|83fd645a80948bdd",
+     "yara|capability_process_spawn|src/instance.rs|3a79c06e0d04f7c0"
+    ],
+    "yara": [
+     "capability_process_spawn:capability_process_spawn examples/hello.rs",
+     "capability_process_spawn:capability_process_spawn examples/vulkan.rs",
+     "capability_process_spawn:capability_process_spawn src/instance.rs"
+    ]
+   },
+   "version": "0.22.0"
+  }
+ }
+}
