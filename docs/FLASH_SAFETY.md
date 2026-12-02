@@ -159,9 +159,14 @@ flash, and what is not claimed:
   later and the level of detail follows a fixed frame time, so the same
   input reads the same on any machine: before review 10 a background
   read landing a frame sooner or later moved it between 2 and 4).
+- **The designs keep the rule by themselves** (see [The
+  designs](#the-designs)): Datastream's text, its streams and Lightgrid's
+  neon lines are drawn so that the picture keeps within the rule with the
+  guard off.
 - **Reduce motion** (Settings) stops the rain, the code on the towers and
-  the warp, and slows the flights. The demo's tour flies at that slower
-  pace too, without the warp.
+  the warp, and slows the flights; in Datastream it stills the streams
+  and the glyphs, and every design then flies the classic way, unbanked.
+  The demo's tour flies at that slower pace too, without the warp.
 
 ## The guard
 
@@ -340,6 +345,104 @@ same time - counts a pixel that lit windows pass often, with no flash of
 the field; it is reported, not held (C, the rule's concurrent reading, is
 held). Over the tour it read 0.73 to 0.92 before the calming; now 0.02
 at 30 frames a second and 0.1 to 0.44 at 60 to 240.
+
+## The designs
+
+Datastream (a 90s film cyberspace) and Lightgrid (a neon grid) are what
+glowing text, scrolling streams, neon lines and fast flight are known for
+setting off - so each is drawn to keep the rule without the guard, and
+measured so; the guard is the net, not the design.
+
+- **Dark large areas, light only in thin lines.** The faces, floors, sea
+  and sky of both stay dark (their mean light a few percent of white); the
+  bright parts are lines of a pixel or two - edges, the grid, a glyph's
+  dots - which the calming above gives way to their mean light where they
+  stream past (by their spacing on the screen, as the windows are). A
+  turn or a flight can then not swing a quarter of a field by the
+  meter's 0.1 at once.
+- **Text without stripes.** Datastream's lines of text are drawn as
+  glyphs only where a glyph is at least five pixels wide and a row seven
+  pixels high on the screen; smaller, a row is its mean light, a soft
+  band with a quarter of its light modulated, and rows under sixteen
+  pixels give way to the face's mean the more the smaller they are (from
+  four pixels on the mean alone) - never stripes of high contrast. Rows
+  and dots streaming past faster than one and a half passes a second give
+  way to the face's and the row's mean. A glyph changes one cell at a
+  time every few seconds; nothing scrolls fast.
+- **Slow streams.** A stream of light rises through a few columns of text,
+  up a tower's height in 15 to 40 seconds: at any one place it passes
+  once in 20 to 55 seconds, its light swelling and ebbing over a
+  second or more; it fades where the face streams past. The sky's streams
+  are faint lines (a few percent of the rain's light) whose pulses rise
+  once in half a minute or more, calmed in a turn by their spacing.
+- **Neon without strobing.** Lightgrid's grid, its traced bands and roof
+  rims are still; nothing in it blinks or pulses. The floor's grid gives
+  way to its mean where its lines stream past (a low flight), the
+  traced lines as the edges do.
+- **Gentle flights.** The curved fly-through is the classic flight's
+  length times 1.3 (Datastream) or 1.2 (Lightgrid), eased in and out; the
+  view turns as the classic flight's does and leans into the curve by
+  half its bend (in a test's flight under 60° a second all told), and
+  banks at most 8° or 6°, the bank changing under 15° a second and
+  level at both ends; the bank's change counts in the view's turn, so the
+  calming and the motion's blend follow it. Reduce motion flies the
+  classic way, unbanked.
+- **A switch is no cut.** The old and the new design are drawn and mixed
+  over 1.2 s (the buildings' colours morph, egui's cross-fade), one
+  switch at a time: a design asked for every 0.15 s changes the picture
+  once in 1.2 s at most.
+
+Measured as the ordinary use above (the same eight scenes - flight,
+boosted flight, Q and Shift+E held, the wheel three ways, teleports -
+over 200 000 files) plus a fly-through to search hits (curved, banked,
+one every 3 s) and the design switched every 0.15 s, in the three
+windows at 60, 120 and 240 Hz with the guard **off** (`tests/flash.rs`,
+`datastream_at_*`, `lightgrid_at_*`); the low detail (one sample a
+pixel) in the smallest window at 60 and 240 Hz (`*_low_detail_at_*`);
+the guard on in the smallest window at 60, 120 and 240 Hz and the
+half-screen one at 60 Hz (`*_guarded_at_*`); the demo's tour (its first 30 s) in each design in
+the smallest window at 60 Hz, guard off. The worst C of all the scenes
+of a run (the rule allows six), nothing veiled in any guarded run:
+
+Guard off:
+
+| Design | Window | 60 Hz | 120 Hz | 240 Hz |
+|---|---|---|---|---|
+| Datastream | 1280 x 800 | C 0 | C 0 | C 0 * |
+| Datastream | 640 x 420 | C 0 | C 0 | C 0 |
+| Datastream | 683 x 700 | C 0 | C 0 | C 0 |
+| Lightgrid | 1280 x 800 | C 1 | C 1 | C 0 * |
+| Lightgrid | 640 x 420 | C 0 | C 0 | C 0 |
+| Lightgrid | 683 x 700 | C 0 | C 0 | C 0 |
+| Datastream, low detail | 640 x 420 | C 0 | - | C 0 |
+| Lightgrid, low detail | 640 x 420 | C 0 | - | C 0 |
+| the demo's tour, Datastream | 640 x 420 | C 0 | - | - |
+| the demo's tour, Lightgrid | 640 x 420 | C 0 | - | - |
+
+Guard on (none veiled):
+
+| Design | Window | 60 Hz | 120 Hz | 240 Hz |
+|---|---|---|---|---|
+| Datastream | 640 x 420 | C 0 | C 0 | C 0 |
+| Datastream | 683 x 700 | C 0 | - | - |
+| Lightgrid | 640 x 420 | C 0 | C 0 | C 0 |
+| Lightgrid | 683 x 700 | C 0 | - | - |
+
+The two ones are a teleport in the default window (the city cut to
+another district), as Matrix's teleports read one there. Every scene
+reads nought otherwise - the fly-through, the switch, the boosted flight
+and the turns included - and nothing was veiled, so with the guard on the
+picture is the one measured without it. (*) In the default window at 240
+Hz each scene was metered for one second (`AFM_RATES_SECONDS=1`, after
+the usual second to settle) instead of three: the meter's memory for 240
+frames a second at 1280 x 800 is more than the sandbox the run was made
+in allowed (8 GiB for several agents); CI runs the three seconds. The run
+was made on this branch at the commits of the designs and their low
+detail (the rows before the low detail's change on a build without it -
+the change touches the full detail only in the order two grids' light is
+summed), on lavapipe, test
+profile, each scene a process of its own where the meter's memory called
+for it.
 
 ## Vivid motion: outside the guarantee
 

@@ -104,6 +104,46 @@ Other measures (test profile):
   (made in memory, it is as quick as its cache); it pays for real folders
   on real disks, which this machine cannot measure fairly.
 
+## The designs
+
+Datastream and Lightgrid against Matrix (`--benchmark 200000 --size
+640x360 --frames 120`, release build, llvmpipe; the base binary is main
+before the designs, the others this branch; three rounds, the variants
+alternating). The machine was shared and busy (four CPUs for several
+agents' work), so the wall clock swung by a factor of two between runs of
+the same binary; what is compared is the CPU time each run took, all its
+threads together - the software renderer's work, which a busy machine
+moves little (the three rounds of a variant agree within 2 %):
+
+| Variant | spiral: CPU s (median of 3) | vs main | fly: CPU s | vs main |
+|---|---|---|---|---|
+| main, Matrix | 65.2 | - | 58.8 | - |
+| Matrix | 65.4 | +0.4 % | 58.9 | +0.1 % |
+| Datastream | 70.7 | +8.6 % | 63.5 | +8.1 % |
+| Lightgrid | 57.9 | -11 % | 52.0 | -12 % |
+
+The CPU side of a frame (level of detail, instances, encoding) is the
+same for all (0.89 - 0.99 ms median). Matrix is drawn as before - its
+pictures in the screenshot tests that render the same twice on main
+(the first view of 200 000 files, the street, the skyline, the matrix
+view but for the frame counter) are the same pixel for pixel - and costs
+as before: the scene's pipelines are made per design with pipeline-overridable
+constants, so a design drawn alone runs its own code alone. (One shader
+for the three with a uniform switch cost Matrix 25 % more a frame here -
+a software renderer runs the branches it cannot rule out.) Lightgrid has
+no rain and no windows to deal, Datastream deals lines of text on every
+face. (The binaries measured predate the low detail's last change, which
+touches the full detail only in the order two grids' light is summed.)
+
+The low detail draws one sample a pixel, the lines' mean light, the coarse
+grid alone and no streams or sheen. Measured the same way on one binary
+(a debug build, spiral path, two rounds): Datastream 73.2 CPU s in full,
+73.0 with only its detail lowered (a software renderer spends next to
+nothing on the shading itself), 19.1 with the low detail as it is - one
+sample a pixel; Lightgrid 60.0 and 19.1. On a GPU the four samples cost
+less (0.7 ms of 8 on the Iris Xe below), the shading it skips a little
+more.
+
 ## On a real GPU
 
 The first numbers from real hardware, run by the user: an Intel Iris Xe

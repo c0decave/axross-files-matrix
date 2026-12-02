@@ -3,6 +3,41 @@
 axross-files-matrix turns the data on your mountpoints into a 3D city you
 fly through, Matrix style, with real file access.
 
+## Unreleased
+
+### Added
+- **Two designs beside Matrix** (*Settings › Design*, kept in the
+  settings, switched live): each a whole mode - its colours, how the
+  city's shader draws buildings, floors, sea and sky, and how the camera
+  flies. **Datastream**, a 90s film cyberspace: dark blue glass towers
+  carrying lines of glowing text in their type's colour (a far folder's
+  block a tower of denser lines), slow streams of light rising through
+  them, deep blue-black space with faint vertical streams; curved
+  fly-throughs that bank a few degrees. **Lightgrid**, a neon grid: dark
+  matte blocks traced by crisp lines of light (cyan, orange, white by
+  type), a dark glossy floor with an emissive grid, a teal haze on the
+  horizon; gliding curved flights with a slight bank. Original names and
+  looks, nothing of any film's.
+- **A design switched is mixed, not cut**: the old and the new drawn
+  together over 1.2 s, the buildings' colours morphing, egui's colours
+  cross-faded; one change at a time and at most two changes of look a
+  second.
+- **Curved flights** (the designs' flight style): a cubic way bent aside
+  by a share of its length, as low over the roofs as is clear, the view
+  leaning into the curve and banking at most 8° (Datastream) or 6°
+  (Lightgrid) into the curve - eased in and out, level at both ends;
+  picking and the labels follow the banked view. Reduce motion takes the
+  classic flight without the bank.
+- **Low detail** (*Settings*, for weaker GPUs): one sample a pixel, and
+  the designs' lines of text, streams, sheen, traced bands and fine grids
+  drawn as their mean light; `--benchmark --design D --low-detail`
+  measures each.
+- The flash matrix holds both designs with the guard off at 60, 120 and
+  240 Hz in the three windows (and on, and in low detail, in the smallest
+  ones), with a fly-through and the design switched every 0.15 s: C 1 at
+  most (a teleport), nothing veiled; the screenshots show each design
+  (`docs/design-datastream*.png`, `docs/design-lightgrid*.png`).
+
 ## 0.1.0 - 2026-12-02
 
 The first release: the MVP of the spec.

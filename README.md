@@ -84,6 +84,14 @@ with real file access. Written in Rust (wgpu and egui), a companion of
     <td><img src="https://raw.githubusercontent.com/c0decave/axross-files-matrix/main/docs/teleport-systems.png" alt="The teleport menu with the systems of axross's connection manager"></td>
   </tr>
   <tr>
+    <td><img src="https://raw.githubusercontent.com/c0decave/axross-files-matrix/main/docs/design-datastream.png" alt="The Datastream design: towers of glowing text in deep blue space"></td>
+    <td><img src="https://raw.githubusercontent.com/c0decave/axross-files-matrix/main/docs/design-lightgrid.png" alt="The Lightgrid design: edge-lit blocks on a glossy neon grid"></td>
+  </tr>
+  <tr>
+    <td><img src="https://raw.githubusercontent.com/c0decave/axross-files-matrix/main/docs/design-datastream-street.png" alt="Datastream among the towers: their lines of text near by"></td>
+    <td><img src="https://raw.githubusercontent.com/c0decave/axross-files-matrix/main/docs/design-lightgrid-street.png" alt="Lightgrid among the blocks: their traced lines and roof rims"></td>
+  </tr>
+  <tr>
     <td><img src="https://raw.githubusercontent.com/c0decave/axross-files-matrix/main/docs/viewer.png" alt="The viewer: a PDF's pages beside its building"></td>
     <td><img src="https://raw.githubusercontent.com/c0decave/axross-files-matrix/main/docs/demo.png" alt="The demo: a made-up home folder, NAS, cloud bucket and computer seen from above"></td>
   </tr>
@@ -221,7 +229,9 @@ the whole frame as median, p95 and p99, and the GPU's own time where the
 backend has timestamp queries (`--json` for the numbers, `--all` to draw
 every building with no level of detail, `--size 3840x2160`, `--no-msaa`,
 `--no-bloom`, `--no-guard`, `--no-sky`, `--no-post` to see what each part
-costs). An option it does not know is an error, with the one likely meant.
+costs, `--design datastream|lightgrid` and `--low-detail` for a design and
+its low detail). An option it does not know is an error, with the one
+likely meant.
 
 ## Use
 
@@ -314,7 +324,8 @@ to ask again (Settings › Opening undoes it).
 - **Islands**: the machine in the middle, the local mounts in a ring round
   it, axross's remote backends further out (bluish). The beams run from a
   disk on the machine's island to the islands on it.
-- **Buildings**: colour by type - source code bright green, documents pale,
+- **Buildings**: colour by type (here Matrix's; each design has its own) -
+  source code bright green, documents pale,
   images teal, video lime, audio mint, archives gold, programs deep green,
   data blue, configuration soft green. Recently changed files glow and
   have more lit windows.
@@ -326,6 +337,40 @@ to ask again (Settings › Opening undoes it).
   (L hides it).
 - **Sizes**: by the space a file takes on the disk (a sparse 4 GB file is
   small), every file with a least footprint; a setting sizes by length.
+
+### Designs
+
+*Settings › Design* chooses how the whole city looks and how the camera
+flies; it is kept in the settings and switches live - the old and the new
+design are drawn and mixed over 1.2 s (never a cut of the picture), one
+change at a time.
+
+- **Matrix** (the default): green glass towers with lit windows, code
+  running down the tallest, the digital rain in the sky, scanlines.
+  Flights go up, across and down.
+- **Datastream** - a 90s film cyberspace: every building (and every far
+  folder standing as one block) is a dark blue glass tower carrying lines
+  of glowing text in its type's colour; now and then a soft stream of
+  light rises slowly through a few columns of text; deep blue-black
+  space with faint vertical streams of light all round. Flights are
+  curved fly-throughs: the way bends aside between the structures, the
+  view leans into the curve and banks a few degrees.
+- **Lightgrid** - a neon grid world: dark matte blocks traced by crisp
+  lines of light (their edges, a band under the top, a rim on the roof)
+  in cyan, orange and white by type, a dark glossy floor with an emissive
+  grid, a teal haze and a still line of light on the horizon, a soft
+  glow. Flights glide in gentle curves with a slight bank.
+
+The text on Datastream's towers is a pattern of glyphs, not the files'
+names: the labels, the inspector and the search name every file as in the
+other designs. Both new designs keep the flash rule by themselves - the
+guard off - in every window and at every refresh rate the tests measure,
+C 1 at most, nothing veiled with the guard on
+([Photosensitivity](docs/FLASH_SAFETY.md#the-designs)); *Reduce motion*
+stills their streams and takes the classic flight without the bank.
+*Settings › Low detail* (for weaker GPUs) draws one sample a pixel and the
+designs' costly detail - the lines of text, the streams, the sheen, the
+traced bands and the fine grids - as its mean light.
 
 ### Heights: skyline, logarithmic, true size
 
@@ -581,8 +626,9 @@ the system's own trees, sizes on the disk or by length, the heights
 (skyline, logarithmic, true size; one scale for the whole city), the
 colours (by type, by access), axross's server and its command, the walk
 cache (its size and age, whether removable, network and remote islands are
-kept, a button that clears it), the look (labels, rain, bloom, scanlines,
-smooth edges, frames a second while idle, reduce motion, vivid motion),
+kept, a button that clears it), the look (the design - Matrix, Datastream,
+Lightgrid -, labels, the sky in motion, bloom, scanlines, smooth edges,
+low detail, frames a second while idle, reduce motion, vivid motion),
 the mouse, updates.
 
 **Vivid motion** (*Settings*, off by default) keeps the city's full
