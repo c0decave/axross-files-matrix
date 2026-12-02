@@ -3,7 +3,7 @@
 axross-files-matrix turns the data on your mountpoints into a 3D city you
 fly through, Matrix style, with real file access.
 
-## Unreleased - 0.1.0
+## 0.1.0 - 2026-12-02
 
 The first release: the MVP of the spec.
 
@@ -153,8 +153,11 @@ The first release: the MVP of the spec.
   no JSON is set aside, values out of range are brought back); a file or
   folder another user owns or others may write to is not read (it could
   name the server's command) and never written into, nor one reached
-  through a link in the folder's place (it is opened without following
-  one); without a home the folder is the session's own
+  through another user's link in the folder's place (it is opened
+  without following one); the user's own links - a dotfile manager's,
+  GNU stow's, for the folder or the file - are read and written through
+  and stay links; settings that cannot be saved are said once, never
+  lost in silence; without a home the folder is the session's own
   (`$XDG_RUNTIME_DIR`) or one of the user's own in the temporary folder,
   never a shared one (the update's downloads and the background copy's
   log too).
@@ -457,28 +460,36 @@ The first release: the MVP of the spec.
   halves in turn, a strobe behind a flight are caught - and, while the
   view is still, also when over a few frames more of it turns one way
   than the other by a quarter. While the view moves, each field of the
-  last frame is shifted to line up with this one, and only what the shift
-  does not explain counts: the city streaming past is motion, a flash in
-  it is not (only a shift is lined up: a zoom is no free pass).
+  last frame is shifted to line up with this one, and only what the
+  shift does not explain counts: the city streaming past is motion, a
+  flash in it is not (only a shift is lined up: a zoom is no free pass).
+  Above 60 Hz the guard takes the frame before the 60 Hz blend (undone
+  exactly) once a sixtieth of a second - what a 60 Hz display shows - so
+  it judges at 120 and 240 Hz what it judges at 60: a strobe, a square
+  or a checkerboard flashing behind a flight is veiled at every rate.
   The guard covers the whole window: everything egui draws - the bars,
   the inspector, the viewer's panel, the names, Help, Settings, the
   dialogs, menus, tooltips - is drawn by the city's renderer into one
   frame with the city, measured and veiled with it (a cell under egui's
   drawing is measured by its halves too, and never lined up with the
   view's motion). Before the guard need act, on one clock for all: a
-  window or view opened or closed, the inspector's preview swapped
+  window or view opened or closed (a key, a click on the bar, its close
+  button, Esc), the inspector's preview swapped
   (keeping the last one until the next is ready, said so, its details
   not taken for the chosen file's; a file with nothing to read swaps to
   no preview in its turn too), the viewer's page
-  turned or its panel moved, anonymous mode switched - each cross-fades,
-  the next half a second after the last at the soonest (the window as a
-  whole changes at most twice a second); a held key opens or closes no
-  window more than once, a window key pressed too soon waits its turn;
-  the
-  wheel's notches set the zoom's goal half a second ahead at most; the
-  city is shown as a 60 Hz display shows it at any refresh rate (each
-  frame blended with the last by its share of a sixtieth of a second):
-  fine detail under a zoom flickers no faster at 240 Hz than at 60.
+  turned or its panel moved - each cross-fades, the next half a second
+  after the last at the soonest (the window as a whole changes at most
+  twice a second); anonymous mode and the choice of a building at once,
+  cross-faded; a held key opens or closes no window more than once, a
+  window asked too soon waits its turn as the state asked (Esc takes
+  back one asked open); the wheel's notches set the zoom's goal half a
+  second ahead at most; the whole window is shown as a 60 Hz display
+  shows it at any refresh rate (each frame blended with the last by its
+  share of a sixtieth of a second, an exponential blend: a third of the
+  picture before still shows after a sixtieth at 240 Hz, nothing to see
+  after a twentieth - a faint trail): fine detail under a zoom flickers
+  no faster at 240 Hz than at 60.
   What streams past in a flight is calmed point by point by how fast it
   crosses the picture (window specks, lit windows, code, beams), while the
   skyline ahead, the edges and the rain keep their light: flying keeps the

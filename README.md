@@ -45,11 +45,16 @@ with real file access. Written in Rust (wgpu and egui), a companion of
   the source by its speed on the screen, and the picture as shown is
   measured on the GPU and veiled where it would still flash more than
   three times a second, as in
-  [axross-amp](https://github.com/c0decave/axross-amp) - the viewer's
-  panel with it, drawn into the city's picture. The tests hold
-  the picture as shown to an independent meter at 60, 120 and 240 frames
-  a second in three window sizes ([Photosensitivity](docs/FLASH_SAFETY.md):
-  exactly what is measured and what is not claimed)
+  [axross-amp](https://github.com/c0decave/axross-amp) - the whole
+  window: the city and everything drawn over and beside it (the bars, the
+  inspector and its preview, the viewer, Help, Settings, the dialogs) are
+  one guarded picture, and the window's own changes - a window opened, a
+  preview swapped, a page turned - cross-fade, at most twice a second.
+  Above 60 Hz the window is shown as a 60 Hz display shows it (a faint
+  trail of about 15 ms). The tests hold the picture as shown to an
+  independent meter at 60, 120 and 240 frames a second in three window
+  sizes ([Photosensitivity](docs/FLASH_SAFETY.md): exactly what is
+  measured and what is not claimed)
 
 > **Photosensitivity warning.** The city moves: digital rain, flights, the
 > teleport's warp. The picture is guarded against flashes (WCAG 2.3.1 and
@@ -79,14 +84,17 @@ with real file access. Written in Rust (wgpu and egui), a companion of
     <td><img src="https://raw.githubusercontent.com/c0decave/axross-files-matrix/main/docs/teleport-systems.png" alt="The teleport menu with the systems of axross's connection manager"></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="https://raw.githubusercontent.com/c0decave/axross-files-matrix/main/docs/demo.png" alt="The demo: a made-up home folder, NAS, cloud bucket and computer seen from above"></td>
+    <td><img src="https://raw.githubusercontent.com/c0decave/axross-files-matrix/main/docs/viewer.png" alt="The viewer: a PDF's pages beside its building"></td>
+    <td><img src="https://raw.githubusercontent.com/c0decave/axross-files-matrix/main/docs/demo.png" alt="The demo: a made-up home folder, NAS, cloud bucket and computer seen from above"></td>
   </tr>
 </table>
 
 <sub>The cities in the pictures are made-up trees (`--synthetic`), the
 machine a made-up one; the pictures are rendered by the tests
-(`AFM_SHOTS=docs cargo test --test screenshots`; the last one is the
-demo's own town, `--demo`: `AFM_SHOTS=docs cargo test --test demo`).</sub>
+(`AFM_SHOTS=docs cargo test --test screenshots`; the viewer's with
+`AFM_SHOTS=DIR cargo test --test viewer_window pictures_of_the_viewer`,
+saved as `docs/viewer.png`; the last one is the demo's own town,
+`--demo`: `AFM_SHOTS=docs cargo test --test demo`).</sub>
 
 ## Install
 
@@ -103,6 +111,19 @@ Or with cargo: `cargo install axross-files-matrix`.
 
 It needs a GPU that Vulkan, Metal, DirectX 12 or OpenGL can reach (a
 software renderer works, slowly).
+
+**macOS**: the app is not notarised by Apple. The first start is refused
+("cannot be verified"); open it once from *System Settings › Privacy &
+Security › Open Anyway* (or Control-click it in the Finder and choose
+*Open*). Check the download against the signed `SHA256SUMS` first.
+
+**Updates**: by default the program asks GitHub's API (`api.github.com`)
+at the start and then once a day whether a newer release is out, and says
+so - one request, which names only the program and its version (GitHub
+sees the address it comes from, as for any web request). *Settings ›
+Updates* turns it off, or lets it fetch the new release, check its signed
+`SHA256SUMS` against the key pinned in the program and put it in place for
+the next start.
 
 For other systems install axross (see *With axross* below). Without it:
 local folders and mounts only - everything else works.

@@ -5,8 +5,9 @@ CI builds a release as a draft (.github/workflows/release.yml); the
 updater (src/update.rs) takes no release without ``SHA256SUMS.sig``: the
 raw 64-byte Ed25519 signature of the exact bytes of ``SHA256SUMS``, made
 with a key whose public half src/update.rs pins (UPDATE_PUBLIC_KEY, in
-TRUSTED_KEYS; all zeros - the placeholder - until the maintainer pins one). The
-private key never goes to CI or into a repository (docs/RELEASING.md).
+TRUSTED_KEYS - the maintainer's release key, as docs/RELEASING.md names
+it). The private key never goes to CI or into a repository
+(docs/RELEASING.md).
 
     sign_release.py keygen  --key KEY             a new key pair (the private
                                                   half to KEY, mode 600; the

@@ -505,7 +505,9 @@ fn the_smallest_window_keeps_every_control_reachable() {
             "{size:?}: below the bar {w:?}"
         );
         h.key_press(Key::Escape);
-        h.run_steps(2);
+        // (closed in its turn, on the window's one clock: half a second
+        // after the last change at the latest)
+        h.run_steps(40);
         assert!(!h.state_mut().teleport_open, "Esc closes the menu");
     }
 }

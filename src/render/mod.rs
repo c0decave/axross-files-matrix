@@ -221,6 +221,10 @@ pub struct FrameData {
     /// all of it). The frame is the whole window: the guard measures and
     /// veils all of it, the city and everything egui draws.
     pub city: Option<egui::Rect>,
+    /// The guard's measure of a frame read back exactly a frame later,
+    /// waiting for the GPU (tests: the veil does not follow the machine's
+    /// load - review 10); false: as soon as it is there, never waiting.
+    pub guard_sync: bool,
 }
 
 /// What the renderer tells the window (the flash guard's state, the GPU).
@@ -1107,9 +1111,11 @@ impl Renderer {
         ];
         // (the picture before the veil: the city as shown, egui's drawing
         // over it)
+        // (and the frame shown before it, binding 7: the guard measures the
+        // frame before the 60 Hz blend - see fs_luma)
         let luma_bg = [
-            self.group_over(device, [&persist[1], d, &history[0], d], ov),
-            self.group_over(device, [&persist[0], d, &history[1], d], ov),
+            self.group_all(device, [&persist[1], d, &history[0], d], ov, &persist[0]),
+            self.group_all(device, [&persist[0], d, &history[1], d], ov, &persist[1]),
         ];
         self.fresh = true;
         self.targets = Some(Targets {
@@ -1138,8 +1144,20 @@ impl Renderer {
     }
 
     /// Reads back what the GPU measured, feeds the guard, uploads its veil.
-    fn read_guard(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        let _ = device.poll(wgpu::PollType::Poll);
+    fn read_guard(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, sync: bool) {
+        // (sync: the last frame's copy mapped and read now, waiting for it
+        // - a measure exactly a frame late, whatever the machine's load)
+        for _ in 0..1 + sync as usize {
+            let _ = device.poll(if sync {
+                wgpu::PollType::wait_indefinitely()
+            } else {
+                wgpu::PollType::Poll
+            });
+            self.read_guard_once(queue);
+        }
+    }
+
+    fn read_guard_once(&mut self, queue: &wgpu::Queue) {
         for k in 0..self.staging.len() {
             let st = &self.staging[k];
             match st.state.load(Ordering::Acquire) {
@@ -1241,7 +1259,7 @@ impl Renderer {
         self.ensure_targets(device, size, frame, samples);
         self.frame += 1;
         if f.guard {
-            self.read_guard(device, queue);
+            self.read_guard(device, queue, f.guard_sync);
         }
         let mut g = f.globals;
         g.viewport = [

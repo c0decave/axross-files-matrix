@@ -98,10 +98,34 @@ pub fn private_temp_in(runtime: Option<PathBuf>, name: &str) -> PathBuf {
 }
 
 /// Whether `dir` is a folder of the user's own, closed to others - the
-/// folder itself, never a link in its place (another user could have put
-/// one under the shared temporary folder and turn it elsewhere).
+/// folder itself, or a link of the user's own to one (a dotfile manager's,
+/// GNU stow's), never another's link in its place (another user could have
+/// put one under the shared temporary folder and turn it elsewhere; a link
+/// the user owns only the user can change).
 pub(crate) fn own_dir(dir: &Path) -> bool {
-    std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && own(&m))
+    match std::fs::symlink_metadata(dir) {
+        Ok(m) if m.file_type().is_symlink() => {
+            own_link(&m) && std::fs::metadata(dir).is_ok_and(|t| t.is_dir() && own(&t))
+        }
+        Ok(m) => m.is_dir() && own(&m),
+        Err(_) => false,
+    }
+}
+
+/// Whether `link` (a link's own metadata, `symlink_metadata`) is the
+/// user's own: only the user (and root) can make or change it.
+pub(crate) fn own_link(link: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: geteuid only reads the process's id
+        link.uid() == unsafe { libc::geteuid() }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = link;
+        true
+    }
 }
 
 /// A stable key for a source's description (its file's name).
@@ -308,17 +332,25 @@ pub fn make_private_dir(dir: &Path) -> std::io::Result<()> {
         // (the folder itself, opened without following a link - a link in
         // its place, another user's, is refused - and looked at and closed
         // to others through that handle: nothing between the look and the
-        // change)
+        // change; a link of the user's own - a dotfile manager's - is
+        // followed: only the user can change it)
+        let linked_by_us = std::fs::symlink_metadata(dir)
+            .is_ok_and(|m| m.file_type().is_symlink() && own_link(&m));
+        let flags = if linked_by_us {
+            libc::O_DIRECTORY
+        } else {
+            libc::O_NOFOLLOW | libc::O_DIRECTORY
+        };
         let folder = std::fs::OpenOptions::new()
             .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+            .custom_flags(flags)
             .open(dir)
             .map_err(|e| {
                 if e.raw_os_error() == Some(libc::ELOOP) || e.raw_os_error() == Some(libc::ENOTDIR)
                 {
                     std::io::Error::new(
                         std::io::ErrorKind::PermissionDenied,
-                        "a link or a file stands in the folder's place",
+                        "a link of another user's, or a file, stands in the folder's place",
                     )
                 } else {
                     e

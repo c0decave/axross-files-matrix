@@ -195,7 +195,7 @@ const fn pat(name: &'static str, which: f32, a: f32, b: f32, hz: f32) -> Pattern
 }
 
 fn pattern_run(p: &Pattern, fps: f32, guard: bool, seconds: f32, vivid: bool) -> (Reading, usize) {
-    let s = Scratch::new(&format!("pat-{}-{guard}-{vivid}", p.name));
+    let s = Scratch::new(&format!("pat-{}-{fps}-{guard}-{vivid}", p.name));
     std::fs::create_dir_all(s.0.join("config")).unwrap();
     // (vivid motion as the settings keep it, once confirmed)
     let settings: &[u8] = if vivid {
@@ -261,11 +261,18 @@ fn patterns_are_caught(list: &[Pattern], fps: f32) {
 }
 
 fn patterns_are_caught_as(list: &[Pattern], fps: f32, vivid: bool) {
+    patterns_are_veiled_as(list, fps, vivid, false);
+}
+
+/// [`patterns_are_caught_as`], and (`must_veil`) the guard must have veiled
+/// each - the picture held by the guard, not by chance.
+fn patterns_are_veiled_as(list: &[Pattern], fps: f32, vivid: bool, must_veil: bool) {
     if !support::gpu_available() {
         return;
     }
     let only = std::env::var("AFM_PAT_ONLY").ok();
     let mut bad = Vec::new();
+    let mut seen = 0;
     for p in list {
         if only
             .as_deref()
@@ -273,18 +280,33 @@ fn patterns_are_caught_as(list: &[Pattern], fps: f32, vivid: bool) {
         {
             continue;
         }
-        let (off, _) = pattern_run(p, fps, false, 1.5, vivid);
+        // (both over 2.5 s: a strobe behind a flight is uneven at first -
+        // over 1.5 s the half-strength one read C 4 unguarded, over 2 to
+        // 2.5 s C 9 to 11: review 10)
+        let (off, _) = pattern_run(p, fps, false, 2.5, vivid);
         let (on, veiled) = pattern_run(p, fps, true, 2.5, vivid);
         eprintln!(
             "{} at {fps} fps: guard off C {:?}, on C {:?} (P {:.2}), veiled {veiled} frames",
             p.name, off.c, on.c, on.p[0]
         );
-        if !off.fails() {
+        // (above 60 Hz the 60 Hz blend and the motion's blend calm a weak
+        // strobe in flight: one the meter does not see flash unguarded -
+        // the half-strength one at 240 Hz reads C 6 - must still be within
+        // the rule; one it sees must be veiled)
+        if !off.fails() && !must_veil {
             bad.push(format!("{}: the meter does not see it ({off:?})", p.name));
         }
         if on.fails() {
             bad.push(format!("{}: shown with the guard {:?}", p.name, on.c));
         }
+        if must_veil && off.fails() && veiled == 0 {
+            bad.push(format!("{}: never veiled (C {:?})", p.name, on.c));
+        }
+        seen += off.fails() as usize;
+    }
+    // (at least one of them a flash the meter sees, for the guard to catch)
+    if must_veil && only.is_none() && seen == 0 {
+        bad.push("no picture flashed unguarded".into());
     }
     assert!(bad.is_empty(), "{bad:#?}");
 }
@@ -346,21 +368,44 @@ fn halves_squares_red_and_flashes_in_flight_are_caught() {
         pat("red-square-10Hz", 4.0, 0.5, 0.25, 10.0),
         pat("half-strength-10Hz", 6.0, 0.5, 0.0, 10.0),
     ];
-    for (name, which, a, b, hz) in [
-        // (three quarters: since review 9 the slow average follows the
-        // picture as shown, and a half-strength strobe behind a boosted
-        // flight is calmed below the meter's threshold - C 4 unguarded;
-        // a stronger one still flashes, for the guard to catch)
+    list.extend(in_flight());
+    patterns_are_caught(&list, 60.0);
+}
+
+/// Flashes behind a boosted flight: a half-strength and a three-quarter
+/// strobe, the whole picture, a square, a checkerboard.
+fn in_flight() -> Vec<Pattern> {
+    [
+        ("flight+half-strength-5Hz", 6.0, 0.5, 0.0, 5.0),
         ("flight+three-quarters-5Hz", 6.0, 0.75, 0.0, 5.0),
         ("flight+whole-4Hz", 0.0, 0.0, 0.0, 4.0),
         ("flight+square-10Hz", 1.0, 0.5, 0.25, 10.0),
         ("flight+checks-6-7.5Hz", 2.0, 6.0, 0.0, 7.5),
-    ] {
+    ]
+    .into_iter()
+    .map(|(name, which, a, b, hz)| {
         let mut p = pat(name, which, a, b, hz);
         p.moving = true;
-        list.push(p);
-    }
-    patterns_are_caught(&list, 60.0);
+        p
+    })
+    .collect()
+}
+
+/// The flashes in flight at 120 and 240 frames a second: above 60 Hz the
+/// frame as shown is blended with the last ones (as a 60 Hz display shows
+/// it), and the guard must still tell a flash from the view's motion and
+/// veil it - every picture the meter sees flash unguarded veiled, and all
+/// of them within the rule with the guard (review 10: at 120 and 240 Hz
+/// the strobe read C 11, the checkerboard 31, the square 21 - none
+/// veiled).
+#[test]
+fn flashes_in_flight_are_caught_at_120_hz() {
+    patterns_are_veiled_as(&in_flight(), 120.0, false, true);
+}
+
+#[test]
+fn flashes_in_flight_are_caught_at_240_hz() {
+    patterns_are_veiled_as(&in_flight(), 240.0, false, true);
 }
 
 /// What a scenario of ordinary use does each frame (`k` from 0).

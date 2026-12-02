@@ -30,9 +30,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: c0decave/axross
-          # (pinned by commit: the gate's security/supply_chain_cargo.py as
-          # axross 0.15.180 has it)
-          ref: cd0cac8032f6d612af390c344f8b998df086efb9
+          # (pinned by commit: axross's public main at 0.15.185, where the
+          # gate's security/supply_chain_cargo.py is as 0.15.180 had it)
+          ref: 2337e0bd775a8aced9ebbfd2f459db47add4a4ee
           path: .axross
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -72,6 +72,9 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2022]
     runs-on: ${{ matrix.os }}
+    # (the flash suites - hours on a software renderer - run in the job
+    # below, in shards; this one stays well under GitHub's 6 h)
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,7 +87,7 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers xvfb libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6 fonts-noto-cjk fonts-noto-core fonts-symbola
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --locked --all-targets -- -D warnings
       # (every test binary run, also past a failing one; each failure an
       # annotation of its own)
       - name: Tests (the pictures render with lavapipe on Linux)
@@ -94,9 +97,16 @@ jobs:
           AFM_REQUIRE_GPU: "1"
           # (the names in every script must be drawn, with the fonts above)
           AFM_REQUIRE_FONTS: "1"
+          FLASH_SUITES: flash flash_ui flicker shimmer viewer_flash
         run: |
           set -o pipefail
-          cargo test --no-fail-fast 2>&1 | tee target/test-output.log \
+          # (every test file but the flash suites: the job "flash" runs them)
+          tests=$(for f in tests/*.rs; do
+            n=$(basename "$f" .rs)
+            case " $FLASH_SUITES " in *" $n "*) ;; *) printf -- '--test %s ' "$n" ;; esac
+          done)
+          # shellcheck disable=SC2086
+          cargo test --locked --no-fail-fast --lib --bins --examples $tests 2>&1 | tee target/test-output.log \
             || { python3 scripts/test_failures.py target/test-output.log; exit 1; }
       # (macOS and Windows read files for the viewer in the program's own
       # process: the hostile corpus, its fuzzer and the readers' tests run
@@ -108,7 +118,7 @@ jobs:
         run: |
           set -o pipefail
           PYTHON=$(command -v python3 || command -v python)
-          cargo test --no-fail-fast --lib --bins --test viewer --test viewer_hostile --test viewer_child --test cache 2>&1 | tee target/test-output.log \
+          cargo test --locked --no-fail-fast --lib --bins --test viewer --test viewer_hostile --test viewer_child --test cache 2>&1 | tee target/test-output.log \
             || { "$PYTHON" scripts/test_failures.py target/test-output.log; exit 1; }
       - name: The crate as crates.io would take it (packaged, its size checked)
         if: runner.os == 'Linux'
@@ -127,7 +137,7 @@ jobs:
             tests/snapshots/*.new.png
             tests/snapshots/*.diff.png
           if-no-files-found: ignore
-      - run: cargo build --release
+      - run: cargo build --locked --release
       - name: On Windows a GUI program (no console window beside it)
         if: runner.os == 'Windows'
         run: python scripts/pe_subsystem.py target/release/axross-files-matrix.exe gui
@@ -148,4 +158,55 @@ jobs:
           path: |
             target/release/axross-files-matrix
             target/release/axross-files-matrix.exe
+          if-no-files-found: ignore
+
+  # The flash suites on Linux (lavapipe renders every frame in software:
+  # about four hours in all), in shards of one to two hours, each with a
+  # time limit of its own - none near GitHub's 6 h. Every shard must pass.
+  flash:
+    needs: supply-chain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # the guard's own test pictures, still and in flight, at 60, 120
+          # and 240 Hz; the veil's tests; the never-veiled flights
+          - shard: guard
+            args: --test flash -- --skip ordinary_use_at --skip tour
+          - shard: matrix-60
+            args: --test flash -- ordinary_use_at_60
+          - shard: matrix-120
+            args: --test flash -- ordinary_use_at_120
+          - shard: matrix-240
+            args: --test flash -- ordinary_use_at_240
+          - shard: tours
+            args: --test flash -- tour
+          # the window's own changes, the viewer, flicker and shimmer
+          - shard: window
+            args: --test flash_ui --test viewer_flash --test flicker --test shimmer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust 1.100.0 (rustup)
+        run: rustup toolchain install 1.100.0 --profile minimal && rustup default 1.100.0
+      - name: Linux libraries (Mesa's software Vulkan, Xvfb and the X libraries)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers xvfb libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6 fonts-noto-cjk fonts-noto-core fonts-symbola
+      - name: Flash tests (${{ matrix.shard }})
+        shell: bash
+        env:
+          AFM_REQUIRE_GPU: "1"
+          ARGS: ${{ matrix.args }}
+        run: |
+          set -o pipefail
+          # shellcheck disable=SC2086
+          cargo test --locked --no-fail-fast $ARGS 2>&1 | tee target-flash.log \
+            || { python3 scripts/test_failures.py target-flash.log; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: flash-output-${{ matrix.shard }}
+          path: target-flash.log
           if-no-files-found: ignore

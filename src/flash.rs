@@ -211,6 +211,18 @@ pub struct Over<'a> {
     pub cover: &'a [f32],
 }
 
+/// A frame's cells, kept to tell the next one's changes against.
+#[derive(Clone, Debug, Default)]
+struct Past {
+    lum: Vec<f32>,
+    red: Vec<f32>,
+    halves: [Vec<f32>; 2],
+}
+
+/// How often the guard takes a frame at the most: as a 60 Hz display shows
+/// the picture (a millisecond's grace: 59.5 Hz is taken whole).
+const SAMPLE: f32 = 1.0 / 60.0 - 0.001;
+
 /// The guard's state.
 #[derive(Clone, Debug)]
 pub struct FlashGuard {
@@ -226,14 +238,13 @@ pub struct FlashGuard {
     /// they are the cell's mean): lines of text a cell apart that reverse
     /// are a flash the cell's mean averages away.
     halves: [Vec<Track>; 2],
-    prev_halves: [Vec<f32>; 2],
     fields: Vec<Field>,
     /// Per cell: the veil now (0..0.95).
     pub veil: Vec<f32>,
     time: f32,
-    /// The last frame's cells (the picture moving is told from them).
-    prev_lum: Vec<f32>,
-    prev_red: Vec<f32>,
+    /// The last frame's cells taken (the picture moving is told from
+    /// them).
+    prev: Past,
     /// Frames measured, and their mean interval (seconds).
     frame: u64,
     dt_mean: f32,
@@ -244,6 +255,10 @@ pub struct FlashGuard {
     /// same moment counts then - over a few frames, motion changes cells
     /// one after another, which is no flash.
     pub moving: bool,
+    /// The time since the last frame the guard took: above 60 Hz it takes
+    /// a frame every sixtieth of a second ([`SAMPLE`]), as a 60 Hz display
+    /// shows the picture.
+    since: f32,
 }
 
 impl Default for FlashGuard {
@@ -268,16 +283,15 @@ impl FlashGuard {
             lum: Vec::new(),
             red: Vec::new(),
             halves: [Vec::new(), Vec::new()],
-            prev_halves: [Vec::new(), Vec::new()],
             veil: vec![0.0; grid.n()],
             time: 0.0,
-            prev_lum: Vec::new(),
-            prev_red: Vec::new(),
+            prev: Past::default(),
             frame: 0,
             dt_mean: 1.0 / 60.0,
             started: false,
             engaged: 0,
             moving: false,
+            since: 0.0,
         }
     }
 
@@ -315,6 +329,22 @@ impl FlashGuard {
             ),
             _ => ([&lum[..n], &lum[..n]], vec![false; n]),
         };
+        // (above 60 Hz: a frame every sixtieth of a second, as a 60 Hz
+        // display shows the picture - review 10: taken at 120 and 240 Hz
+        // frame by frame, a flash in flight reached the guard over several
+        // blended frames, never "in place" at once, and flashed unveiled;
+        // the frames between keep the veil as it is)
+        if self.started {
+            self.since += dt.max(0.0);
+            if self.since < SAMPLE {
+                return &self.veil;
+            }
+        }
+        let dt = if self.started {
+            std::mem::take(&mut self.since)
+        } else {
+            dt
+        };
         self.time += dt.clamp(0.0, 0.5);
         self.frame += 1;
         if dt > 0.0 {
@@ -325,26 +355,32 @@ impl FlashGuard {
         // (\"at the same time\": the frames within 40 ms, at least this one)
         let conc = ((CONCURRENT / self.dt_mean).round() as u64).max(1);
         if !self.started {
+            // (the interval between frames taken, from the first: at
+            // least a sixtieth of a second - see SAMPLE)
+            if dt > 0.0 {
+                self.dt_mean = dt.clamp(SAMPLE, 0.5);
+            }
             self.lum = lum[..n].iter().map(|&v| Track::new(v)).collect();
             self.red = red[..n].iter().map(|&v| Track::new(v)).collect();
-            self.prev_lum = lum[..n].to_vec();
-            self.prev_red = red[..n].to_vec();
             self.halves = halves.map(|h| h.iter().map(|&v| Track::new(v)).collect());
-            self.prev_halves = halves.map(|h| h.to_vec());
+            self.prev = Past {
+                lum: lum[..n].to_vec(),
+                red: red[..n].to_vec(),
+                halves: halves.map(|h| h.to_vec()),
+            };
             self.started = true;
             return &self.veil;
         }
-        // (while the view moves: how far the picture moved, field by
-        // field - a change it explains is motion, one it does not is in
-        // place)
+        // (what changed in place is told against the last frame taken - a
+        // sixtieth of a second back at most rates: the frames taken are
+        // the frames before the 60 Hz blend (render), what a 60 Hz display
+        // shows - review 10)
+        let back = &self.prev;
+        // (while the view moves: how far the picture moved since then,
+        // field by field - a change it explains is motion, one it does not
+        // is in place)
         let mut shifts = if self.moving {
-            motion_shifts(
-                &lum[..n],
-                &self.prev_lum,
-                grid,
-                &self.origins,
-                &self.nearest,
-            )
+            motion_shifts(&lum[..n], &back.lum, grid, &self.origins, &self.nearest)
         } else {
             vec![(0, 0); n]
         };
@@ -375,13 +411,13 @@ impl FlashGuard {
                 self.lum[i].when = now;
                 self.lum[i].frame = frame;
                 self.lum[i].which = d;
-                self.lum[i].in_place = moved(&self.prev_lum, lum, i) >= STEP * 0.75;
+                self.lum[i].in_place = moved(&back.lum, lum, i) >= STEP * 0.75;
             }
             if let Some(d) = self.red[i].push(red[i], RED_STEP, false) {
                 self.red[i].when = now;
                 self.red[i].frame = frame;
                 self.red[i].which = d;
-                self.red[i].in_place = moved(&self.prev_red, red, i) >= RED_STEP * 0.75;
+                self.red[i].in_place = moved(&back.red, red, i) >= RED_STEP * 0.75;
             }
             for h in 0..2 {
                 let t = &mut self.halves[h][i];
@@ -389,14 +425,15 @@ impl FlashGuard {
                     t.when = now;
                     t.frame = frame;
                     t.which = d;
-                    t.in_place = moved(&self.prev_halves[h], halves[h], i) >= STEP * 0.75;
+                    t.in_place = moved(&back.halves[h], halves[h], i) >= STEP * 0.75;
                 }
             }
         }
-        self.prev_lum.copy_from_slice(&lum[..n]);
-        self.prev_red.copy_from_slice(&red[..n]);
+        // (this frame the last one taken now)
+        self.prev.lum.copy_from_slice(&lum[..n]);
+        self.prev.red.copy_from_slice(&red[..n]);
         for h in 0..2 {
-            self.prev_halves[h].copy_from_slice(halves[h]);
+            self.prev.halves[h].copy_from_slice(halves[h]);
         }
         let mut target = vec![0.0f32; n];
         for (k, &(x0, y0)) in self.origins.iter().enumerate() {
@@ -922,6 +959,41 @@ mod tests {
                 texture(x + (t * 60.0) as usize, y)
             }
         }));
+    }
+
+    #[test]
+    fn a_flash_in_motion_is_caught_at_any_refresh_rate() {
+        // review 10: at 120 and 240 Hz a strobe behind a flight flashed
+        // unveiled. The guard takes a frame every sixtieth of a second -
+        // the frame before the 60 Hz blend, what a 60 Hz display shows -
+        // and sees at any refresh rate what it sees at 60 Hz: the picture
+        // moving is motion, a strobe or a square flashing in it is caught.
+        let texture =
+            |x: usize, y: usize| -> f32 { if (x * 7 + y * 3) % 5 < 2 { 0.5 } else { 0.04 } };
+        let on = |t: f32, hz: f32| ((t * hz * 2.0 + 1e-3) as u32) % 2 == 1;
+        let at = |t: f32| (t * 60.0 + 1e-3) as usize;
+        for fps in [60.0, 120.0, 144.0, 240.0] {
+            assert!(
+                !engages_as(true, fps, 3.0, |x, y, t| texture(x + at(t), y)),
+                "{fps} Hz: motion taken for a flash"
+            );
+            assert!(
+                engages_as(true, fps, 2.0, |x, y, t| {
+                    texture(x + at(t), y) + if on(t, 5.0) { 0.3 } else { 0.0 }
+                }),
+                "{fps} Hz: a strobe in motion missed"
+            );
+            assert!(
+                engages_as(true, fps, 2.0, |x, y, t| {
+                    if (8..24).contains(&x) && (4..14).contains(&y) && on(t, 7.5) {
+                        0.7
+                    } else {
+                        texture(x + at(t), y)
+                    }
+                }),
+                "{fps} Hz: a square flashing in motion missed"
+            );
+        }
     }
 
     #[test]

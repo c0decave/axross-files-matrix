@@ -54,13 +54,22 @@ flash, and what is not claimed:
   zoom ahead at most - a wheel spun freely, hundreds of notches a second,
   zooms as a steady one does and stops soon after it); the demo's tour
   flies slower than reduced motion does, one flight to a search hit.
-- **The city as a 60 Hz display shows it, at any refresh rate.** Each
-  frame's picture of the city is blended with the last one shown by the
-  frame's share of a sixtieth of a second (all of it at 60 Hz, half at
-  120, a quarter at 240; a still picture is shown as it is; a cut starts
-  anew; Vivid motion keeps the sharp frames): fine detail swept past -
-  lit windows and edges under a zoom - flickers per pixel no faster than
-  a 60 Hz display can show it. Review 9 found the wheel spun at 240
+- **The window as a 60 Hz display shows it, at any refresh rate.** Each
+  frame as shown - the whole window: the city and everything egui draws
+  over and beside it, text, highlights, the search field, the inspector
+  - is blended with the last one shown by the frame's share of a
+  sixtieth of a second (all of it at 60 Hz or slower, half at 120, a
+  quarter at 240; a still picture is shown as it is; a cut starts anew;
+  Vivid motion keeps the sharp frames): fine detail swept past - lit
+  windows and edges under a zoom - flickers per pixel no faster than a
+  60 Hz display can show it. The blend is exponential, not a window of a
+  sixtieth: a change still shows a trace of what was before it after a
+  sixtieth of a second - about a third at 240 Hz (32 %), a quarter at
+  120 - a tenth after a thirtieth (10 %, 6 %) and nothing to see after a
+  twentieth (3 %, 2 %; the time constant is about 15 ms at either rate).
+  On a 240 Hz screen a change of the window is whole to nine tenths
+  after about 33 ms, where a 60 Hz screen shows it in its one frame:
+  a faint trail, the price of no flicker faster than 60 Hz. Review 9 found the wheel spun at 240
   notches a second reading C 11 at 240 Hz in the half-screen window
   (C 0 at 60 Hz: such fast flicker is not shown at 60 Hz) - the guard's
   16-pixel cells average it away, so it was never veiled; now C 0.
@@ -113,16 +122,22 @@ flash, and what is not claimed:
   Help window outside it: N held through white pages read C 40, a held H
   C 20). On top of the guard, what changes the window as a whole is
   spaced and faded before the guard need act, on one clock for all: a
-  window or a view opened or closed (by a key or a click), the
-  inspector's preview swapped (the last one stays until the next is
-  ready), the viewer's page turned or its panel moved to the other side,
-  anonymous mode switched - each cross-fades over 0.3 s, and the next
-  comes half a second after the last at the soonest, whatever it is, so
-  together they change the window at most twice a second (each on its
-  own clock they could reach four; review 9's random input read C 4).
-  A key held opens or closes no window more than once (only N and
-  Enter, the next search hit, go on with a key's repeat); a window key
-  pressed before its turn waits for it (two at most), never lost. On a
+  window or a view opened or closed - by a key, a click on the bar, its
+  own close button or Esc - the inspector's preview swapped (the last
+  one stays until the next is ready), the viewer's page turned or its
+  panel moved to the other side - each cross-fades over 0.3 s, and the
+  next comes half a second after the last at the soonest, whatever it
+  is, so together they change the window at most twice a second (each
+  on its own clock they could reach four; review 9's random input read
+  C 4). Two changes are not spaced, only cross-faded, each from what is
+  shown: anonymous mode (F9: hiding names never waits) and the choice of
+  a building (a click picks at once; the preview it brings waits its
+  turn). A key held opens or closes no window more than once (only N
+  and Enter, the next search hit, go on with a key's repeat); a window
+  asked open or closed before its turn waits for it as the state asked
+  for, never as a toggle - asked back, nothing waits, and Esc takes back
+  a window asked open before it opens (review 10: a queued H reopened
+  Help after Esc). On a
   frame whose new picture egui has not made a texture of yet, the last
   frame's drawing stays one frame longer (three at most: a texture that
   never comes leaves its picture out, the window is never frozen on an
@@ -131,9 +146,12 @@ flash, and what is not claimed:
   nothing (white and black previews read C 6 so; now C 2).
   `tests/flash_ui.rs` holds N held through white scans and a held H at
   60, 120 and 240 frames a second in the three windows to the meter, and
-  random input - keys tapped and held, the wheel spun, clicks - at 240
-  frames a second to C 4 at most (2 to 4 for the same input, by which
-  frame a background read lands on).
+  random input - keys tapped and held, the wheel spun, clicks - at 60
+  and 240 frames a second to C 3 at most (each frame waits for a
+  preview or view being read, the guard's measure comes exactly a frame
+  later and the level of detail follows a fixed frame time, so the same
+  input reads the same on any machine: before review 10 a background
+  read landing a frame sooner or later moved it between 2 and 4).
 - **Reduce motion** (Settings) stops the rain, the code on the towers and
   the warp, and slows the flights. The demo's tour flies at that slower
   pace too, without the warp.
@@ -146,7 +164,16 @@ As axross-amp's, at the output (`src/flash.rs`, `src/render/post.wgsl`):
   16 pixels in any window (80 x 50 at 1280 x 800, 40 x 27 at the smallest
   window, 640 x 420; from 2560 x 1600 on the cells grow): each cell's mean
   relative luminance over its pixels and saturated-red value (WCAG's
-  definitions), read back two frames later.
+  definitions), read back two frames later. Above 60 Hz the guard takes
+  the frame before the 60 Hz blend (the blend undone exactly, pixel by
+  pixel: what a 60 Hz display shows) once a sixtieth of a second - so at
+  any refresh rate it judges the frames it judges at 60 Hz. Measured
+  frame by frame on the blended picture, a step reached it over several
+  frames and nothing changed "in place" in flight (review 10: at 120 and
+  240 Hz a strobe behind a flight read C 11, a checkerboard 31, a square
+  21 - none veiled); measured frame by frame unblended, it saw the fast
+  detail the blend calms and veiled ordinary input three frames in four
+  at 240 Hz. The veil lies on the picture as shown.
 - Where egui's drawing covers most of a cell (the viewer's panel), its
   top and bottom halves are measured too, and for the concurrent rule
   below a cell counts as its two halves: lines of text 15 pixels apart
@@ -167,9 +194,11 @@ As axross-amp's, at the output (`src/flash.rs`, `src/render/post.wgsl`):
   transition too.
 - While the view moves (a flight, a turn, a zoom: the window tells the
   guard), a cell's change counts only where the picture moving does not
-  explain it: each field of the last frame is shifted to line up best
+  explain it: each field of an earlier frame is shifted to line up best
   with this one, and a cell that changed by as much after the shift
-  changed in place. A strobe, a square flashing, a pattern reversing
+  changed in place. The earlier frame is the last one the guard took - a
+  sixtieth of a second back above 60 Hz (see above); the in-flight test
+  pictures run at 60, 120 and 240 Hz. A strobe, a square flashing, a pattern reversing
   behind a flight are in place; the city streaming past is not. Only a
   shift is lined up - the sound case, a turn or a pan: a zoom is no free
   pass (until review 9 the picture grown or shrunk about its middle was

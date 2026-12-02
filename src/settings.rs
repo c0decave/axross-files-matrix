@@ -571,15 +571,35 @@ pub fn save(path: &Path, s: &Settings) -> std::io::Result<()> {
         // folder of another user's)
         crate::cache::make_private_dir(dir)?;
     }
-    // (a file another user owns: not written over)
-    if let Ok(m) = std::fs::symlink_metadata(path)
-        && (!crate::cache::own(&m) || m.file_type().is_symlink())
-    {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            "the settings file is not the user's own",
-        ));
+    // (a file another user owns: not written over; a link of the user's
+    // own - a dotfile manager's - written through, to the file it names,
+    // which stays a link; another's link: not followed)
+    let mut path = path.to_path_buf();
+    if let Ok(m) = std::fs::symlink_metadata(&path) {
+        if m.file_type().is_symlink() {
+            let target = std::fs::canonicalize(&path).ok().filter(|t| {
+                crate::cache::own_link(&m)
+                    && std::fs::symlink_metadata(t)
+                        .is_ok_and(|tm| tm.is_file() && crate::cache::own(&tm))
+                    && t.parent().is_some_and(crate::cache::own_dir)
+            });
+            match target {
+                Some(t) => path = t,
+                None => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "the settings file is a link to a file that is not the user's own",
+                    ));
+                }
+            }
+        } else if !crate::cache::own(&m) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "the settings file is not the user's own",
+            ));
+        }
     }
+    let path = path.as_path();
     let text = serde_json::to_vec_pretty(s).map_err(std::io::Error::other)?;
     let tmp = path.with_extension(format!("json.tmp{}", std::process::id()));
     {
@@ -884,10 +904,11 @@ mod tests {
     /// predictable name under the shared temporary folder, made first by
     /// another user and pointed at a folder of ours - is no folder of ours:
     /// not made private, not read, not written into (review 9: every check
-    /// looked through it).
+    /// looked through it). Shown where a link can be given to another user
+    /// (root, `lchown`); elsewhere said and left out.
     #[cfg(unix)]
     #[test]
-    fn a_link_in_place_of_the_folder_is_refused() {
+    fn a_link_of_another_user_s_in_place_of_the_folder_is_refused() {
         use std::os::unix::fs::PermissionsExt;
         let s = Scratch::new("settings-link");
         let ours = s.path().join("ours");
@@ -897,12 +918,68 @@ mod tests {
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
         let link = s.path().join("axross-files-matrix-config-0");
         std::os::unix::fs::symlink(&ours, &link).unwrap();
+        // (the folder itself, not a link: read as before)
+        assert_eq!(load(&file).1, Loaded::Read);
+        if std::os::unix::fs::lchown(&link, Some(65534), Some(65534)).is_err() {
+            eprintln!("SKIPPED: a link cannot be given to another user here");
+            return;
+        }
         assert!(crate::cache::make_private_dir(&link).is_err());
         let (got, how) = load(&link.join(FILE));
         assert!(matches!(how, Loaded::NotOurs(_)), "{how:?}");
         assert!(got.mcp.command.is_empty(), "{:?}", got.mcp.command);
         assert!(save(&link.join(FILE), &Settings::default()).is_err());
-        // (the folder itself, not a link: read as before)
-        assert_eq!(load(&file).1, Loaded::Read);
+    }
+
+    /// The settings folder or file a link of the user's own - a dotfile
+    /// manager's, GNU stow's - is read and written through, and stays a
+    /// link (review 10: the folder was refused with a notice that blamed
+    /// another user, a linked file was read but never saved - silently).
+    #[cfg(unix)]
+    #[test]
+    fn the_user_s_own_links_are_read_and_written_through() {
+        use std::os::unix::fs::PermissionsExt;
+        let s = Scratch::new("settings-stow");
+        let dotfiles = s.path().join("dotfiles/axross-files-matrix");
+        crate::cache::make_private_dir(&dotfiles).unwrap();
+        std::fs::write(dotfiles.join(FILE), r#"{"hint_seen": true}"#).unwrap();
+        std::fs::set_permissions(dotfiles.join(FILE), std::fs::Permissions::from_mode(0o600))
+            .unwrap();
+        // the folder a link (stow's whole folder)
+        let config = s.path().join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        let folder = config.join("axross-files-matrix");
+        std::os::unix::fs::symlink(&dotfiles, &folder).unwrap();
+        crate::cache::make_private_dir(&folder).unwrap();
+        let (got, how) = load(&folder.join(FILE));
+        assert_eq!(how, Loaded::Read);
+        assert!(got.hint_seen);
+        let mut changed = got.clone();
+        changed.labels = !got.labels;
+        save(&folder.join(FILE), &changed).unwrap();
+        assert_eq!(load(&dotfiles.join(FILE)).0.labels, changed.labels);
+        assert!(
+            std::fs::symlink_metadata(&folder)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        // the file a link (stow's files one by one)
+        let other = s.path().join("config2");
+        crate::cache::make_private_dir(&other).unwrap();
+        std::os::unix::fs::symlink(dotfiles.join(FILE), other.join(FILE)).unwrap();
+        let (got, how) = load(&other.join(FILE));
+        assert_eq!(how, Loaded::Read);
+        let mut changed = got.clone();
+        changed.labels = !got.labels;
+        save(&other.join(FILE), &changed).unwrap();
+        assert!(
+            std::fs::symlink_metadata(other.join(FILE))
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the link replaced by a file"
+        );
+        assert_eq!(load(&dotfiles.join(FILE)).0.labels, changed.labels);
     }
 }

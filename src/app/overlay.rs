@@ -13,6 +13,18 @@ use super::*;
 /// [`App::ui_change_due`]).
 pub const UI_GAP: f32 = 0.5;
 
+/// A window (or view) opened and closed on the window's one clock
+/// ([`App::ask_window`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Win {
+    Help,
+    Settings,
+    Sources,
+    Teleport,
+    Legend,
+    Viewer,
+}
+
 /// The most frames running the last overlay stays while a texture of
 /// this frame's is not ready (see [`App::route_overlay`]).
 pub const KEEP_FRAMES: u32 = 3;
@@ -168,10 +180,91 @@ impl App {
     /// once.
     pub(super) fn cross_fade(&mut self) {
         let now = self.time();
-        // (one under way: the new begins from the mix shown now)
-        self.ui_fade_from = ((now - self.ui_fade_at) / viewer_ui::FADE).clamp(0.0, 1.0);
+        // (one under way: the new begins from the mix shown now - taken at
+        // the first call of a frame: a second in the same frame, which
+        // would find a fade just begun and start from the snapshot of the
+        // one before, an old picture, changes nothing)
+        if !self.ui_fade_start {
+            self.ui_fade_from = ((now - self.ui_fade_at) / viewer_ui::FADE).clamp(0.0, 1.0);
+        }
         self.ui_fade_at = now;
         self.ui_fade_start = true;
+    }
+
+    /// Whether `w` is open now.
+    pub(super) fn win_is_open(&self, w: Win) -> bool {
+        match w {
+            Win::Help => self.help_open,
+            Win::Settings => self.settings_open,
+            Win::Sources => self.sources_open,
+            Win::Teleport => self.teleport_open,
+            Win::Legend => self.legend_open,
+            Win::Viewer => self.viewer.is_some(),
+        }
+    }
+
+    /// Whether `w` is to be open: as asked last (waiting for its turn), or
+    /// as it is.
+    pub(super) fn win_wanted(&self, w: Win) -> bool {
+        self.windows_waiting
+            .iter()
+            .rev()
+            .find(|(x, _)| *x == w)
+            .map_or_else(|| self.win_is_open(w), |(_, open)| *open)
+    }
+
+    fn win_apply(&mut self, w: Win, open: bool) {
+        match w {
+            Win::Help => self.help_open = open,
+            Win::Settings => self.settings_open = open,
+            Win::Sources => self.sources_open = open,
+            Win::Teleport => {
+                self.teleport_open = open;
+                self.focus_filter = open;
+            }
+            Win::Legend => self.legend_open = open,
+            Win::Viewer if open => self.open_viewer(),
+            Win::Viewer => self.close_viewer(),
+        }
+        // (the clock taken at once: nothing else changes the window as a
+        // whole this frame)
+        self.cross_fade();
+    }
+
+    /// Asks for `w` open or closed - by a key, a click on the bar, its own
+    /// close button, Esc: in its turn on the window's one clock (at once
+    /// when it is due and nothing waits). What waits is the state wanted,
+    /// not a toggle: asked back to what it is, nothing waits (review 10:
+    /// a second H queued before its turn reopened Help after Esc).
+    pub(super) fn ask_window(&mut self, w: Win, open: bool) {
+        self.windows_waiting.retain(|(x, _)| *x != w);
+        if open == self.win_is_open(w) {
+            return;
+        }
+        if self.windows_waiting.is_empty() && self.ui_change_due() {
+            self.win_apply(w, open);
+        } else {
+            self.windows_waiting.push((w, open));
+        }
+    }
+
+    /// [`App::ask_window`] for the other state than the one wanted now.
+    pub(super) fn toggle_window(&mut self, w: Win) {
+        let open = !self.win_wanted(w);
+        self.ask_window(w, open);
+    }
+
+    /// The window asked for first, in its turn (once a frame).
+    pub(super) fn windows_in_turn(&mut self, ctx: &egui::Context) {
+        while self.ui_change_due() && !self.windows_waiting.is_empty() {
+            let (w, open) = self.windows_waiting.remove(0);
+            if open != self.win_is_open(w) {
+                self.win_apply(w, open);
+            }
+        }
+        if !self.windows_waiting.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(30));
+        }
     }
 
     /// What is open as a whole (windows, the viewer, the menu, anonymous
@@ -185,6 +278,7 @@ impl App {
             self.teleport_open,
             self.legend_open,
             self.viewer.is_some(),
+            self.updater.open,
             self.vivid_ask,
             self.ask_mode_open,
             self.open_ask.is_some(),

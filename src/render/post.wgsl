@@ -340,7 +340,17 @@ fn fs_luma(in: FullOut) -> @location(0) vec4<f32> {
     for (var y = 0; y < LUMA_TAPS; y++) {
         for (var x = 0; x < LUMA_TAPS; x++) {
             let uv = base + (vec2<f32>(f32(x), f32(y)) + 0.5) / (n * cells);
-            let shown = textureSampleLevel(t0, s, uv, 0.0);
+            // the frame before the 60 Hz blend - what a 60 Hz display shows:
+            // the frame as shown is the last one shown (t7) moved this
+            // frame's share of the way to it, undone here exactly; the
+            // guard takes one such frame a sixtieth of a second (flash.rs)
+            // and sees at any refresh rate what it sees at 60 Hz (review
+            // 10: measured blended, a step reached it over several frames
+            // above 60 Hz and a strobe in flight flashed unveiled)
+            let now = textureSampleLevel(t0, s, uv, 0.0);
+            let last = textureSampleLevel(t7, s, uv, 0.0);
+            let share = max(g.fade.y, 0.05);
+            let shown = clamp(last + (now - last) / share, vec4<f32>(0.0), vec4<f32>(1.0));
             let c = from_srgb(shown.rgb);
             let v = luma(c);
             l += v;

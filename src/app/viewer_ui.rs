@@ -54,6 +54,10 @@ impl App {
     /// Opens the chosen file in the viewer (V; the inspector's button) -
     /// or says why not.
     pub fn open_viewer(&mut self) {
+        // (asked for at once - a button, a call: what waited for the
+        // viewer's turn is let go, it never closes the view just asked)
+        self.windows_waiting
+            .retain(|(w, _)| *w != overlay::Win::Viewer);
         let Some((i, node)) = self.selected else {
             self.toast("Choose a file first (click a building)".into());
             return;
@@ -188,6 +192,8 @@ impl App {
 
     /// Closes the viewer (Esc): its reading stops.
     pub fn close_viewer(&mut self) {
+        self.windows_waiting
+            .retain(|(w, _)| *w != overlay::Win::Viewer);
         if let Some(v) = self.viewer.take() {
             v.progress
                 .cancel

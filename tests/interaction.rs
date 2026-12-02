@@ -54,14 +54,13 @@ fn keys_switch_the_camera_and_open_the_menus() {
     // Esc lets the filter go, Esc again closes the menu
     h.key_press(Key::Escape);
     h.run_steps(1);
-    h.key_press(Key::Escape);
-    h.run_steps(2);
+    window_key(&mut h, Key::Escape);
     assert!(!h.state_mut().teleport_open);
     // Esc closes Settings, Sources and Help too
     h.state_mut().settings_open = true;
     h.run_steps(1);
-    h.key_press(Key::Escape);
-    h.run_steps(1);
+    // (closed in its turn, on the window's one clock)
+    window_key(&mut h, Key::Escape);
     assert!(!h.state_mut().settings_open);
     window_key(&mut h, Key::H);
     h.get_by_label_contains("capture the mouse");

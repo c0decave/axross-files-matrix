@@ -8,7 +8,7 @@
 //! At 60, 120 and 240 frames a second in the three window sizes: N held
 //! through white scans (and white and black pictures, text of blocks,
 //! clicks from file to file), H held; and random input - keys, the wheel,
-//! clicks, windows - at 240 frames a second, held to C 4 at most.
+//! clicks, windows - at 60 and 240 frames a second, held to C 3 at most.
 //! AFM_SHOTS=DIR keeps a few frames.
 
 mod support;
@@ -76,6 +76,13 @@ fn window_over(
     o.flash_guard = true;
     o.hardware = false;
     o.step = Some(1.0 / fps);
+    // (a preview or a view being read is waited for each frame, the
+    // guard's measure comes a frame later exactly, and the level of detail
+    // follows a fixed frame time, not the wall clock: the same input shows
+    // the same frames on a busy machine as on an idle one)
+    o.settle_reads = true;
+    o.fixed_lod = false;
+    o.lod_frame_ms = Some(25.0);
     let mut h = support::harness(o, size);
     support::settle(&mut h);
     (s, h)
@@ -307,16 +314,25 @@ impl Lcg {
     }
 }
 
-/// Random input for `seconds` at 240 frames a second - keys pressed and
-/// held (windows, the viewer, the looks, flights and turns, next hits,
-/// the viewer's scrolling), the wheel spun, clicks here and there - and
-/// the whole window as shown reads C 4 at most: two under the rule's six.
+/// Random input for `seconds` at 60 and at 240 frames a second - keys
+/// pressed and held (windows, the viewer, the looks, flights and turns,
+/// next hits, the viewer's scrolling), the wheel spun, clicks here and
+/// there - and the whole window as shown reads C 3 at most: half the
+/// rule's six.
 #[test]
 fn random_input_at_240_hz_stays_calm() {
+    random_input_at(240.0);
+}
+
+#[test]
+fn random_input_at_60_hz_stays_calm() {
+    random_input_at(60.0);
+}
+
+fn random_input_at(fps: f32) {
     if !support::gpu_available() {
         return;
     }
-    let fps = 240.0;
     let size = SMALLEST;
     let seconds: f32 = std::env::var("AFM_RANDOM_SECONDS")
         .ok()
@@ -339,6 +355,12 @@ fn random_input(fps: f32, size: egui::Vec2, seconds: f32, seed: u64) {
     h.state_mut().run_search("scan-");
     h.state_mut().finish_search();
     let mut rng = Lcg(seed);
+    // (the same input in seconds at any frame rate: a decision every
+    // twentieth of a second, holds of quarters of a second, the wheel at
+    // 240 notches a second)
+    let every = (fps / 20.0).round().max(1.0) as usize;
+    let quarter = (fps / 4.0).round() as usize;
+    let notches = 240.0 / fps;
     let taps = [
         egui::Key::H,
         egui::Key::T,
@@ -359,7 +381,7 @@ fn random_input(fps: f32, size: egui::Vec2, seconds: f32, seed: u64) {
     let mut tap: Option<(egui::Key, usize)> = None;
     let (r, _) = metered(&mut h, "random", fps, size, seconds, |h, k| {
         // (a decision every twentieth of a second, as fast as hands go)
-        if k % 12 == 0 {
+        if k % every == 0 {
             match rng.below(6) {
                 // a key tapped, or held (its repeats)
                 0 | 1 => {
@@ -367,7 +389,7 @@ fn random_input(fps: f32, size: egui::Vec2, seconds: f32, seed: u64) {
                         release(h, k0);
                     }
                     let key_ = taps[rng.below(taps.len() as u32) as usize];
-                    tap = Some((key_, k + (rng.below(3) as usize) * 60));
+                    tap = Some((key_, k + (rng.below(3) as usize) * quarter));
                     key(h, key_, false);
                 }
                 // a flight or a turn, held or let go
@@ -405,13 +427,17 @@ fn random_input(fps: f32, size: egui::Vec2, seconds: f32, seed: u64) {
         }
         // the wheel spun hard now and then (a notch a frame, a burst of
         // half a second)
-        if (k / 120) % 3 == 1 {
+        if (k / (quarter * 2)) % 3 == 1 {
             let mid = h.ctx.content_rect().center();
             h.hover_at(mid);
-            let dir = if (k / 30) % 2 == 0 { 1.0 } else { -1.0 };
+            let dir = if (k / (quarter / 2).max(1)).is_multiple_of(2) {
+                1.0
+            } else {
+                -1.0
+            };
             h.event(egui::Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Line,
-                delta: egui::vec2(0.0, dir),
+                delta: egui::vec2(0.0, dir * notches),
                 phase: egui::TouchPhase::Move,
                 source: egui::MouseWheelSource::Wheel,
                 modifiers: egui::Modifiers::NONE,
@@ -420,7 +446,7 @@ fn random_input(fps: f32, size: egui::Vec2, seconds: f32, seed: u64) {
         // a tapped key held a while: its repeats, twenty a second
         if let Some((key_, until)) = tap {
             if k < until {
-                if k % 12 == 6 {
+                if k % every == every / 2 {
                     key(h, key_, true);
                 }
             } else {
@@ -429,13 +455,14 @@ fn random_input(fps: f32, size: egui::Vec2, seconds: f32, seed: u64) {
             }
         }
     });
-    // (C 4 at most, two under the rule: the window's own changes come at
-    // most twice a second, each cross-faded, and the city's looks and
-    // flights add theirs; which frame a background read - a preview, a
-    // search's step - lands on follows the machine's load, so the same
-    // seed reads 2 on an idle machine and up to 4 on a busy one)
+    // (C 3 at most, half the rule: the window's own changes come at most
+    // twice a second, each cross-faded. The reads a frame shows are waited
+    // for, the guard's measure comes exactly a frame later and the level
+    // of detail follows a fixed frame time, so the same seed reads the
+    // same on a busy machine as on an idle one - review 10: before, 2 to 4
+    // by load)
     assert!(
-        r.c[0] <= 4 && r.c[1] <= 4,
-        "random input at 240 Hz (seed {seed}): {r:?}"
+        r.c[0] <= 3 && r.c[1] <= 3,
+        "random input at {fps} Hz (seed {seed}): {r:?}"
     );
 }

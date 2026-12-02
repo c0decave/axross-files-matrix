@@ -3,7 +3,7 @@
 #
 # Usage: scripts/build_appimage.sh BINARY VERSION OUTDIR [TOOLS]
 #   BINARY   target/release/axross-files-matrix (built on an old enough glibc:
-#            the release workflow builds on Ubuntu 22.04, glibc 2.35)
+#            the release workflow builds in AlmaLinux 9, glibc 2.34)
 #   VERSION  0.14.0
 #   OUTDIR   where axross-files-matrix-VERSION-x86_64.AppImage goes
 #   TOOLS    where the pinned appimagetool and runtime are (fetched there,

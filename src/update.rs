@@ -938,6 +938,8 @@ pub fn self_test_answer(version: Version) -> String {
 /// [`self_test_answer`] within [`SELF_TEST_SECS`].
 pub fn self_test(path: &Path, version: Version) -> Result<(), String> {
     let mut command = std::process::Command::new(path);
+    // (none of this copy's own variables, as at its restart)
+    crate::offload::for_the_user(&mut command);
     command
         .arg("--self-test")
         .env(NO_CHECK_ENV, "1")

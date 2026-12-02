@@ -98,6 +98,11 @@ pub struct StartOptions {
     /// longer in egui's output - kept to be read (tests: every text the
     /// window shows).
     pub keep_drawn: bool,
+    /// Each frame waits (two seconds at most) for a preview or a view
+    /// being read to come, and the flash guard's measure of a frame is
+    /// read back exactly a frame later (tests: what a frame shows does not
+    /// follow the machine's load - review 10).
+    pub settle_reads: bool,
     /// An Open's check takes this long (tests: a disk that does not answer).
     pub open_check_delay: Option<Duration>,
     /// This axross program instead of the one on the PATH (tests).
@@ -146,6 +151,7 @@ impl Default for StartOptions {
             launch_log: None,
             restart_log: None,
             keep_drawn: false,
+            settle_reads: false,
             open_check_delay: None,
             axross: None,
             opener: None,
@@ -1024,7 +1030,11 @@ pub struct App {
     /// apart (the flash guard alone between them and the eye).
     pub viewer_jumps_free: bool,
     /// Window keys pressed before their turn (see [`App::keys`]).
-    keys_waiting: Vec<Key>,
+    windows_waiting: Vec<(overlay::Win, bool)>,
+    /// Why the settings could not be saved last (said once:
+    /// [`App::say_unsaved`]).
+    unsaved: std::cell::RefCell<Option<String>>,
+    unsaved_said: bool,
     /// What windows and views were open last frame: a change cross-fades
     /// ([`App::cross_fade`]).
     ui_state: u64,
@@ -1340,7 +1350,9 @@ impl App {
             viewer_jumps_free: false,
             ui_state: 0,
             overlay_kept: 0,
-            keys_waiting: Vec::new(),
+            windows_waiting: Vec::new(),
+            unsaved: Default::default(),
+            unsaved_said: false,
             device_lost: Default::default(),
             device_lost_handled: false,
             updater,
@@ -1447,7 +1459,7 @@ impl App {
         }
         if let settings::Loaded::NotOurs(p) = &loaded {
             app.toast(format!(
-                "The settings file is not read: {} belongs to another user or others may write to it (the defaults are used)",
+                "The settings file is not read: {} is not yours alone - not your own, open to others' writing, or reached through a link that is not yours (the defaults are used)",
                 shown_path(p.as_os_str())
             ));
         }
@@ -2572,7 +2584,27 @@ impl App {
         if self.opts.demo {
             return Ok(());
         }
-        settings::save(&self.settings_path, &self.settings)
+        // (a failure is said once, never lost in silence: see
+        // say_unsaved)
+        settings::save(&self.settings_path, &self.settings).inspect_err(|e| {
+            if let Ok(mut u) = self.unsaved.try_borrow_mut() {
+                u.get_or_insert_with(|| e.to_string());
+            }
+        })
+    }
+
+    /// Says once that the settings cannot be saved (review 10: a linked
+    /// settings file was read and never written, without a word).
+    fn say_unsaved(&mut self) {
+        let Some(e) = self.unsaved.get_mut().take() else {
+            return;
+        };
+        if !self.unsaved_said {
+            self.unsaved_said = true;
+            self.toast(format!(
+                "Settings cannot be saved ({e}): changes last until the program is closed"
+            ));
+        }
     }
 
     /// Takes island `i` out of the world (what pointed into it is let go;
@@ -4881,7 +4913,7 @@ impl App {
             return;
         }
         self.viewer_keys(ctx);
-        let (mut pressed, mods) = ctx.input(|i| {
+        let (pressed, mods) = ctx.input(|i| {
             let keys = [
                 Key::F,
                 Key::T,
@@ -4930,25 +4962,7 @@ impl App {
         });
         // (a window opened or closed by a key: on the window's one clock -
         // half a second after the last change of the window as a whole,
-        // keys pressed as fast as fingers go included)
-        // keys pressed before their turn wait for it (two at most): never
-        // lost, never more than the clock allows
-        let toggle_ok = self.ui_change_due();
-        let toggles = |k: &Key| matches!(k, Key::H | Key::F1 | Key::T | Key::L | Key::V);
-        if toggle_ok && !self.keys_waiting.is_empty() && !pressed.iter().any(toggles) {
-            pressed.insert(0, self.keys_waiting.remove(0));
-        }
-        if !toggle_ok && pressed.iter().any(toggles) {
-            for k in pressed.iter().filter(|k| toggles(k)) {
-                if self.keys_waiting.len() < 2 {
-                    self.keys_waiting.push(*k);
-                }
-            }
-            pressed.retain(|k| !toggles(k));
-        }
-        if !self.keys_waiting.is_empty() {
-            ctx.request_repaint_after(Duration::from_millis(30));
-        }
+        // keys pressed as fast as fingers go included; see ask_window)
         for k in pressed {
             match k {
                 Key::F if mods.command => self.focus_search = true,
@@ -4961,10 +4975,7 @@ impl App {
                     self.camera.set_mode(m);
                 }
                 Key::Slash => self.focus_search = true,
-                Key::T => {
-                    self.teleport_open = !self.teleport_open;
-                    self.focus_filter = self.teleport_open;
-                }
+                Key::T => self.toggle_window(overlay::Win::Teleport),
                 Key::Home => self.home(),
                 Key::Z => {
                     // the chosen thing's island (or the one under the pointer)
@@ -4974,21 +4985,15 @@ impl App {
                         self.home();
                     }
                 }
-                Key::H | Key::F1 => self.help_open = !self.help_open,
+                Key::H | Key::F1 => self.toggle_window(overlay::Win::Help),
                 Key::F9 => {
                     let on = !crate::anon::on();
                     self.set_anonymous(on);
                 }
                 Key::Enter if widget_focus.is_some() => {}
                 Key::N | Key::Enter => self.next_hit(mods.shift),
-                Key::L => self.legend_open = !self.legend_open,
-                Key::V => {
-                    if self.viewer.is_some() {
-                        self.close_viewer();
-                    } else {
-                        self.open_viewer();
-                    }
-                }
+                Key::L => self.toggle_window(overlay::Win::Legend),
+                Key::V => self.toggle_window(overlay::Win::Viewer),
                 Key::B if mods.shift => {
                     let on = !self.settings.size_per_island;
                     self.set_size_per_island(on);
@@ -5011,23 +5016,29 @@ impl App {
                 }),
                 Key::M => self.set_capture(ctx, !self.captured),
                 Key::Escape => {
+                    use overlay::Win;
+                    // (a window asked open but not open yet: Esc takes it
+                    // back first - it never opens after Esc)
+                    let opening = self.windows_waiting.iter().any(|(_, open)| *open);
+                    // (the windows as they are to be: one asked closed is
+                    // closed for Esc - the next Esc closes the next)
+                    let open = |w| self.win_wanted(w);
                     if self.captured {
                         self.set_capture(ctx, false);
-                    } else if self.viewer.is_some() {
+                    } else if opening {
+                        self.windows_waiting.retain(|(_, open)| !*open);
+                    } else if open(Win::Viewer) {
                         // (the viewer closes first)
-                        self.close_viewer();
-                    } else if self.teleport_open {
+                        self.ask_window(Win::Viewer, false);
+                    } else if open(Win::Teleport) {
                         // (the menu closes first)
-                        self.teleport_open = false;
-                    } else if self.help_open || self.settings_open || self.sources_open {
+                        self.ask_window(Win::Teleport, false);
+                    } else if let Some(w) = [Win::Help, Win::Settings, Win::Sources]
+                        .into_iter()
+                        .find(|w| open(*w))
+                    {
                         // (then the other windows, one each time)
-                        if self.help_open {
-                            self.help_open = false;
-                        } else if self.settings_open {
-                            self.settings_open = false;
-                        } else {
-                            self.sources_open = false;
-                        }
+                        self.ask_window(w, false);
                     } else if let Some(f) = self.pending_fly.take() {
                         // (the flight that waits - and only the connect it
                         // waits for - given up)
@@ -5873,6 +5884,7 @@ impl App {
             sky: true,
             overlay: overlay.clone(),
             city: Some(rect),
+            guard_sync: self.opts.settle_reads,
         });
         if self.has_gpu {
             // (the callback covers the whole window: the city in its place,
@@ -6862,7 +6874,7 @@ impl App {
                     });
             });
         if open_sources {
-            self.sources_open = true;
+            self.ask_window(overlay::Win::Sources, true);
         }
         if demo {
             self.start_demo();
@@ -7079,7 +7091,7 @@ impl App {
                             ui.close();
                         }
                         if ui.button("Colour legend (L)").clicked() {
-                            self.legend_open = !self.legend_open;
+                            self.toggle_window(overlay::Win::Legend);
                             ui.close();
                         }
                         if ui.button("Keys and mouse (H)").clicked() {
@@ -7144,10 +7156,17 @@ impl App {
         if overview {
             self.overview(true);
         }
-        self.teleport_open ^= toggle_teleport;
-        self.sources_open ^= toggle_sources;
-        self.settings_open ^= toggle_settings;
-        self.help_open ^= toggle_help;
+        // (on the window's one clock, as the keys: see ask_window)
+        for (toggle, w) in [
+            (toggle_teleport, overlay::Win::Teleport),
+            (toggle_sources, overlay::Win::Sources),
+            (toggle_settings, overlay::Win::Settings),
+            (toggle_help, overlay::Win::Help),
+        ] {
+            if toggle {
+                self.toggle_window(w);
+            }
+        }
         if toggle_anonymous {
             let on = !crate::anon::on();
             self.set_anonymous(on);
@@ -8231,7 +8250,10 @@ impl App {
             self.tp_cursor = None;
         }
         self.teleport_filter = filter;
-        self.teleport_open = open;
+        // (its close button: on the window's one clock)
+        if !open {
+            self.ask_window(overlay::Win::Teleport, false);
+        }
         self.tp_rows = rows_go.len();
         if let Some(c) = self.tp_cursor
             && c >= rows_go.len()
@@ -8455,7 +8477,10 @@ impl App {
                 }
             }
         });
-        self.sources_open = open;
+        // (its close button: on the window's one clock)
+        if !open {
+            self.ask_window(overlay::Win::Sources, false);
+        }
         if reconnect {
             self.try_again_mcp();
         }
@@ -8733,7 +8758,10 @@ impl App {
                 }
             });
         self.settings.update_mode = mode.key().to_string();
-        self.settings_open = open;
+        // (its close button: on the window's one clock)
+        if !open {
+            self.ask_window(overlay::Win::Settings, false);
+        }
         if clear_cache {
             self.prune_cache(true);
         }
@@ -8859,7 +8887,10 @@ impl App {
                     }
                 });
             });
-        self.help_open = open;
+        // (its close button: on the window's one clock)
+        if !open {
+            self.ask_window(overlay::Win::Help, false);
+        }
     }
 
     fn ask_mode_window(&mut self, ctx: &egui::Context) {
@@ -8951,6 +8982,22 @@ impl App {
             v.of = Some((island, node));
             v.texture = None;
             self.cross_fade();
+        }
+    }
+
+    /// Waits until no preview or view is being read (`timeout` at most) -
+    /// [`StartOptions::settle_reads`].
+    fn settle_reads(&mut self, timeout: Duration) {
+        let start = Instant::now();
+        let reading = |a: &App| {
+            a.preview
+                .as_ref()
+                .is_some_and(|p| p.loading && a.preview_waiting.is_none())
+                || a.viewer.as_ref().is_some_and(|v| v.view.is_none())
+        };
+        while reading(self) && start.elapsed() < timeout {
+            self.pump(Duration::from_millis(2));
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 
@@ -9370,9 +9417,15 @@ impl App {
             self.set_capture(&ctx, false);
         }
         self.pump(Duration::from_millis(6));
+        if self.opts.settle_reads {
+            self.settle_reads(Duration::from_secs(2));
+        }
         // (before anything is drawn: a preview's texture never goes in the
         // middle of a frame that drew it)
         self.show_waiting_preview();
+        // (a window asked open or closed before its turn)
+        self.windows_in_turn(&ctx);
+        self.say_unsaved();
         let t_pump = t0.elapsed();
         self.step_search(Duration::from_millis(3));
         self.teleport_keys(&ctx);

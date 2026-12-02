@@ -178,7 +178,10 @@ fn local_files_open_in_the_city_and_close_with_esc() {
     let mut turned = false;
     for _ in 0..60 {
         h.step();
-        if h.query_all_by_label_contains("page 2 of 3").next().is_some() {
+        if h.query_all_by_label_contains("page 2 of 3")
+            .next()
+            .is_some()
+        {
             turned = true;
             break;
         }
@@ -192,9 +195,10 @@ fn local_files_open_in_the_city_and_close_with_esc() {
         _ => panic!(),
     };
     assert!(pages[1].join("\n").contains("Page 2"));
-    // Esc closes it (before anything else)
+    // Esc closes it (before anything else), in its turn on the window's
+    // one clock
     h.key_press(egui::Key::Escape);
-    h.run_steps(2);
+    h.run_steps(40);
     assert!(h.state_mut().viewer.is_none());
     // a folder is no file
     let (i, _) = node_of(&mut h, "harbour.png");
@@ -466,7 +470,7 @@ fn a_page_of_millions_of_characters_never_holds_the_window() {
             "{name}: median {median:?}"
         );
         h.key_press(egui::Key::Escape);
-        h.run_steps(2);
+        h.run_steps(40);
     }
 }
 
@@ -503,6 +507,6 @@ fn archives_of_hostile_names_are_drawn_by_the_gpu() {
         eprintln!("{name}: drawn, a frame at most {most:?}");
         assert!(most < Duration::from_secs(2), "{name}: {most:?}");
         h.key_press(egui::Key::Escape);
-        h.run_steps(2);
+        h.run_steps(40);
     }
 }
