@@ -45,15 +45,29 @@ pub fn grid_for(w: u32, h: u32) -> Grid {
     Grid {
         w: (w.div_ceil(CELL_PX) as usize).clamp(MIN_W, MAX_W),
         h: (h.div_ceil(CELL_PX) as usize).clamp(MIN_H, MAX_H),
+        field: None,
     }
 }
 
 /// The guard's grid: its cells across and down; a field a third of the
-/// picture each way, moved by a twelfth across and a ninth down.
+/// picture each way, moved by a twelfth across and a ninth down - or, given
+/// a [`FieldShape`], fields of a fixed size and stride (VR: cells of a
+/// degree, a field of 10 degrees each way wherever the picture is - src/vr/).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Grid {
     pub w: usize,
     pub h: usize,
+    pub field: Option<FieldShape>,
+}
+
+/// A field's size and stride in cells (each at least one; the size at most
+/// the grid's).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FieldShape {
+    pub w: usize,
+    pub h: usize,
+    pub step_x: usize,
+    pub step_y: usize,
 }
 
 impl Grid {
@@ -61,13 +75,22 @@ impl Grid {
         self.w * self.h
     }
     fn fw(&self) -> usize {
-        self.w / 3
+        match self.field {
+            Some(f) => f.w.clamp(1, self.w.max(1)),
+            None => self.w / 3,
+        }
     }
     fn fh(&self) -> usize {
-        self.h / 3
+        match self.field {
+            Some(f) => f.h.clamp(1, self.h.max(1)),
+            None => self.h / 3,
+        }
     }
     fn origins(&self) -> Vec<(usize, usize)> {
-        let (sw, sh) = ((self.w / 12).max(1), (self.h / 9).max(1));
+        let (sw, sh) = match self.field {
+            Some(f) => (f.step_x.max(1), f.step_y.max(1)),
+            None => ((self.w / 12).max(1), (self.h / 9).max(1)),
+        };
         let (fw, fh) = (self.fw(), self.fh());
         (0..=(self.h - fh) / sh)
             .flat_map(|fy| (0..=(self.w - fw) / sw).map(move |fx| (fx * sw, fy * sh)))
@@ -102,6 +125,7 @@ impl Default for Grid {
         Grid {
             w: GRID_W,
             h: GRID_H,
+            field: None,
         }
     }
 }
@@ -293,6 +317,16 @@ pub struct FlashGuard {
     /// ([`SAMPLE`]), as a 60 Hz display shows the picture.
     since: f32,
     phase: f32,
+    /// Where each cell's picture was in the last frame taken, when that is
+    /// known exactly (set before each frame, as `moving` is - VR: the
+    /// head's turn from its pose, src/vr/guard.rs): the cell's place in the
+    /// last frame's grid in cells (x, y; its middle at `i + 0.5`), None
+    /// where it was not in that frame. A change is then told against the
+    /// last frame there (read between its cells), and no shift is sought:
+    /// what the known motion does not explain - a flight's parallax -
+    /// counts as in place (stricter; `moving` still turns the still view's
+    /// rule off).
+    pub known: Option<Vec<Option<[f32; 2]>>>,
 }
 
 impl Default for FlashGuard {
@@ -331,11 +365,17 @@ impl FlashGuard {
             moving: false,
             since: 0.0,
             phase: 0.0,
+            known: None,
         }
     }
 
-    /// A guard taking every frame (the per-frame one above 60 Hz).
-    fn per_frame(grid: Grid) -> FlashGuard {
+    /// A guard taking every frame, at any rate: the per-frame one above 60
+    /// Hz (fed the frames as the screen shows them), and VR's (no 60 Hz
+    /// display to stand in for - a headset shows each frame at its own
+    /// rate, 72 to 120 Hz, and nothing blends them; the 40 ms of "at the
+    /// same time" are counted at that rate). It has no per-frame guard of
+    /// its own and blends nothing.
+    pub fn per_frame(grid: Grid) -> FlashGuard {
         FlashGuard {
             sampling: false,
             ..FlashGuard::with_grid(grid)
@@ -569,11 +609,37 @@ impl FlashGuard {
         // sixtieth of a second back at most rates: the frames taken are
         // the frames before the 60 Hz blend (render), what a 60 Hz display
         // shows - review 10)
-        let back = &self.prev;
+        // (the motion known exactly - VR's turn of the head: the last frame
+        // as it lies under this one's cells, read between its cells; None
+        // where it was not in sight - newly seen, no change in place)
+        // (with what reading between cells may miss: a cell's mean over an
+        // edge moving across it is no straight line from cell to cell)
+        let warped = self.known.as_ref().filter(|k| k.len() == n).map(|k| {
+            let [l, r, h0, h1] = [
+                &self.prev.lum,
+                &self.prev.red,
+                &self.prev.halves[0],
+                &self.prev.halves[1],
+            ]
+            .map(|v| warp(v, grid, k));
+            (
+                Past {
+                    lum: l.0,
+                    red: r.0,
+                    halves: [h0.0, h1.0],
+                },
+                [l.1, r.1, h0.1, h1.1],
+            )
+        });
+        let none = vec![0.0f32; n];
+        let (back, slack) = match &warped {
+            Some((p, t)) => (p, [&t[0], &t[1], &t[2], &t[3]]),
+            None => (&self.prev, [&none, &none, &none, &none]),
+        };
         // (while the view moves: how far the picture moved since then,
         // field by field - a change it explains is motion, one it does not
-        // is in place)
-        let mut shifts = if self.moving {
+        // is in place; known, it is not sought)
+        let mut shifts = if self.moving && warped.is_none() {
             motion_shifts(&lum[..n], &back.lum, grid, &self.origins, &self.nearest)
         } else {
             vec![(0, 0); n]
@@ -590,7 +656,7 @@ impl FlashGuard {
         // what it turns at the same moment counts as any change does; only
         // a shift, a turn's or a pan's, is lined up - review 9: a wheel
         // spun at 240 Hz flashed, taken for motion)
-        let moved = |prev: &[f32], now: &[f32], i: usize| -> f32 {
+        let moved = |prev: &[f32], slack: &[f32], now: &[f32], i: usize| -> f32 {
             let (dx, dy) = shifts[i];
             let (x, y) = ((i % gw) as i32 - dx, (i / gw) as i32 - dy);
             let j = if x >= 0 && y >= 0 && (x as usize) < gw && (y as usize) < gh {
@@ -598,20 +664,20 @@ impl FlashGuard {
             } else {
                 i
             };
-            (now[i] - prev[j]).abs()
+            (now[i] - prev[j]).abs() - slack[j]
         };
         for i in 0..n {
             if let Some(d) = self.lum[i].push(lum[i], STEP, true) {
                 self.lum[i].when = now;
                 self.lum[i].frame = frame;
                 self.lum[i].which = d;
-                self.lum[i].in_place = moved(&back.lum, lum, i) >= STEP * 0.75;
+                self.lum[i].in_place = moved(&back.lum, slack[0], lum, i) >= STEP * 0.75;
             }
             if let Some(d) = self.red[i].push(red[i], RED_STEP, false) {
                 self.red[i].when = now;
                 self.red[i].frame = frame;
                 self.red[i].which = d;
-                self.red[i].in_place = moved(&back.red, red, i) >= RED_STEP * 0.75;
+                self.red[i].in_place = moved(&back.red, slack[1], red, i) >= RED_STEP * 0.75;
             }
             for h in 0..2 {
                 let t = &mut self.halves[h][i];
@@ -619,7 +685,7 @@ impl FlashGuard {
                     t.when = now;
                     t.frame = frame;
                     t.which = d;
-                    t.in_place = moved(&back.halves[h], halves[h], i) >= STEP * 0.75;
+                    t.in_place = moved(&back.halves[h], slack[2 + h], halves[h], i) >= STEP * 0.75;
                 }
             }
         }
@@ -772,6 +838,51 @@ impl FlashGuard {
             .map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8)
             .collect()
     }
+}
+
+/// `prev` (a frame on `grid`) read where each cell's picture was ([`FlashGuard::known`]):
+/// bilinear between the four cells round that place, and how far that
+/// reading may be off for an edge moving across - a cell's mean over a
+/// moving edge is a ramp a cell wide, not a line from cell to cell: off by
+/// at most half the neighbours' difference half-way between them, nothing
+/// on a cell's middle - `2 t (1 - t)` times the difference, each way. NaN
+/// where it was not in the frame (a change there is never "in place": NaN
+/// compares false).
+fn warp(prev: &[f32], grid: Grid, known: &[Option<[f32; 2]>]) -> (Vec<f32>, Vec<f32>) {
+    let (gw, gh) = (grid.w, grid.h);
+    known
+        .iter()
+        .map(|k| {
+            let Some([x, y]) = *k else {
+                return (f32::NAN, 0.0);
+            };
+            // (cell middles at i + 0.5; half a cell past the outer middles
+            // still reads the edge cell)
+            let (fx, fy) = (x - 0.5, y - 0.5);
+            if !(fx > -1.0 && fy > -1.0 && fx < gw as f32 && fy < gh as f32) {
+                return (f32::NAN, 0.0);
+            }
+            let (x0, y0) = (fx.floor(), fy.floor());
+            let (tx, ty) = (fx - x0, fy - y0);
+            let at = |x: f32, y: f32| {
+                let xi = (x.max(0.0) as usize).min(gw - 1);
+                let yi = (y.max(0.0) as usize).min(gh - 1);
+                prev[yi * gw + xi]
+            };
+            let (a, b, c, d) = (
+                at(x0, y0),
+                at(x0 + 1.0, y0),
+                at(x0, y0 + 1.0),
+                at(x0 + 1.0, y0 + 1.0),
+            );
+            let top = a * (1.0 - tx) + b * tx;
+            let bottom = c * (1.0 - tx) + d * tx;
+            let across = (b - a).abs().max((d - c).abs());
+            let down = (c - a).abs().max((d - b).abs());
+            let slack = 2.0 * tx * (1.0 - tx) * across + 2.0 * ty * (1.0 - ty) * down;
+            (top * (1.0 - ty) + bottom * ty, slack)
+        })
+        .unzip()
 }
 
 /// How far the picture moved since the last frame, for each cell: the
@@ -1379,8 +1490,22 @@ mod tests {
         }
         // (beyond 2560 x 1600 the cells grow; below the smallest, fewer
         // than 24 x 14 never)
-        assert_eq!(grid_for(3840, 2160), Grid { w: MAX_W, h: MAX_H });
-        assert_eq!(grid_for(100, 100), Grid { w: 24, h: 14 });
+        assert_eq!(
+            grid_for(3840, 2160),
+            Grid {
+                w: MAX_W,
+                h: MAX_H,
+                field: None
+            }
+        );
+        assert_eq!(
+            grid_for(100, 100),
+            Grid {
+                w: 24,
+                h: 14,
+                field: None
+            }
+        );
     }
 
     #[test]
@@ -1499,5 +1624,123 @@ mod tests {
         // whole field is a flash wherever it is)
         assert!(run(false) > 0, "over the city: a flash");
         assert!(run(true) > 0, "over egui's drawing: a flash");
+    }
+
+    /// VR's grid: fields of a fixed size and stride anywhere in it (src/vr/).
+    #[test]
+    fn a_field_shape_gives_fields_of_its_size_and_stride() {
+        let grid = Grid {
+            w: 40,
+            h: 30,
+            field: Some(FieldShape {
+                w: 10,
+                h: 10,
+                step_x: 2,
+                step_y: 3,
+            }),
+        };
+        assert_eq!((grid.fw(), grid.fh()), (10, 10));
+        let o = grid.origins();
+        // (0, 2, .. 30 across: 16; 0, 3, .. 18 down: 7)
+        assert_eq!(o.len(), 16 * 7);
+        assert!(o.iter().all(|&(x, y)| x + 10 <= 40 && y + 10 <= 30));
+        assert!(o.contains(&(30, 18)));
+        // a field larger than the grid: the grid's
+        let small = Grid {
+            w: 6,
+            h: 4,
+            field: grid.field,
+        };
+        assert_eq!((small.fw(), small.fh()), (6, 4));
+        assert_eq!(small.origins(), vec![(0, 0)]);
+        // the window's grid is as it was
+        assert_eq!(Grid::default().fw(), GRID_W / 3);
+    }
+
+    /// The per-frame guard takes every frame at any rate - a flicker of a
+    /// single frame at 120 Hz is seen (the sampled guard takes every other
+    /// frame at 120 Hz and can miss it).
+    #[test]
+    fn the_per_frame_guard_takes_every_frame() {
+        for fps in [72.0f32, 90.0, 120.0] {
+            let n = GRID_W * GRID_H;
+            let mut g = FlashGuard::per_frame(Grid::default());
+            // a bright frame every fourth frame: at 120 Hz 30 flashes a
+            // second, at 72 Hz 18 - each a single frame
+            for k in 0..(fps as usize) {
+                let l = if k % 4 == 1 { 0.7 } else { 0.05 };
+                g.update(&vec![l; n], &vec![0.0; n], 1.0 / fps);
+            }
+            assert!(g.engaged > 0 && g.active(), "{fps}");
+        }
+    }
+
+    /// A picture turned by a known amount (VR's head, a fraction of a cell
+    /// each frame) changes cells all over - but nothing in place: the guard
+    /// told the turn stays out; a strobe behind the same turn is still
+    /// caught.
+    #[test]
+    fn a_known_turn_is_no_flash_but_a_strobe_behind_it_is() {
+        let grid = Grid {
+            w: 60,
+            h: 40,
+            field: Some(FieldShape {
+                w: 10,
+                h: 10,
+                step_x: 2,
+                step_y: 2,
+            }),
+        };
+        let n = grid.n();
+        let fps = 90.0f32;
+        // a world of bright and dark bars 3 cells wide, turned 0.4 cells a
+        // frame (36 cells a second: a quick turn of the head)
+        let world = |x: f32| -> f32 {
+            if (x / 3.0).floor().rem_euclid(2.0) == 0.0 {
+                0.7
+            } else {
+                0.03
+            }
+        };
+        // (each cell's mean over its width: 8 taps)
+        let cell = |x0: f32| -> f32 {
+            (0..8)
+                .map(|k| world(x0 + (k as f32 + 0.5) / 8.0))
+                .sum::<f32>()
+                / 8.0
+        };
+        let run = |strobe: bool, tell: bool| -> u64 {
+            let mut g = FlashGuard::per_frame(grid);
+            for k in 0..(2.0 * fps) as usize {
+                let off = k as f32 * 0.4;
+                let on = strobe && (k / 6) % 2 == 1;
+                let lum: Vec<f32> = (0..n)
+                    .map(|i| {
+                        let v = cell((i % grid.w) as f32 + off);
+                        // (the strobe: the whole picture lifted to bright
+                        // at 7.5 Hz)
+                        if on { v.max(0.75) } else { v }
+                    })
+                    .collect();
+                if tell {
+                    // this frame's cell x held what the last frame's held
+                    // at x + 0.4
+                    g.known = Some(
+                        (0..n)
+                            .map(|i| {
+                                let x = (i % grid.w) as f32 + 0.5 + 0.4;
+                                let y = (i / grid.w) as f32 + 0.5;
+                                (x < grid.w as f32).then_some([x, y])
+                            })
+                            .collect(),
+                    );
+                }
+                g.moving = true;
+                g.update(&lum, &vec![0.0; n], 1.0 / fps);
+            }
+            g.engaged
+        };
+        assert_eq!(run(false, true), 0, "the turn told: nothing in place");
+        assert!(run(true, true) > 0, "a strobe behind the turn is caught");
     }
 }
