@@ -12,6 +12,10 @@ use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
+// (VR: the eyes drawn with this renderer - src/render/xr.rs)
+#[cfg(feature = "vr")]
+mod xr;
+
 /// The uniforms both shaders read (see city.wgsl's `Globals`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
@@ -362,6 +366,10 @@ pub struct Renderer {
     veil_fresh: bool,
     /// The frame's pictures were just made (nothing shown in them yet).
     fresh: bool,
+    /// An eye of VR (src/render/xr.rs): no 60 Hz blend (a headset shows
+    /// every frame at its own rate), no guard of its own (the eyes' guard
+    /// measures and veils - src/vr/guard.rs), the panels laid over.
+    xr: bool,
     pub stats: Arc<Mutex<Stats>>,
 }
 
@@ -950,6 +958,7 @@ impl Renderer {
             overlay_on: false,
             veil_fresh: false,
             fresh: true,
+            xr: false,
             stats: Arc::new(Mutex::new(Stats::default())),
         }
     }
@@ -1326,7 +1335,7 @@ impl Renderer {
             self.write_veil(queue);
         }
         self.frame += 1;
-        if f.guard {
+        if f.guard && !self.xr {
             self.read_guard(device, queue, f.guard_sync);
         }
         let mut g = f.globals;
@@ -1356,7 +1365,7 @@ impl Renderer {
         if fresh {
             g.params[3] = 1.0;
         }
-        let share = if f.cut || vivid || fresh {
+        let share = if f.cut || vivid || fresh || self.xr {
             1.0
         } else {
             (f.dt * 60.0).clamp(0.05, 1.0)
@@ -1377,6 +1386,11 @@ impl Renderer {
             g.overlay = [1.0, o.fade.clamp(0.0, 1.0), fw, fh];
             g.fade[0] = o.fade_from.clamp(0.0, 1.0);
             self.draw_overlay(device, queue, encoder, o, frame);
+            self.overlay_on = true;
+        } else if self.xr {
+            // (VR: the panels, the pointer and the comfort vignette, drawn
+            // into the overlay before this - src/render/xr.rs)
+            g.overlay = [1.0, 1.0, fw, fh];
             self.overlay_on = true;
         } else {
             self.overlay_on = false;
@@ -1555,7 +1569,7 @@ impl Renderer {
             false,
         );
         t.current = 1 - cur;
-        if f.guard {
+        if f.guard && !self.xr {
             self.pending_dt += f.dt;
             self.pending_moving |= f.moving || f.cut;
             post(

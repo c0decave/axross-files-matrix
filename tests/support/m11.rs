@@ -187,10 +187,33 @@ impl M11 {
     }
     /// Fields of fw x fh pixels (a third of the screen the picture is on).
     pub fn with_field(w: usize, h: usize, fps: f32, gamma_red: bool, fw: usize, fh: usize) -> M11 {
+        Self::with_field_stride(
+            w,
+            h,
+            fps,
+            gamma_red,
+            fw,
+            fh,
+            (w / 12).max(1),
+            (h / 12).max(1),
+        )
+    }
+    /// Fields of fw x fh pixels at a stride of sx, sy pixels (VR: a
+    /// 10-degree field at a quarter of its side, tests/vr_flash.rs).
+    pub fn with_field_stride(
+        w: usize,
+        h: usize,
+        fps: f32,
+        gamma_red: bool,
+        fw: usize,
+        fh: usize,
+        sx: usize,
+        sy: usize,
+    ) -> M11 {
         let fw = fw.clamp(1, w);
         let fh = fh.clamp(1, h);
-        let sx = (w / 12).max(1);
-        let sy = (h / 12).max(1);
+        let sx = sx.max(1);
+        let sy = sy.max(1);
         let mut fields = Vec::new();
         let mut y = 0;
         while y + fh <= h {

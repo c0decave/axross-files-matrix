@@ -43,6 +43,8 @@ pub mod treemap;
 pub mod update;
 pub mod update_ui;
 pub mod viewer;
+#[cfg(feature = "vr")]
+pub mod vr;
 pub mod walk;
 pub mod wire;
 pub mod world;
