@@ -273,9 +273,9 @@ Hz. Every case is within the rule as shown (C at most six):
 | the demo's tour | 683 x 700 | C 1 | - | - |
 
 (C: the most field transitions in any second as shown; the rule allows
-six - every case reads one at most (review 9's run, the whole window
-drawn into the guarded frame, the city shown as a 60 Hz display shows
-it). Before review 9 the wheel spun freely read at 240 Hz C 6 in the
+six - every case reads one at most (review 10's run, the guard taking
+the frame before the 60 Hz blend once a sixtieth of a second; review 9's
+read the same). Before review 9 the wheel spun freely read at 240 Hz C 6 in the
 smallest window and C 11 in the half-screen one, two lines a notch C 10
 in both, the wheel at the project's rate C 3, the tour at 240 Hz between
 one and five; now one at most, the wheel nought. Nothing was veiled in
