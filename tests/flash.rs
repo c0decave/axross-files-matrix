@@ -1401,12 +1401,29 @@ fn the_demo_is_never_veiled() {
 /// sampled too coarsely to show what they show. AFM_RATES_ONLY=boost,...
 /// runs some; AFM_RATES_SECONDS the metered seconds (3).
 fn shown_within_the_rule_at(fps: f32, size: egui::Vec2) {
+    shown_within_the_rule_in(fps, size, None, true);
+}
+
+/// [`shown_within_the_rule_at`] in a design (None: the default, Matrix),
+/// with the flash guard or without it (`guard`: the designs must keep the
+/// rule by themselves - the guard is a net, not the design). A design is
+/// flown through as well (curved flights to search hits, one every 3 s)
+/// and switched (a design asked for every 0.15 s, round the three).
+fn shown_within_the_rule_in(fps: f32, size: egui::Vec2, design: Option<&str>, guard: bool) {
     if !support::gpu_available() {
         return;
     }
-    let s = Scratch::new(&format!("rates-{fps}-{}", size.x));
+    let s = Scratch::new(&format!(
+        "rates-{fps}-{}-{}-{guard}",
+        size.x,
+        design.unwrap_or("default")
+    ));
     std::fs::create_dir_all(s.0.join("config")).unwrap();
-    std::fs::write(s.0.join("config/settings.json"), br#"{"hint_seen": true}"#).unwrap();
+    let settings = match design {
+        Some(d) => format!(r#"{{"hint_seen": true, "theme": "{d}"}}"#),
+        None => r#"{"hint_seen": true}"#.to_string(),
+    };
+    std::fs::write(s.0.join("config/settings.json"), settings).unwrap();
     let mut opts = options(&s);
     opts.synthetic = Some(200_000);
     opts.hardware = false;
@@ -1414,16 +1431,19 @@ fn shown_within_the_rule_at(fps: f32, size: egui::Vec2) {
     // (the adaptive detail under a slow frame, as the wall clock of a
     // software renderer says - the same on a busy machine as on an idle one)
     opts.lod_frame_ms = Some(25.0);
-    opts.flash_guard = true;
+    opts.flash_guard = guard;
     opts.step = Some(1.0 / fps);
     let mut h = harness(opts, size);
     settle(&mut h);
+    if let Some(d) = design {
+        assert_eq!(h.state_mut().design(), d);
+    }
     let only = std::env::var("AFM_RATES_ONLY").ok();
     let seconds: f32 = std::env::var("AFM_RATES_SECONDS")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(3.0);
-    let scenarios: [(&str, Act, Act); 8] = [
+    let mut scenarios: Vec<(&str, Act, Act)> = vec![
         ("fly", high_over_the_city, fly),
         ("boost", high_over_the_city, boost),
         ("turn-q", over_the_roofs, turn_left),
@@ -1433,7 +1453,12 @@ fn shown_within_the_rule_at(fps: f32, size: egui::Vec2) {
         ("wheel-480", first_view, wheel_spun_hard),
         ("teleports", first_view, teleports),
     ];
+    if design.is_some() {
+        scenarios.push(("flythrough", with_hits, flights_to_hits));
+        scenarios.push(("switch", first_view, designs_switched));
+    }
     let mut bad = Vec::new();
+    let mut worst = 0;
     for (name, setup, act) in scenarios {
         if only
             .as_deref()
@@ -1457,7 +1482,13 @@ fn shown_within_the_rule_at(fps: f32, size: egui::Vec2) {
             let _ = h.render();
         }
         let mut m = M11::new(size.x as usize, size.y as usize, fps);
-        let frames = ((seconds + if name.starts_with("wheel") { 1.0 } else { 0.0 }) * fps) as usize;
+        let extra = match name {
+            n if n.starts_with("wheel") => 1.0,
+            // (two whole flights)
+            "flythrough" => 3.0,
+            _ => 0.0,
+        };
+        let frames = ((seconds + extra) * fps) as usize;
         let mut veiled = 0;
         for k in 0..frames {
             act(&mut h, k, fps);
@@ -1480,8 +1511,11 @@ fn shown_within_the_rule_at(fps: f32, size: egui::Vec2) {
             veiled += h.state_mut().guard_veiling() as usize;
         }
         let r = m.reading();
+        worst = worst.max(r.c.iter().copied().max().unwrap_or(0));
         eprintln!(
-            "RATES {name} {}x{} {fps} fps: veiled {veiled} of {frames}; as shown C {:?} P {:.2} F {:?} (worst at frame {}, field {:?}){}",
+            "RATES {}{} {name} {}x{} {fps} fps: veiled {veiled} of {frames}; as shown C {:?} P {:.2} F {:?} (worst at frame {}, field {:?}){}",
+            design.unwrap_or("matrix"),
+            if guard { "" } else { " (guard off)" },
             size.x,
             size.y,
             r.c,
@@ -1495,12 +1529,39 @@ fn shown_within_the_rule_at(fps: f32, size: egui::Vec2) {
             bad.push(format!("{name}: C {:?}", r.c));
         }
     }
+    eprintln!(
+        "RATES {}{} {}x{} {fps} fps: worst C {worst}",
+        design.unwrap_or("matrix"),
+        if guard { "" } else { " (guard off)" },
+        size.x,
+        size.y
+    );
     assert!(
         bad.is_empty(),
         "{}x{} at {fps} fps: {bad:?}",
         size.x,
         size.y
     );
+}
+
+/// Curved flights to the search's hits, one every 3 s (the design's
+/// fly-through, banked).
+fn flights_to_hits(h: &mut Harness<'static, App>, k: usize, fps: f32) {
+    if k.is_multiple_of((3.0 * fps) as usize) {
+        h.state_mut().next_hit(false);
+    }
+}
+
+/// The design switched every 0.15 s, round the three (as a held key would
+/// - each change waits for the last to be over).
+fn designs_switched(h: &mut Harness<'static, App>, k: usize, fps: f32) {
+    let every = ((0.15 * fps) as usize).max(1);
+    if k.is_multiple_of(every) {
+        let order = ["matrix", "datastream", "lightgrid"];
+        let app = h.state_mut();
+        let now = order.iter().position(|d| *d == app.design()).unwrap_or(0);
+        app.set_design(order[(now + 1) % 3]);
+    }
 }
 
 /// The demo's tour (offered at the first start), its first 30 s (or
@@ -1511,16 +1572,29 @@ fn the_tour_within_the_rule_at(fps: f32, size: egui::Vec2) {
 }
 
 fn tour_for(fps: f32, size: egui::Vec2, whole: Option<f32>) {
+    tour_in(fps, size, whole, None, true);
+}
+
+/// [`tour_for`] in a design, with the guard or without it.
+fn tour_in(fps: f32, size: egui::Vec2, whole: Option<f32>, design: Option<&str>, guard: bool) {
     if !support::gpu_available() {
         return;
     }
-    let s = Scratch::new(&format!("rates-tour-{fps}-{}", size.x));
+    let s = Scratch::new(&format!(
+        "rates-tour-{fps}-{}-{}-{guard}",
+        size.x,
+        design.unwrap_or("default")
+    ));
     std::fs::create_dir_all(s.0.join("config")).unwrap();
-    std::fs::write(s.0.join("config/settings.json"), br#"{"hint_seen": true}"#).unwrap();
+    let settings = match design {
+        Some(d) => format!(r#"{{"hint_seen": true, "theme": "{d}"}}"#),
+        None => r#"{"hint_seen": true}"#.to_string(),
+    };
+    std::fs::write(s.0.join("config/settings.json"), settings).unwrap();
     let mut opts = options(&s);
     opts.demo = true;
     opts.demo_scale = 0.3;
-    opts.flash_guard = true;
+    opts.flash_guard = guard;
     opts.fixed_lod = false;
     // (the adaptive detail under a slow frame, as the wall clock of a
     // software renderer says - the same on a busy machine as on an idle one)
@@ -1547,7 +1621,9 @@ fn tour_for(fps: f32, size: egui::Vec2, whole: Option<f32>) {
     }
     let r = m.reading();
     eprintln!(
-        "RATES tour {}x{} {fps} fps: veiled {veiled} of {frames}; as shown C {:?} P {:.2} F {:?}{}",
+        "RATES {}{} tour {}x{} {fps} fps: veiled {veiled} of {frames}; as shown C {:?} P {:.2} F {:?}{}",
+        design.unwrap_or("matrix"),
+        if guard { "" } else { " (guard off)" },
         size.x,
         size.y,
         r.c,
@@ -1625,4 +1701,75 @@ fn the_tour_at_60_hz_half_screen() {
 #[test]
 fn the_whole_tour_at_120_hz_smallest_window() {
     tour_for(120.0, SMALLEST, Some(56.0));
+}
+
+// The designs, each in every window at 60, 120 and 240 Hz without the
+// guard (they keep the rule by themselves), with it (the net: nothing
+// veiled in ordinary use), and their tour.
+
+macro_rules! design_rows {
+    ($($name:ident: $design:literal, $fps:literal, $size:ident, $guard:literal;)*) => {
+        $(
+            #[test]
+            fn $name() {
+                shown_within_the_rule_in($fps, $size, Some($design), $guard);
+            }
+        )*
+    };
+}
+
+design_rows! {
+    datastream_at_60_hz_default_window: "datastream", 60.0, DEFAULT_WINDOW, false;
+    datastream_at_60_hz_smallest_window: "datastream", 60.0, SMALLEST, false;
+    datastream_at_60_hz_half_screen: "datastream", 60.0, HALF_SCREEN, false;
+    datastream_at_120_hz_default_window: "datastream", 120.0, DEFAULT_WINDOW, false;
+    datastream_at_120_hz_smallest_window: "datastream", 120.0, SMALLEST, false;
+    datastream_at_120_hz_half_screen: "datastream", 120.0, HALF_SCREEN, false;
+    datastream_at_240_hz_default_window: "datastream", 240.0, DEFAULT_WINDOW, false;
+    datastream_at_240_hz_smallest_window: "datastream", 240.0, SMALLEST, false;
+    datastream_at_240_hz_half_screen: "datastream", 240.0, HALF_SCREEN, false;
+    lightgrid_at_60_hz_default_window: "lightgrid", 60.0, DEFAULT_WINDOW, false;
+    lightgrid_at_60_hz_smallest_window: "lightgrid", 60.0, SMALLEST, false;
+    lightgrid_at_60_hz_half_screen: "lightgrid", 60.0, HALF_SCREEN, false;
+    lightgrid_at_120_hz_default_window: "lightgrid", 120.0, DEFAULT_WINDOW, false;
+    lightgrid_at_120_hz_smallest_window: "lightgrid", 120.0, SMALLEST, false;
+    lightgrid_at_120_hz_half_screen: "lightgrid", 120.0, HALF_SCREEN, false;
+    lightgrid_at_240_hz_default_window: "lightgrid", 240.0, DEFAULT_WINDOW, false;
+    lightgrid_at_240_hz_smallest_window: "lightgrid", 240.0, SMALLEST, false;
+    lightgrid_at_240_hz_half_screen: "lightgrid", 240.0, HALF_SCREEN, false;
+    datastream_guarded_at_60_hz_default_window: "datastream", 60.0, DEFAULT_WINDOW, true;
+    datastream_guarded_at_60_hz_smallest_window: "datastream", 60.0, SMALLEST, true;
+    datastream_guarded_at_60_hz_half_screen: "datastream", 60.0, HALF_SCREEN, true;
+    datastream_guarded_at_120_hz_default_window: "datastream", 120.0, DEFAULT_WINDOW, true;
+    datastream_guarded_at_120_hz_smallest_window: "datastream", 120.0, SMALLEST, true;
+    datastream_guarded_at_120_hz_half_screen: "datastream", 120.0, HALF_SCREEN, true;
+    datastream_guarded_at_240_hz_default_window: "datastream", 240.0, DEFAULT_WINDOW, true;
+    datastream_guarded_at_240_hz_smallest_window: "datastream", 240.0, SMALLEST, true;
+    datastream_guarded_at_240_hz_half_screen: "datastream", 240.0, HALF_SCREEN, true;
+    lightgrid_guarded_at_60_hz_default_window: "lightgrid", 60.0, DEFAULT_WINDOW, true;
+    lightgrid_guarded_at_60_hz_smallest_window: "lightgrid", 60.0, SMALLEST, true;
+    lightgrid_guarded_at_60_hz_half_screen: "lightgrid", 60.0, HALF_SCREEN, true;
+    lightgrid_guarded_at_120_hz_default_window: "lightgrid", 120.0, DEFAULT_WINDOW, true;
+    lightgrid_guarded_at_120_hz_smallest_window: "lightgrid", 120.0, SMALLEST, true;
+    lightgrid_guarded_at_120_hz_half_screen: "lightgrid", 120.0, HALF_SCREEN, true;
+    lightgrid_guarded_at_240_hz_default_window: "lightgrid", 240.0, DEFAULT_WINDOW, true;
+    lightgrid_guarded_at_240_hz_smallest_window: "lightgrid", 240.0, SMALLEST, true;
+    lightgrid_guarded_at_240_hz_half_screen: "lightgrid", 240.0, HALF_SCREEN, true;
+}
+
+#[test]
+fn the_tour_in_datastream_at_60_hz_smallest_window() {
+    tour_in(60.0, SMALLEST, None, Some("datastream"), false);
+}
+#[test]
+fn the_tour_in_datastream_at_240_hz_smallest_window() {
+    tour_in(240.0, SMALLEST, None, Some("datastream"), false);
+}
+#[test]
+fn the_tour_in_lightgrid_at_60_hz_smallest_window() {
+    tour_in(60.0, SMALLEST, None, Some("lightgrid"), false);
+}
+#[test]
+fn the_tour_in_lightgrid_at_240_hz_smallest_window() {
+    tour_in(240.0, SMALLEST, None, Some("lightgrid"), false);
 }

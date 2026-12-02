@@ -192,6 +192,106 @@ fn a_city_of_200000_files() {
     }
 }
 
+/// A city of `files` files in a design (its key), the first start's hint
+/// seen.
+fn synthetic_in(name: &str, files: usize, design: &str) -> (Scratch, Harness<'static, App>) {
+    let s = Scratch::new(name);
+    std::fs::create_dir_all(s.0.join("config")).unwrap();
+    std::fs::write(
+        s.0.join("config/settings.json"),
+        format!(r#"{{"hint_seen": true, "theme": "{design}"}}"#),
+    )
+    .unwrap();
+    let mut opts = options(&s);
+    opts.synthetic = Some(files);
+    let mut h = harness(opts, SIZE);
+    settle(&mut h);
+    assert_eq!(h.state_mut().design(), design);
+    (s, h)
+}
+
+#[test]
+fn the_designs_datastream_and_lightgrid() {
+    if !support::gpu_available() {
+        return;
+    }
+    // Datastream: towers of glowing text in deep blue space - blue leads,
+    // dark, lit text and edges; Lightgrid: dark blocks traced by light on
+    // a glossy grid - dark, cyan lines, some orange and white
+    for design in ["datastream", "lightgrid"] {
+        let (_s, mut h) = synthetic_in(&format!("design-{design}"), 200_000, design);
+        let (c, side) = the_city(h.state_mut());
+        h.state_mut().camera.set_mode(Mode::Fly);
+        for (shot_name, eye, dir) in [
+            (
+                format!("design-{design}"),
+                c + vec3(side * 0.05, 140.0, side * 0.45),
+                vec3(-0.2, -0.22, -1.0),
+            ),
+            (
+                format!("design-{design}-street"),
+                c + vec3(side * 0.32, 40.0, side * 0.36),
+                vec3(-0.7, -0.12, -0.7),
+            ),
+        ] {
+            h.state_mut().look_from(eye, eye + dir);
+            frames(&mut h, 3);
+            let img = shot(&mut h, &shot_name);
+            let l = look(&img, (0.05, 0.1, 0.95, 0.9));
+            let (cyan, warm) = hues(&img);
+            eprintln!("{shot_name}: {l:?}, cyan {cyan}, warm {warm}");
+            assert!(l.mean.iter().all(|m| *m < 110.0), "{shot_name}: dark {l:?}");
+            assert!(l.bright > 0.0005, "{shot_name}: lit lines {l:?}");
+            if design == "datastream" {
+                assert!(
+                    l.mean[2] > l.mean[0] && l.mean[2] > l.mean[1],
+                    "{shot_name}: blue leads {l:?}"
+                );
+            } else {
+                assert!(cyan > 0.002, "{shot_name}: cyan light lines {cyan}");
+                assert!(warm > 0.0002, "{shot_name}: orange accents {warm}");
+                assert!(l.green < 0.05, "{shot_name}: not Matrix green {l:?}");
+            }
+        }
+        // switched live: both designs drawn and mixed (their pipelines made
+        // for the change - every backend compiles the three designs' code
+        // here, OpenGL's too with WGPU_BACKEND=gl), then the next alone
+        let next = if design == "datastream" {
+            "lightgrid"
+        } else {
+            "matrix"
+        };
+        h.state_mut().set_design(next);
+        frames(&mut h, 12);
+        let k = h.state_mut().design_blend();
+        assert!(k > 0.0 && k < 1.0, "mixed: {k}");
+        let mid = shot(&mut h, &format!("design-{design}-to-{next}"));
+        let l = look(&mid, (0.05, 0.1, 0.95, 0.9));
+        assert!(l.mean.iter().all(|m| *m < 110.0), "mixed: dark {l:?}");
+        frames(&mut h, 40);
+        assert_eq!(h.state_mut().design_blend(), 1.0);
+        assert_eq!(h.state_mut().design(), next);
+        let _ = shot(&mut h, &format!("design-{design}-then-{next}"));
+    }
+}
+
+/// Shares of the picture clearly cyan (blue and green high, red low) and
+/// warm (orange: red over green over blue, bright).
+fn hues(img: &image::RgbaImage) -> (f32, f32) {
+    let (mut cyan, mut warm, mut n) = (0u32, 0u32, 0u32);
+    for p in img.pixels() {
+        let (r, g, b) = (p[0] as f32, p[1] as f32, p[2] as f32);
+        if g > 120.0 && b > 120.0 && r < g * 0.75 {
+            cyan += 1;
+        }
+        if r > 150.0 && r > g * 1.25 && g > b * 1.3 {
+            warm += 1;
+        }
+        n += 1;
+    }
+    (cyan as f32 / n as f32, warm as f32 / n as f32)
+}
+
 #[test]
 fn search_hits_stand_as_pillars_and_the_camera_flies_there() {
     if !support::gpu_available() {
