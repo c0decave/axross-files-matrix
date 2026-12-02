@@ -369,7 +369,9 @@ pub fn view_motion_rising(
     if cut || dt <= 0.0 {
         return before;
     }
-    let turn = crate::camera::wrap_angle(cam.yaw - yaw).abs() + (cam.pitch - pitch).abs();
+    // (and the bank's change: a curved flight's roll turns the picture too)
+    let turn =
+        crate::camera::wrap_angle(cam.yaw - yaw).abs() + (cam.pitch - pitch).abs() + cam.roll_turn;
     let travel = (cam.pos - pos).length() / clearance.min(cam.pos.y).max(3.0);
     if travel > 2.0 {
         // (a jump - a teleport - is no motion either)
@@ -410,7 +412,9 @@ pub fn view_flow(
     if cut || dt <= 0.0 {
         return before;
     }
-    let turn = crate::camera::wrap_angle(cam.yaw - yaw).abs() + (cam.pitch - pitch).abs();
+    // (and the bank's change: a curved flight's roll turns the picture too)
+    let turn =
+        crate::camera::wrap_angle(cam.yaw - yaw).abs() + (cam.pitch - pitch).abs() + cam.roll_turn;
     let moved = cam.pos - pos;
     // (faster than 2 km/s, or a turn of more than a radian in a frame: a
     // jump, not a flight)
@@ -506,6 +510,10 @@ fn demo_options(opts: &mut StartOptions) {
 pub fn demo_settings(user: &Settings) -> Settings {
     Settings {
         reduce_motion: user.reduce_motion,
+        // (the design and the low detail too: how it looks, nothing of
+        // the machine's)
+        theme: user.theme.clone(),
+        low_detail: user.low_detail,
         hint_seen: user.hint_seen,
         demo_offered: true,
         update_mode: "off".into(),
@@ -960,6 +968,17 @@ pub struct App {
     settings_path: PathBuf,
     pub opts: StartOptions,
     theme: &'static Theme,
+    /// A change of design under way: the design it changes from, how far
+    /// it is (0..1; 1: none) and when it was last moved on (the window's
+    /// clock) - both drawn and mixed over [`DESIGN_SECONDS`], moved on by
+    /// a thirtieth of a second a frame at most: a frame that took long (a
+    /// design's pipelines made for the first time) holds the mix where it
+    /// was, never jumps it.
+    design_from: &'static Theme,
+    design_k: f32,
+    design_clock: f32,
+    /// The design egui's look was last set for.
+    visuals_key: &'static str,
     pub islands: Vec<Island>,
     next_id: u64,
     walk_tx: Sender<Msg>,
@@ -1296,6 +1315,10 @@ impl App {
             settings,
             settings_path,
             theme,
+            design_from: theme,
+            design_k: 1.0,
+            design_clock: 0.0,
+            visuals_key: theme.key,
             islands: Vec::new(),
             next_id: 1,
             walk_tx,
@@ -3077,6 +3100,7 @@ impl App {
             match c {
                 LookChange::Size(m) => self.set_size_mode(m),
                 LookChange::Color(m) => self.set_color_mode(m),
+                LookChange::Design(k) => self.set_design(k),
             }
         }
         // a view that waited for its turn (one every half second)
@@ -4048,6 +4072,92 @@ impl App {
         });
     }
 
+    /// How far a change of design is (1: done, or none under way).
+    pub fn design_blend(&self) -> f32 {
+        crate::math::smoothstep(self.design_k.clamp(0.0, 1.0))
+    }
+
+    /// The change of design moved on to now (once a frame).
+    fn step_design(&mut self) {
+        if self.design_k >= 1.0 {
+            return;
+        }
+        let now = self.time();
+        let dt = (now - self.design_clock).clamp(0.0, 1.0 / 30.0);
+        self.design_clock = now;
+        self.design_k = (self.design_k + dt / DESIGN_SECONDS).min(1.0);
+    }
+
+    /// The design shown (its key).
+    pub fn design(&self) -> &'static str {
+        self.theme.key
+    }
+
+    /// The camera's flights as the design has them (the classic flight,
+    /// without its curve and bank, with reduced motion).
+    pub fn flight_style(&self) -> crate::theme::FlightStyle {
+        if self.settings.reduce_motion {
+            crate::theme::FlightStyle::CLASSIC
+        } else {
+            self.theme.flight
+        }
+    }
+
+    /// Another design (Settings): the old and the new drawn and mixed over
+    /// [`DESIGN_SECONDS`] - the sky, the floors, the buildings' faces and
+    /// their colours, egui's colours cross-faded - never a cut of the
+    /// whole picture. One at a time, and on the looks' clock (at most two
+    /// changes of look a second): one asked for while another runs waits
+    /// for its end.
+    pub fn set_design(&mut self, key: &str) {
+        let to = theme::find(key);
+        if to.key == self.theme.key {
+            if self.look_pending == Some(LookChange::Design(to.key)) {
+                self.look_pending = None;
+            }
+            return;
+        }
+        if self.design_blend() < 1.0 {
+            self.look_pending = Some(LookChange::Design(to.key));
+            return;
+        }
+        if !self.look_turn(LookChange::Design(to.key)) {
+            return;
+        }
+        let now = self.time();
+        self.design_from = self.theme;
+        self.design_k = 0.0;
+        self.design_clock = now;
+        self.theme = to;
+        self.settings.theme = to.key.into();
+        let _ = self.save_settings();
+        // (egui's colours: the window's drawing cross-faded into them)
+        self.cross_fade();
+        let color = self.color_mode();
+        for isl in &mut self.islands {
+            let id = isl.id;
+            let Some(c) = isl.city.as_mut() else { continue };
+            if isl.hw.is_some() {
+                c.rebuild_morphing(to, now);
+            } else {
+                // (the instances carry the design's colours: made again
+                // where they stand, morphing into them)
+                isl.morph_next = true;
+                self.layout.place(world::PlaceJob {
+                    id,
+                    layout: c.layout.clone(),
+                    ring: c.ring,
+                    offset: c.offset,
+                    theme: to,
+                    color,
+                });
+            }
+        }
+        self.beams_dirty = true;
+        self.world_version += 1;
+        self.toast(format!("Design: {} - {}", to.name, to.words));
+    }
+
     /// The city laid out at the city scale it was asked with (a bigger
     /// file or island came: the scale moved - laid out again).
     fn keep_city_scale(&mut self) {
@@ -4245,6 +4355,7 @@ impl App {
         self.camera.pos = pos;
         self.camera.yaw = yaw;
         self.camera.pitch = pitch;
+        self.camera.roll = 0.0;
         self.camera.target = target;
         self.camera.distance = (pos - target).length();
         // (the view set at once, as a teleport sets it: a cut - no motion,
@@ -4635,6 +4746,20 @@ impl App {
         }
         let inv = invert(&vp);
         let t = self.theme;
+        // (a change of design under way: its colours mixed from the old)
+        let (was, k) = (self.design_from, self.design_blend());
+        let mix3 = |a: [f32; 3], b: [f32; 3]| {
+            if k >= 1.0 {
+                b
+            } else {
+                [
+                    a[0] + (b[0] - a[0]) * k,
+                    a[1] + (b[1] - a[1]) * k,
+                    a[2] + (b[2] - a[2]) * k,
+                ]
+            }
+        };
+        let mix1 = |a: f32, b: f32| if k >= 1.0 { b } else { a + (b - a) * k };
         let warp = self.camera.warp_amount();
         let bx = |b: Option<Aabb>| match b {
             Some(b) => (
@@ -4658,28 +4783,34 @@ impl App {
             ],
             // (the fog thins with the world's size: a city of millions is
             // seen whole from afar, never lost in it)
-            fog: [t.fog[0], t.fog[1], t.fog[2], self.fog_density()],
-            sky_top: [
-                t.sky_top[0],
-                t.sky_top[1],
-                t.sky_top[2],
-                if s.rain { t.rain_amount } else { 0.0 },
-            ],
-            sky_horizon: [
-                t.sky_horizon[0],
-                t.sky_horizon[1],
-                t.sky_horizon[2],
-                if s.scanlines { t.scanlines } else { 0.0 },
-            ],
-            rain: [
-                t.rain[0],
-                t.rain[1],
-                t.rain[2],
-                if s.bloom { t.bloom } else { 0.0 },
-            ],
-            edge: [t.edge[0], t.edge[1], t.edge[2], 1.0],
-            grid: [t.grid[0], t.grid[1], t.grid[2], motion],
-            highlight: [t.highlight[0], t.highlight[1], t.highlight[2], warp],
+            fog: v4(mix3(was.fog, t.fog), self.fog_density()),
+            sky_top: v4(
+                mix3(was.sky_top, t.sky_top),
+                if s.rain {
+                    mix1(was.rain_amount, t.rain_amount)
+                } else {
+                    0.0
+                },
+            ),
+            sky_horizon: v4(
+                mix3(was.sky_horizon, t.sky_horizon),
+                if s.scanlines {
+                    mix1(was.scanlines, t.scanlines)
+                } else {
+                    0.0
+                },
+            ),
+            rain: v4(
+                mix3(was.rain, t.rain),
+                if s.bloom {
+                    mix1(was.bloom, t.bloom)
+                } else {
+                    0.0
+                },
+            ),
+            edge: v4(mix3(was.edge, t.edge), 1.0),
+            grid: v4(mix3(was.grid, t.grid), motion),
+            highlight: v4(mix3(was.highlight, t.highlight), warp),
             hover_min: hmin,
             hover_max: hmax,
             sel_min: smin,
@@ -4712,6 +4843,12 @@ impl App {
             overlay: [0.0; 4],
             frame: [0.0; 4],
             fade: [0.0; 4],
+            design: [
+                was.style as u32 as f32,
+                t.style as u32 as f32,
+                k,
+                if s.low_detail { 1.0 } else { 0.0 },
+            ],
         };
         (frustum, g)
     }
@@ -5683,6 +5820,7 @@ impl App {
             let solid = |p: Vec3| city::solid(&cities, p);
             let mut cam = self.camera.clone();
             cam.vivid = self.vivid();
+            cam.style = self.flight_style();
             let before = cam.pos;
             cam.update(dt, &input, &solid);
             // (the keys always do something - or say why not)
@@ -5750,7 +5888,8 @@ impl App {
         let turning = self.last_cam.map_or(0.0, |(_, yaw, pitch)| {
             if dt > 0.0 && !self.cut {
                 let turn = crate::camera::wrap_angle(self.camera.yaw - yaw).abs()
-                    + (self.camera.pitch - pitch).abs();
+                    + (self.camera.pitch - pitch).abs()
+                    + self.camera.roll_turn;
                 // (more than a third of a radian in a frame - ten a second
                 // at 30 frames: a jump - a teleport, the view set - not a
                 // turn)
@@ -6566,7 +6705,11 @@ impl App {
                     at - vec2(0.0, galley.size().y * 0.5 + 4.0),
                     galley.size() + vec2(8.0, 4.0),
                 );
-                painter.rect_filled(r, 2.0, Color32::from_rgba_unmultiplied(0, 20, 8, 210));
+                painter.rect_filled(
+                    r,
+                    2.0,
+                    Color32::from_rgba_unmultiplied(t.plate[0], t.plate[1], t.plate[2], 210),
+                );
                 painter.rect_stroke(r, 2.0, (1.0, t.accent), egui::StrokeKind::Outside);
                 painter.galley(r.min + vec2(4.0, 2.0), galley, t.strong);
                 taken.push(r);
@@ -6640,7 +6783,11 @@ impl App {
                 if taken.iter().any(|o| o.expand(10.0).intersects(r)) {
                     continue;
                 }
-                painter.rect_filled(r, 2.0, Color32::from_rgba_unmultiplied(0, 20, 8, 200));
+                painter.rect_filled(
+                    r,
+                    2.0,
+                    Color32::from_rgba_unmultiplied(t.plate[0], t.plate[1], t.plate[2], 200),
+                );
                 painter.rect_stroke(r, 2.0, (1.0, t.border), egui::StrokeKind::Outside);
                 painter.galley(r.min + vec2(4.0, 2.0), galley, t.strong);
                 taken.push(r);
@@ -6802,7 +6949,12 @@ impl App {
                 painter.rect_filled(
                     r.expand(3.0),
                     2.0,
-                    Color32::from_rgba_unmultiplied(0, 12, 4, 190),
+                    Color32::from_rgba_unmultiplied(
+                        self.theme.title_plate[0],
+                        self.theme.title_plate[1],
+                        self.theme.title_plate[2],
+                        190,
+                    ),
                 );
                 painter.rect_stroke(
                     r.expand(3.0),
@@ -8668,20 +8820,26 @@ impl App {
                 ui.separator();
                 ui.label(RichText::new("Look").strong());
                 ui.horizontal(|ui| {
-                    ui.label("Theme:");
+                    ui.label("Design:");
                     egui::ComboBox::from_id_salt("theme")
                         .selected_text(theme::find(&s.theme).name)
                         .show_ui(ui, |ui| {
                             for th in &theme::THEMES {
-                                ui.selectable_value(&mut s.theme, th.key.to_string(), th.name);
+                                ui.selectable_value(&mut s.theme, th.key.to_string(), th.name)
+                                    .on_hover_text(th.words);
                             }
                         });
                 });
+                ui.label(RichText::new(theme::find(&s.theme).words).color(t.muted));
                 ui.checkbox(&mut s.labels, "Labels");
-                ui.checkbox(&mut s.rain, "Digital rain");
+                ui.checkbox(&mut s.rain, "Sky in motion (the digital rain, the data streams)");
                 ui.checkbox(&mut s.bloom, "Bloom");
                 ui.checkbox(&mut s.scanlines, "Scanlines");
                 ui.checkbox(&mut s.msaa, "Smooth edges (four samples a pixel)");
+                ui.checkbox(
+                    &mut s.low_detail,
+                    "Low detail (weaker GPUs: the designs' text, streams and sheen as their mean light)",
+                );
                 ui.add(
                     egui::Slider::new(&mut s.idle_fps, 0..=30)
                         .text("frames a second while nothing moves (the rain; 0: none)"),
@@ -8771,6 +8929,12 @@ impl App {
         {
             self.relayout_all(true);
         }
+        if self.settings.theme != before.theme {
+            // (set_design changes it in its turn: from the old one)
+            let key = theme::find(&self.settings.theme).key;
+            self.settings.theme = before.theme.clone();
+            self.set_design(key);
+        }
         if self.settings.color_mode != before.color_mode {
             // (set_color_mode asks for the new colours: from the old mode)
             let m = self.color_mode();
@@ -8800,30 +8964,6 @@ impl App {
             }
             self.camera.sensitivity = self.settings.mouse_sensitivity;
             self.camera.invert_y = self.settings.invert_y;
-            let theme = theme::find(&self.settings.theme);
-            let color = self.color_mode();
-            if !std::ptr::eq(theme, self.theme) {
-                self.theme = theme;
-                // (the instances carry the theme's colours: made again,
-                // where they stand)
-                for isl in &mut self.islands {
-                    let id = isl.id;
-                    let Some(c) = isl.city.as_mut() else { continue };
-                    if isl.hw.is_some() {
-                        c.rebuild(theme);
-                    } else {
-                        self.layout.place(world::PlaceJob {
-                            id,
-                            layout: c.layout.clone(),
-                            ring: c.ring,
-                            offset: c.offset,
-                            theme,
-                            color,
-                        });
-                    }
-                }
-                self.beams_dirty = true;
-            }
             self.world_version += 1;
             let _ = self.save_settings();
         }
@@ -9039,12 +9179,22 @@ struct LodDebug {
     last: String,
 }
 
+fn v4(c: [f32; 3], w: f32) -> [f32; 4] {
+    [c[0], c[1], c[2], w]
+}
+
 /// A change of look (the B and P keys, the legend, Settings).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LookChange {
     Size(crate::layout::SizeMode),
     Color(city::ColorMode),
+    /// Another design (its key).
+    Design(&'static str),
 }
+
+/// How long a change of design takes: the old and the new drawn and
+/// mixed, the buildings' colours morphing as a change of colours does.
+pub const DESIGN_SECONDS: f32 = city::MORPH_SECONDS;
 
 /// The least time between two changes of look (seconds).
 pub const LOOK_GAP: f32 = 0.5;
@@ -9425,6 +9575,16 @@ impl App {
         self.show_waiting_preview();
         // (a window asked open or closed before its turn)
         self.windows_in_turn(&ctx);
+        // (another design: egui's colours with it - the window's drawing
+        // cross-fades into them - and frames while its change runs)
+        if self.visuals_key != self.theme.key {
+            self.visuals_key = self.theme.key;
+            ctx.set_visuals(theme::visuals(self.theme));
+        }
+        self.step_design();
+        if self.design_blend() < 1.0 {
+            ctx.request_repaint();
+        }
         self.say_unsaved();
         let t_pump = t0.elapsed();
         self.step_search(Duration::from_millis(3));

@@ -27,6 +27,7 @@ struct Globals {
     overlay: vec4<f32>,     // (the post passes': egui's drawing over the city)
     frame: vec4<f32>,       // (the post passes': the city's place in the frame)
     fade: vec4<f32>,        // (the post passes': a cross-fade begun during one)
+    design: vec4<f32>,      // x: the design changed from, y: the design shown, z: how far the change is, w: low detail (1)
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -82,8 +83,8 @@ fn rain_column(col: f32, row: f32, x: f32, y: f32, t: f32) -> f32 {
         return 0.0;
     }
     let tick = floor(t * (0.4 + hash11(col + row) * 0.6) * g.grid.w + hash11(row * 3.0 + col));
-    let gl = glyph(vec2<f32>(x * 1.3 - 0.15, y * 1.12 - 0.06), hash21(vec2<f32>(col, row + tick * 31.0)) * 977.0);
-    return gl * best;
+    let glyph_on = glyph(vec2<f32>(x * 1.3 - 0.15, y * 1.12 - 0.06), hash21(vec2<f32>(col, row + tick * 31.0)) * 977.0);
+    return glyph_on * best;
 }
 
 // The rain at angles (around 0..1, up in radians).
@@ -121,7 +122,106 @@ fn horizon() -> vec3<f32> {
     return g.sky_horizon.rgb * 1.6;
 }
 
+// ---------------------------------------------------------------- designs
+// (the one shown, the one it changes from; while a change runs - design.z
+// under 1 - both are drawn and mixed: a design switched never cuts the
+// picture)
+
+// The designs a pipeline draws (pipeline-overridable: a design drawn
+// alone is compiled with its own code alone - no other design's branches
+// run, on a GPU or a software renderer - and a change of design with
+// both; the renderer makes each set when first needed).
+override DESIGN_FROM: u32 = 0u;
+override DESIGN_TO: u32 = 0u;
+
+fn design_to() -> u32 {
+    return DESIGN_TO;
+}
+
+fn design_from() -> u32 {
+    return DESIGN_FROM;
+}
+
+// How far the change from design_from to design_to is (1: the new alone).
+fn design_mix() -> f32 {
+    if (DESIGN_TO == DESIGN_FROM) {
+        return 1.0;
+    }
+    return clamp(g.design.z, 0.0, 1.0);
+}
+
+fn low_detail() -> bool {
+    return g.design.w > 0.5;
+}
+
 fn sky(dir: vec3<f32>) -> vec3<f32> {
+    let k = design_mix();
+    let b = sky_of(dir, design_to());
+    if (k >= 0.999) {
+        return b;
+    }
+    return mix(sky_of(dir, design_from()), b, k);
+}
+
+fn sky_of(dir: vec3<f32>, design: u32) -> vec3<f32> {
+    switch design {
+        case 1u: { return sky_datastream(dir); }
+        case 2u: { return sky_lightgrid(dir); }
+        default: { return sky_matrix(dir); }
+    }
+}
+
+// Datastream: deep blue-black space, a blue glow low on the horizon, and
+// faint vertical streams of light all round - thin lines with soft pulses
+// rising up them, slowly (a pulse passes a point every half minute or
+// so); calmed as the view turns, gone with reduced motion's still sky
+// (they stand), with the low detail and without the rain's setting.
+fn sky_datastream(dir: vec3<f32>) -> vec3<f32> {
+    let up = clamp(dir.y, 0.0, 1.0);
+    var c = mix(horizon(), g.sky_top.rgb, pow(clamp(up * 2.5, 0.0, 1.0), 0.6));
+    c += g.grid.rgb * (0.010 * exp(-up * 10.0) + 0.003 * exp(-up * 2.5));
+    if (g.sky_top.w > 0.0 && dir.y > -0.02 && !low_detail()) {
+        let around = atan2(dir.x, -dir.z) / 6.2831853 + 0.5;
+        let elev = asin(clamp(dir.y, -1.0, 1.0));
+        let cols = 140.0;
+        let col = floor(around * cols);
+        let x = fract(around * cols);
+        // (a line about a pixel and a half wide, whatever the distance;
+        // the seam behind the view keeps its width)
+        let w = min(fwidth(around * cols), 0.3);
+        let line = 1.0 - smoothstep(0.03, 0.03 + 1.5 * w, abs(x - 0.5));
+        let present = step(hash11(col * 1.7 + 3.1), 0.45);
+        var pulse = 0.0;
+        for (var k = 0; k < 2; k++) {
+            let kk = f32(k);
+            let speed = 0.012 + hash11(col * 2.3 + kk * 5.7) * 0.025;
+            let head = fract(g.eye.w * speed * g.grid.w + hash11(col + kk * 9.1)) * 1.8 - 0.2;
+            let d = (elev - head) / 0.14;
+            pulse = max(pulse, exp(-d * d));
+        }
+        let fade = smoothstep(-0.02, 0.1, dir.y) * (1.0 - smoothstep(0.8, 1.4, elev));
+        // (the lines a column apart sweep past in a turn: their mean then)
+        let spacing = 6.2831853 / cols * g.viewport.y / max(g.lens.x, 1e-3);
+        let spin = flips(g.flow.w * g.viewport.y / max(g.lens.x, 1e-3), spacing);
+        let mean = 0.03 + 1.5 * w;
+        let shown = mix(line, mean, spin);
+        c += g.rain.rgb * present * shown * (0.03 + 0.09 * pulse) * fade * g.sky_top.w;
+    }
+    return c;
+}
+
+// Lightgrid: black overhead, a deep teal haze low on the horizon and a
+// thin still line of light along it.
+fn sky_lightgrid(dir: vec3<f32>) -> vec3<f32> {
+    let up = clamp(dir.y, 0.0, 1.0);
+    var c = mix(horizon(), g.sky_top.rgb, pow(clamp(up * 3.0, 0.0, 1.0), 0.5));
+    c += g.grid.rgb * (0.016 * exp(-up * 28.0) + 0.004 * exp(-up * 4.0));
+    let w = max(fwidth(dir.y), 1e-5);
+    c += g.edge.rgb * 0.05 * (1.0 - smoothstep(0.0, 2.0 * w, abs(dir.y - 0.0015)));
+    return c;
+}
+
+fn sky_matrix(dir: vec3<f32>) -> vec3<f32> {
     let up = clamp(dir.y, 0.0, 1.0);
     var c = mix(horizon(), g.sky_top.rgb, pow(clamp(up * 3.0, 0.0, 1.0), 0.55));
     // a faint green glow along the horizon (the city's light in the haze)
@@ -164,15 +264,73 @@ fn fs_sea(in: FullOut) -> SeaOut {
     }
     let t = (SEA - g.eye.y) / dir.y;
     let p = g.eye.xyz + dir * t;
+    let k = design_mix();
+    var c = sea_of(dir, p, t, design_to());
+    if (k < 0.999) {
+        c = mix(sea_of(dir, p, t, design_from()), c, k);
+    }
+    o.color = vec4<f32>(c, 1.0);
+    let clip = g.view_proj * vec4<f32>(p, 1.0);
+    o.depth = clip.z / clip.w;
+    return o;
+}
+
+fn sea_of(dir: vec3<f32>, p: vec3<f32>, t: f32, design: u32) -> vec3<f32> {
+    switch design {
+        case 1u: { return sea_datastream(dir, p, t); }
+        case 2u: { return sea_lightgrid(dir, p, t); }
+        default: { return sea_matrix(dir, p, t); }
+    }
+}
+
+// A grid of lines `cell` metres apart at `p` on the sea (0..1: on a line),
+// faded where finer than a pixel and, streaming past faster than the
+// rule allows (a low flight over it), given way to its mean light.
+fn sea_lines(p: vec3<f32>, cell: f32) -> f32 {
+    let q = p.xz / cell;
+    let w = fwidth(q);
+    let grid_d = abs(fract(q - 0.5) - 0.5) / max(w, vec2<f32>(1e-4));
+    let line = 1.0 - smoothstep(0.0, 1.5, min(grid_d.x, grid_d.y));
+    let fine = 1.0 - smoothstep(0.2, 0.5, max(w.x, w.y));
+    let spacing = 1.0 / max(max(w.x, w.y), 1e-4);
+    let mean = min(3.0 * max(w.x, w.y), 1.0);
+    return mix(line, mean, flips(px_speed(p), spacing)) * fine;
+}
+
+// Datastream: deep space below - the faint blue lines every 100 m, the
+// horizon's glow far off.
+fn sea_datastream(dir: vec3<f32>, p: vec3<f32>, t: f32) -> vec3<f32> {
+    let fade = exp(-t * 0.0012);
+    var c = g.fog.rgb * 0.4 + g.grid.rgb * (sea_lines(p, 100.0) * 0.06 + sea_lines(p, 20.0) * 0.015) * fade;
+    let fog = 1.0 - exp(-t * g.fog.w * 1.6);
+    return mix(c, horizon() + g.grid.rgb * 0.012, fog);
+}
+
+// Lightgrid: a dark glossy floor - the horizon's haze mirrored in it as
+// the eye looks along it, an emissive grid every 20 m, brighter every
+// 100 m.
+fn sea_lightgrid(dir: vec3<f32>, p: vec3<f32>, t: f32) -> vec3<f32> {
+    let fade = exp(-t * 0.0009);
+    var c = vec3<f32>(0.0012, 0.0018, 0.0026);
+    if (!low_detail()) {
+        let fres = pow(1.0 - clamp(-dir.y, 0.0, 1.0), 5.0);
+        c += (horizon() * 1.5 + g.grid.rgb * 0.01) * fres;
+    }
+    c += g.grid.rgb * (sea_lines(p, 20.0) * 0.10 + sea_lines(p, 100.0) * 0.22) * fade;
+    let fog = 1.0 - exp(-t * g.fog.w * 1.6);
+    return mix(c, horizon() + g.grid.rgb * 0.016, fog);
+}
+
+fn sea_matrix(dir: vec3<f32>, p: vec3<f32>, t: f32) -> vec3<f32> {
     // the grid: every 20 m, brighter every 100 m, fading off
     let q = p.xz / 20.0;
     let w = fwidth(q);
-    let gl = abs(fract(q - 0.5) - 0.5) / max(w, vec2<f32>(1e-4));
-    let line = 1.0 - smoothstep(0.0, 1.5, min(gl.x, gl.y));
+    let grid_d = abs(fract(q - 0.5) - 0.5) / max(w, vec2<f32>(1e-4));
+    let line = 1.0 - smoothstep(0.0, 1.5, min(grid_d.x, grid_d.y));
     let q2 = p.xz / 100.0;
     let w2 = fwidth(q2);
-    let gl2 = abs(fract(q2 - 0.5) - 0.5) / max(w2, vec2<f32>(1e-4));
-    let line2 = 1.0 - smoothstep(0.0, 1.5, min(gl2.x, gl2.y));
+    let grid_d2 = abs(fract(q2 - 0.5) - 0.5) / max(w2, vec2<f32>(1e-4));
+    let line2 = 1.0 - smoothstep(0.0, 1.5, min(grid_d2.x, grid_d2.y));
     let fade = exp(-t * 0.0012);
     // the lines fade where they are finer than a pixel (no moire, no
     // scribbles at a grazing angle): by the larger of the two derivatives
@@ -190,10 +348,7 @@ fn fs_sea(in: FullOut) -> SeaOut {
         let r = rain_at(around, elev, g.eye.w);
         c += g.rain.rgb * r * 0.07 * smoothstep(0.15, 0.7, fog) * g.sky_top.w;
     }
-    o.color = vec4<f32>(c, 1.0);
-    let clip = g.view_proj * vec4<f32>(p, 1.0);
-    o.depth = clip.z / clip.w;
-    return o;
+    return c;
 }
 
 // ---------------------------------------------------------------- boxes
@@ -454,6 +609,34 @@ fn speckle(a: f32, b: f32, seed: f32, density: f32) -> f32 {
     return mix(h0, h1, f);
 }
 
+// What every design needs of a face (fs_box's first part).
+struct Face {
+    shape: u32,
+    unread: bool,
+    denied: bool,
+    hardware: bool,
+    glow: f32,
+    base: vec3<f32>,
+    n: vec3<f32>,
+    t: f32,
+    across_face: f32,
+    mv0: f32,
+    mv: f32,
+    ps: f32,
+    lit: f32,
+    is_top: bool,
+};
+
+// What a design makes of a face before its outline: its colour, the
+// outline's strength and colour, and its shape (x, y: from lit to gone,
+// in pixels from the edge; z: the halo's strength).
+struct Lit {
+    c: vec3<f32>,
+    gain: f32,
+    edge_color: vec3<f32>,
+    crisp: vec3<f32>,
+};
+
 @fragment
 fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
     let shape = in.info & 15u;
@@ -469,8 +652,6 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
         base = mix(base, vec3<f32>(0.05, 0.6, 0.85), 0.45);
     }
     let ep = edge_px(in.local, in.size, n);
-    let edge = 1.0 - smoothstep(0.6, 1.9, ep);
-    let halo = exp(-ep * 0.6) * 0.18;
     // how many pixels the face spans: a face of a few pixels is mostly
     // edge - its light is turned down, or the far city turns white
     let across_face = face_px(in.local, in.size, n);
@@ -490,9 +671,124 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
         small = max(small, 0.45 * smoothstep(3.0, 9.0, across_face));
     }
     let lit = 0.35 + 0.65 * max(dot(n, normalize(vec3<f32>(0.35, 0.9, 0.25))), 0.0);
+    let is_top = n.y > 0.5;
+    // the beams, the search hits' pillars and rings: the same in every
+    // design (their colours the theme's)
+    switch shape {
+        // the beam: light that runs from the disk to the island
+        case 4u: {
+            let along = in.local.x * in.size.x;
+            let pulse = smoothstep(0.85, 1.0, fract(along / 60.0 - t * 0.25 * g.grid.w));
+            let core = 1.0 - abs(in.local.z - 0.5) * 2.0;
+            let e = (0.6 + 0.5 * pulse) * core;
+            return vec4<f32>(fog_mix(base * e * 1.6, in.world), 1.0);
+        }
+        // a search hit's pillar: fading as it rises, breathing slowly
+        case 5u: {
+            let k = pow(1.0 - in.local.y, 2.0);
+            let breathe = 0.85 + 0.15 * sin(t * 2.0 * g.grid.w);
+            let across = select(in.local.x, in.local.z, abs(n.x) > 0.5);
+            let side = 1.0 - abs(across - 0.5) * 2.0;
+            // (close by it fades: a beam, never a white wall; fainter where
+            // it streams past fast - beams sweeping by are no flicker)
+            let near = clamp(length(in.world - g.eye.xyz) / 250.0, 0.05, 1.0) * (1.0 - 0.85 * max(mv, flips(ps, across_face * 4.0)));
+            // tinted by what was found, its core a little whiter
+            let tint = mix(g.highlight.rgb, base, 0.75 - 0.35 * side * side);
+            return vec4<f32>(tint * k * breathe * 0.6 * near * (0.25 + 0.75 * side), 1.0);
+        }
+        // its ring on the ground: bright near, fading with distance
+        case 6u: {
+            if (!is_top) {
+                return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+            }
+            let r = length(in.local.xz - vec2<f32>(0.5)) * 2.0;
+            let w = max(fwidth(r), 1e-4);
+            let ring = smoothstep(0.78 - w, 0.78 + w, r) * (1.0 - smoothstep(0.92 - w, 0.92 + w, r));
+            let inner = (1.0 - smoothstep(0.0, 0.8, r)) * 0.15;
+            let away = exp(-length(in.world - g.eye.xyz) / 2500.0);
+            let tint = mix(g.highlight.rgb, base, 0.5);
+            return vec4<f32>(tint * (ring + inner) * (0.25 + 0.75 * away) * 0.9, 1.0);
+        }
+        default: {}
+    }
+    let f = Face(shape, unread, denied, hardware, glow, base, n, t, across_face, mv0, mv, ps, lit, is_top);
+    var l = lit_of(in, f, design_to());
+    let dk = design_mix();
+    if (dk < 0.999) {
+        // (a design changing: both, mixed - never a cut)
+        let a = lit_of(in, f, design_from());
+        l.c = mix(a.c, l.c, dk);
+        l.gain = mix(a.gain, l.gain, dk);
+        l.edge_color = mix(a.edge_color, l.edge_color, dk);
+        l.crisp = mix(a.crisp, l.crisp, dk);
+    }
+    var c = l.c;
+    let edge = 1.0 - smoothstep(l.crisp.x, l.crisp.y, ep);
+    let halo = exp(-ep * 0.6) * l.crisp.z;
+    var edge_color = l.edge_color;
+    if (denied) {
+        // amber, never saturated red
+        edge_color = vec3<f32>(0.9, 0.6, 0.12);
+    }
+    var gain = l.gain;
+    if (same_box(in.own_min, in.own_size, g.hover_min, g.hover_max)) {
+        gain *= 2.0;
+        c += base * 0.025;
+    }
+    if (same_box(in.own_min, in.own_size, g.sel_min, g.sel_max)) {
+        edge_color = g.highlight.rgb;
+        gain = 2.6 + 0.4 * sin(t * 2.6);
+        c += g.highlight.rgb * 0.05;
+    }
+    // (the edges' glow a little softer where they stream past fast: lit
+    // lines sweeping across the picture, not flashing)
+    let calm = 1.0 - 0.2 * mv0 - 0.45 * max(mv - mv0, 0.0);
+    // (lit outlines streaming past more often than the rule allows - a
+    // dense city below a fast flight or a dive - give way to their
+    // average light over the face: by the face's size on the screen, the
+    // lines' spacing)
+    let keep = 1.0 - 0.85 * flips(ps, across_face);
+    c += edge_color * (edge * gain * 1.3 + halo * gain * 0.25) * small * calm * keep;
+    // (what the edges give a face too small to draw them: their average;
+    // and the lines calmed away from a larger one, spread over it as they
+    // cover it - a couple of pixels of its width - so a face in motion is
+    // as bright as at rest, its outline against the sky no starker)
+    let spread = clamp(6.0 / max(across_face, 1.0), 0.0, 1.0);
+    c += edge_color * gain * 0.08 * ((1.0 - small) + small * (1.0 - keep) * spread);
+    // far away, bright points are pressed down (no blown-out specks for the
+    // bloom to spread); near, nothing changes
+    // (and never more than a bright light: no infinity reaches the bloom)
+    c = min(max(c, vec3<f32>(0.0)), vec3<f32>(48.0));
+    let far = clamp(length(in.world - g.eye.xyz) / 1200.0, 0.0, 1.5);
+    c = c / (1.0 + far * max(max(c.r, c.g), c.b));
+    return vec4<f32>(fog_mix(c, in.world), 1.0);
+}
+
+fn lit_of(in: BoxOut, f: Face, design: u32) -> Lit {
+    switch design {
+        case 1u: { return lit_datastream(in, f); }
+        case 2u: { return lit_lightgrid(in, f); }
+        default: { return lit_matrix(in, f); }
+    }
+}
+
+// Matrix: dark green glass, lit windows, code running down the tallest
+// faces, glowing edges.
+fn lit_matrix(in: BoxOut, f: Face) -> Lit {
+    let shape = f.shape;
+    let unread = f.unread;
+    let hardware = f.hardware;
+    let denied = f.denied;
+    let glow = f.glow;
+    let base = f.base;
+    let n = f.n;
+    let t = f.t;
+    let mv = f.mv;
+    let ps = f.ps;
+    let lit = f.lit;
+    let is_top = f.is_top;
     var c = vec3<f32>(0.0);
     var edge_gain = 1.0;
-    let is_top = n.y > 0.5;
     switch shape {
         // a building: dark glass, lit windows, glowing edges
         case 0u, 1u: {
@@ -592,8 +888,8 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
             } else if (is_top) {
                 let q = (in.local.xz * in.size.xz) / 10.0;
                 let w = fwidth(q);
-                let gl = abs(fract(q - 0.5) - 0.5) / max(w, vec2<f32>(1e-4));
-                let line = 1.0 - smoothstep(0.0, 1.5, min(gl.x, gl.y));
+                let grid_d = abs(fract(q - 0.5) - 0.5) / max(w, vec2<f32>(1e-4));
+                let line = 1.0 - smoothstep(0.0, 1.5, min(grid_d.x, grid_d.y));
                 // (thinned with distance, gone below half a pixel)
                 let fine = 1.0 - smoothstep(0.15, 0.45, max(w.x, w.y));
                 c += g.grid.rgb * line * 0.05 * fine;
@@ -613,80 +909,265 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
                 edge_gain *= 0.7 + 0.6 * (0.5 + 0.5 * sin(t * 3.0 * g.grid.w));
             }
         }
-        // the beam: light that runs from the disk to the island
-        case 4u: {
-            let along = in.local.x * in.size.x;
-            let pulse = smoothstep(0.85, 1.0, fract(along / 60.0 - t * 0.25 * g.grid.w));
-            let core = 1.0 - abs(in.local.z - 0.5) * 2.0;
-            let e = (0.6 + 0.5 * pulse) * core;
-            return vec4<f32>(fog_mix(base * e * 1.6, in.world), 1.0);
-        }
-        // a search hit's pillar: fading as it rises, breathing slowly
-        case 5u: {
-            let k = pow(1.0 - in.local.y, 2.0);
-            let breathe = 0.85 + 0.15 * sin(t * 2.0 * g.grid.w);
-            let across = select(in.local.x, in.local.z, abs(n.x) > 0.5);
-            let side = 1.0 - abs(across - 0.5) * 2.0;
-            // (close by it fades: a beam, never a white wall; fainter where
-            // it streams past fast - beams sweeping by are no flicker)
-            let near = clamp(length(in.world - g.eye.xyz) / 250.0, 0.05, 1.0) * (1.0 - 0.85 * max(mv, flips(ps, across_face * 4.0)));
-            // tinted by what was found, its core a little whiter
-            let tint = mix(g.highlight.rgb, base, 0.75 - 0.35 * side * side);
-            return vec4<f32>(tint * k * breathe * 0.6 * near * (0.25 + 0.75 * side), 1.0);
-        }
-        // its ring on the ground: bright near, fading with distance
-        case 6u: {
-            if (!is_top) {
-                return vec4<f32>(0.0, 0.0, 0.0, 1.0);
-            }
-            let r = length(in.local.xz - vec2<f32>(0.5)) * 2.0;
-            let w = max(fwidth(r), 1e-4);
-            let ring = smoothstep(0.78 - w, 0.78 + w, r) * (1.0 - smoothstep(0.92 - w, 0.92 + w, r));
-            let inner = (1.0 - smoothstep(0.0, 0.8, r)) * 0.15;
-            let away = exp(-length(in.world - g.eye.xyz) / 2500.0);
-            let tint = mix(g.highlight.rgb, base, 0.5);
-            return vec4<f32>(tint * (ring + inner) * (0.25 + 0.75 * away) * 0.9, 1.0);
-        }
         default: {}
     }
     var edge_color = mix(base, g.edge.rgb, 0.35) * g.edge.w;
     if (hardware) {
         edge_color = mix(edge_color, vec3<f32>(0.4, 1.0, 0.8), 0.3);
     }
-    if (denied) {
-        // amber, never saturated red
-        edge_color = vec3<f32>(0.9, 0.6, 0.12);
+    return Lit(c, edge_gain, edge_color, vec3<f32>(0.6, 1.9, 0.18));
+}
+// ------------------------------------------------- the designs' faces
+
+// Lines of text on a face (`a`, `b`: across and up it in metres, `width`
+// its width): rows `lh` high of glyph cells `cw` wide, each row a line of
+// its own indent and length, as code is (now and then an empty one), in
+// the rain's dot glyphs - one cell's glyph changes every few seconds
+// (none with reduced motion). Too small to read, a row is its mean
+// light, a soft band with a quarter of its light modulated - never
+// stripes of high contrast; rows under sixteen pixels give way to the
+// face's mean more the smaller they are, rows streaming past faster than
+// the rule allows wholly, dots streaming past to their row's. 0..1.
+fn text_lines(a: f32, b: f32, width: f32, seed: f32, lh: f32, cw: f32, ps: f32) -> f32 {
+    let row = floor(b / lh);
+    let fy = fract(b / lh);
+    let indent = floor(hash21(vec2<f32>(row, seed * 91.0)) * 4.0) * 2.0 * cw;
+    let len = (0.25 + 0.7 * hash21(vec2<f32>(row * 1.7, seed * 37.0 + 3.0))) * max(width - indent, 0.0);
+    let blank = step(0.84, hash21(vec2<f32>(row + 5.0, seed * 13.0)));
+    let x = a - indent;
+    let on_line = step(0.0, x) * step(x, len) * (1.0 - blank);
+    // (a glyph's dots light about a seventh of its cell: a row's mean;
+    // about half a face's rows are lit that way)
+    let band = 1.0 - smoothstep(0.3, 0.5, abs(fy - 0.5));
+    let row_mean = on_line * 0.14 * (0.8 + 0.25 * band);
+    let face_mean = 0.065;
+    let glyph_px = cw / max(fwidth(a), 1e-5);
+    let row_px = lh / max(fwidth(b), 1e-5);
+    // (a row of a few pixels gives way to the face's mean: from 16 pixels
+    // down to 4 its lines' light is spread over the face - rows a few
+    // pixels high would be stripes; under 4, the mean alone)
+    var v = mix(face_mean, row_mean, smoothstep(4.0, 16.0, row_px));
+    if (!low_detail()) {
+        let legible = smoothstep(5.0, 8.0, glyph_px) * smoothstep(7.0, 10.0, row_px) * (1.0 - flips(ps, glyph_px * 0.2));
+        if (legible > 0.0) {
+            let cell = floor(x / cw);
+            let tick = floor(g.eye.w * 0.15 * g.grid.w + hash21(vec2<f32>(cell, row + seed)) * 7.0);
+            let id = hash21(vec2<f32>(cell + row * 131.0, seed * 17.0 + tick * 3.1)) * 977.0;
+            let dots = glyph(vec2<f32>(fract(x / cw) * 1.25 - 0.12, fy * 1.3 - 0.15), id);
+            v = mix(v, dots * on_line, legible);
+        }
     }
-    var gain = edge_gain;
-    if (same_box(in.own_min, in.own_size, g.hover_min, g.hover_max)) {
-        gain *= 2.0;
-        c += base * 0.025;
+    // (rows streaming past faster than the rule allows: the face's mean)
+    return mix(v, face_mean, flips(ps, row_px));
+}
+
+// The ground's own detail for every design (as Matrix draws it, in the
+// design's grid colour): the mainboard's traces between pads on the
+// machine's island, an amber hatching across a plot that failed.
+fn board(in: BoxOut, k: f32) -> vec3<f32> {
+    let q = in.local.xz * in.size.xz;
+    let lane = floor(q / 2.5);
+    let f = fract(q / 2.5);
+    let w = fwidth(q.x) / 2.5;
+    let along_x = step(hash21(lane.yy * 1.7 + 3.0), 0.55) * step(hash21(vec2<f32>(floor(q.x / 14.0), lane.y)), 0.6);
+    let along_z = step(hash21(lane.xx * 2.3 + 9.0), 0.35) * step(hash21(vec2<f32>(lane.x, floor(q.y / 18.0))), 0.5);
+    let tx = along_x * (1.0 - smoothstep(0.06, 0.06 + w * 1.5, abs(f.y - 0.5)));
+    let tz = along_z * (1.0 - smoothstep(0.06, 0.06 + w * 1.5, abs(f.x - 0.5)));
+    let pad = step(hash21(lane + 41.0), 0.06) * (1.0 - smoothstep(0.16, 0.2, length(f - 0.5)));
+    let fine = 1.0 - smoothstep(0.15, 0.4, w);
+    return g.grid.rgb * (max(tx, tz) * 0.16 + pad * 0.3) * fine * k;
+}
+
+fn hatching(in: BoxOut) -> vec3<f32> {
+    let s = (in.local.x * in.size.x + in.local.z * in.size.z) / 9.0;
+    let sw = max(fwidth(s), 1e-4);
+    let stripe = smoothstep(0.5 - sw, 0.5 + sw, fract(s)) * (1.0 - smoothstep(0.8 - sw, 0.8 + sw, fract(s)));
+    let hfine = 1.0 - smoothstep(0.2, 0.5, sw);
+    return vec3<f32>(0.5, 0.3, 0.04) * stripe * 0.09 * hfine + vec3<f32>(0.02, 0.012, 0.0);
+}
+
+// An island's ground in a design: `ground` its colour, `grid` its lines'
+// strength (every 10 m), the machine's board and a failed plot's hatching
+// on top; its rim lit, breathing while it connects.
+fn island_lit(in: BoxOut, f: Face, ground: vec3<f32>, grid: f32) -> Lit {
+    var c = ground;
+    if (f.is_top && f.hardware) {
+        c += board(in, 1.0);
+    } else if (f.is_top) {
+        c += g.grid.rgb * sea_lines(in.world, 10.0) * grid;
+        if (f.denied) {
+            c += hatching(in);
+        }
     }
-    if (same_box(in.own_min, in.own_size, g.sel_min, g.sel_max)) {
-        edge_color = g.highlight.rgb;
-        gain = 2.6 + 0.4 * sin(t * 2.6);
-        c += g.highlight.rgb * 0.05;
+    var gain = 1.4;
+    if (f.unread) {
+        // connecting: the outline breathes (half a second's swell, well
+        // under three a second; still with reduced motion)
+        gain *= 0.7 + 0.6 * (0.5 + 0.5 * sin(f.t * 3.0 * g.grid.w));
     }
-    // (the edges' glow a little softer where they stream past fast: lit
-    // lines sweeping across the picture, not flashing)
-    let calm = 1.0 - 0.2 * mv0 - 0.45 * max(mv - mv0, 0.0);
-    // (lit outlines streaming past more often than the rule allows - a
-    // dense city below a fast flight or a dive - give way to their
-    // average light over the face: by the face's size on the screen, the
-    // lines' spacing)
-    let keep = 1.0 - 0.85 * flips(ps, across_face);
-    c += edge_color * (edge * gain * 1.3 + halo * gain * 0.25) * small * calm * keep;
-    // (what the edges give a face too small to draw them: their average;
-    // and the lines calmed away from a larger one, spread over it as they
-    // cover it - a couple of pixels of its width - so a face in motion is
-    // as bright as at rest, its outline against the sky no starker)
-    let spread = clamp(6.0 / max(across_face, 1.0), 0.0, 1.0);
-    c += edge_color * gain * 0.08 * ((1.0 - small) + small * (1.0 - keep) * spread);
-    // far away, bright points are pressed down (no blown-out specks for the
-    // bloom to spread); near, nothing changes
-    // (and never more than a bright light: no infinity reaches the bloom)
-    c = min(max(c, vec3<f32>(0.0)), vec3<f32>(48.0));
-    let far = clamp(length(in.world - g.eye.xyz) / 1200.0, 0.0, 1.5);
-    c = c / (1.0 + far * max(max(c.r, c.g), c.b));
-    return vec4<f32>(fog_mix(c, in.world), 1.0);
+    return Lit(c, gain, vec3<f32>(0.0), vec3<f32>(0.0));
+}
+
+// A folder not read yet: its outline dashed, its face dim.
+fn dashed(in: BoxOut) -> f32 {
+    let s = (in.local.x * in.size.x + in.local.y * in.size.y + in.local.z * in.size.z) * 0.8;
+    return 0.35 + 0.65 * step(0.5, fract(s));
+}
+
+// Datastream: towers of text. A building's walls and roof are dark blue
+// glass carrying lines of glowing text in its type's colour (a far
+// folder's block - a folder standing as one tower - the same, its rows
+// denser); now and then a soft stream of light rises slowly up a few
+// columns of text (a pass every half minute or so at any one place);
+// the edges glow pale blue.
+fn lit_datastream(in: BoxOut, f: Face) -> Lit {
+    var edge_color = mix(f.base, g.edge.rgb, 0.45) * g.edge.w;
+    if (f.hardware) {
+        edge_color = mix(edge_color, g.edge.rgb, 0.3);
+    }
+    let crisp = vec3<f32>(0.6, 1.9, 0.18);
+    let base = f.base;
+    let glow = f.glow;
+    switch f.shape {
+        case 0u, 1u: {
+            let block = f.shape == 1u;
+            let bk = select(1.0 - in.form, 1.0, block);
+            let lh = select(0.55, 0.42, block);
+            let cw = lh * 0.62;
+            let k = 0.9 * (0.3 + 0.6 * glow);
+            var c = vec3<f32>(0.0);
+            if (!f.is_top) {
+                let side_x = abs(f.n.x) > 0.5;
+                let across = select(in.local.x * in.size.x, in.local.z * in.size.z, side_x);
+                let width = select(in.size.x, in.size.z, side_x);
+                let h = in.local.y * in.size.y;
+                // the glass lighter up high: the tower lit from within
+                c = (base * 0.018 + g.sky_horizon.rgb * 0.9) * (0.6 + 0.8 * in.local.y);
+                let text = text_lines(across, h, width, in.seed, lh, cw, f.ps);
+                var stream = 0.0;
+                if (!low_detail()) {
+                    let sc = floor(across / (cw * 6.0));
+                    let on = step(hash11(sc * 7.7 + in.seed * 5.0), 0.5);
+                    let speed = 0.018 + 0.03 * hash11(sc * 1.3 + in.seed * 31.0);
+                    let head = fract(f.t * speed * g.grid.w + hash11(sc + in.seed * 3.0)) * 1.4 - 0.2;
+                    let d = (in.local.y - head) / 0.12;
+                    stream = on * exp(-d * d) * (1.0 - f.mv);
+                }
+                c += base * text * k * (1.0 + 1.5 * stream);
+            } else {
+                let q = in.local.xz * in.size.xz;
+                c = base * mix(0.02 + 0.03 * glow, 0.06 + 0.08 * glow, bk) + g.sky_horizon.rgb * 0.9;
+                c += base * text_lines(q.x, q.y, in.size.x, in.seed + 0.5, lh, cw, f.ps) * 0.6 * k;
+            }
+            var gain = select(1.0, 0.75, block) * (0.5 + 1.4 * glow);
+            // (a building rising from a block: its outline comes as it
+            // does; a sinking block's light goes as it sinks)
+            let fade = select(1.0 - bk, in.form, block);
+            c *= select(1.0, fade, block);
+            gain *= fade;
+            if (f.unread) {
+                gain *= dashed(in);
+                c *= 0.4;
+            }
+            return Lit(c, gain, edge_color, crisp);
+        }
+        // a district's floor: deep blue, its outline the street's light
+        case 2u: {
+            let away = smoothstep(150.0, 900.0, length(in.world - g.eye.xyz));
+            var c = base * 0.015 + g.sky_horizon.rgb * 0.6 + g.grid.rgb * 0.03 * away;
+            if (f.is_top) {
+                c += g.grid.rgb * sea_lines(in.world, 10.0) * 0.025;
+            }
+            return Lit(c, 0.55 * (1.0 - glow * 0.6) * (1.0 + away) * in.form, edge_color, crisp);
+        }
+        case 3u: {
+            var l = island_lit(in, f, g.sky_horizon.rgb * 0.5, 0.04);
+            l.edge_color = edge_color;
+            l.crisp = crisp;
+            return l;
+        }
+        default: {}
+    }
+    return Lit(vec3<f32>(0.0), 1.0, edge_color, crisp);
+}
+
+// Lightgrid: dark matte blocks traced by crisp lines of light - the
+// edges, a band under each wall's top, a rim inset on the roof - in the
+// type's colour (cyan, orange, white), the horizon's haze in their sheen
+// as they turn from the eye; the floors dark and glossy with the grid.
+fn lit_lightgrid(in: BoxOut, f: Face) -> Lit {
+    var edge_color = mix(f.base, g.edge.rgb, 0.2) * g.edge.w;
+    if (f.hardware) {
+        edge_color = mix(edge_color, g.edge.rgb, 0.3);
+    }
+    let crisp = vec3<f32>(0.45, 1.3, 0.1);
+    let base = f.base;
+    let glow = f.glow;
+    let trace = mix(base, g.edge.rgb, 0.3);
+    // (lines streaming past more often than the rule allows give way to
+    // their mean - as the edges do)
+    let keep = 1.0 - 0.85 * flips(f.ps, f.across_face);
+    let v = normalize(g.eye.xyz - in.world);
+    var sheen = 0.0;
+    if (!low_detail()) {
+        sheen = pow(1.0 - max(dot(v, f.n), 0.0), 4.0);
+    }
+    switch f.shape {
+        case 0u, 1u: {
+            let block = f.shape == 1u;
+            let bk = select(1.0 - in.form, 1.0, block);
+            var c = vec3<f32>(0.0026, 0.0032, 0.0045) + base * 0.006;
+            if (!f.is_top) {
+                let h = in.local.y * in.size.y;
+                // (the floor's glow on the walls' feet, the haze in their
+                // sheen)
+                c += g.grid.rgb * 0.01 * exp(-h / 4.0) + horizon() * sheen * 2.0;
+                if (!low_detail()) {
+                    let ph = max(fwidth(h), 1e-5);
+                    let band = 1.0 - smoothstep(0.5, 1.4, abs(h - in.size.y * 0.88) / ph);
+                    // (only where the wall is tall enough on the screen to
+                    // set the band apart from the top edge)
+                    let tall = smoothstep(16.0, 36.0, in.size.y / ph);
+                    c += trace * band * tall * keep * (0.5 + 0.9 * glow);
+                }
+            } else {
+                c = vec3<f32>(0.002, 0.0025, 0.0035) + base * mix(0.008, 0.05 + 0.05 * glow, bk) + horizon() * sheen;
+                if (!low_detail()) {
+                    let q = in.local.xz * in.size.xz;
+                    let dmin = min(min(q.x, in.size.x - q.x), min(q.y, in.size.z - q.y));
+                    let inset = 0.15 * min(in.size.x, in.size.z);
+                    let rim = 1.0 - smoothstep(0.5, 1.4, abs(dmin - inset) / max(fwidth(dmin), 1e-5));
+                    let show = smoothstep(16.0, 40.0, f.across_face);
+                    c += trace * rim * show * keep * (0.4 + 0.8 * glow);
+                }
+            }
+            var gain = select(1.0, 0.8, block) * (0.9 + 1.2 * glow);
+            let fade = select(1.0 - bk, in.form, block);
+            c *= select(1.0, fade, block);
+            gain *= fade;
+            if (f.unread) {
+                gain *= dashed(in);
+                c *= 0.4;
+            }
+            return Lit(c, gain, edge_color, crisp);
+        }
+        // a district's floor: dark and glossy, the grid in it, its outline
+        // the street's light
+        case 2u: {
+            let away = smoothstep(150.0, 900.0, length(in.world - g.eye.xyz));
+            var c = vec3<f32>(0.0018, 0.0024, 0.0032) + base * 0.008 + g.grid.rgb * 0.03 * away;
+            if (f.is_top) {
+                c += horizon() * sheen * 1.5 + g.grid.rgb * sea_lines(in.world, 10.0) * 0.06;
+            }
+            return Lit(c, 0.7 * (1.0 - glow * 0.5) * (1.0 + away) * in.form, edge_color, crisp);
+        }
+        case 3u: {
+            var l = island_lit(in, f, vec3<f32>(0.0015, 0.002, 0.003) + horizon() * sheen, 0.08);
+            l.edge_color = edge_color;
+            l.crisp = crisp;
+            return l;
+        }
+        default: {}
+    }
+    return Lit(vec3<f32>(0.0), 1.0, edge_color, crisp);
 }

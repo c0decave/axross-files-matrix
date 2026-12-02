@@ -1,9 +1,12 @@
 //! The camera: free flight (WASD and QE, the mouse to look, Shift faster,
 //! the wheel sets the speed), orbit and map (round a point: drag to turn,
 //! pan, wheel to zoom), flights to a place along a path that keeps above
-//! every roof, and the teleport (at once, with a short warp).
+//! every roof - up, across and down, or (a design's [`FlightStyle`]) a
+//! curved fly-through that banks a little into its curve - and the
+//! teleport (at once, with a short warp).
 
 use crate::math::{Mat4, Vec3, smoothstep, vec3};
+use crate::theme::FlightStyle;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -38,6 +41,10 @@ pub struct Flight {
     seconds: f32,
     /// The orbit point at the end (orbit mode).
     target: Option<Vec3>,
+    /// A curved fly-through: the view follows the way ahead in its middle,
+    /// and banks into the curve at most this much (radians; 0: never).
+    curved: bool,
+    bank: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -74,6 +81,15 @@ pub struct Camera {
     /// Vivid motion (the setting): the faster turn and an orbit's zoom at
     /// once, notch by notch.
     pub vivid: bool,
+    /// How flights go (the design's; the classic one with reduced motion).
+    pub style: FlightStyle,
+    /// The bank about the view's axis (radians, + the right side down):
+    /// only in a curved flight, eased in and out, never more than the
+    /// style's bank.
+    pub roll: f32,
+    /// How much the bank changed in the last step (radians): the view's
+    /// turn counts it (the flash calming, the motion's blend).
+    pub roll_turn: f32,
 }
 
 /// Vivid motion's turn: 80° a second, 140° with Shift.
@@ -121,9 +137,15 @@ impl Default for Camera {
             turn_rate: 0.0,
             zoom_goal: None,
             vivid: false,
+            style: FlightStyle::CLASSIC,
+            roll: 0.0,
+            roll_turn: 0.0,
         }
     }
 }
+
+/// How fast the bank follows the curve (seconds).
+pub const BANK_EASE: f32 = 0.35;
 
 pub fn forward_of(yaw: f32, pitch: f32) -> Vec3 {
     vec3(
@@ -156,8 +178,19 @@ impl Camera {
         self.forward().cross(Vec3::Y).normalized()
     }
 
+    /// The view's up, turned by the bank (straight up unbanked).
+    pub fn up(&self) -> Vec3 {
+        if self.roll == 0.0 {
+            return Vec3::Y;
+        }
+        let f = self.forward();
+        let r = self.right();
+        let u = r.cross(f);
+        u * self.roll.cos() + r * self.roll.sin()
+    }
+
     pub fn view(&self) -> Mat4 {
-        Mat4::look_to(self.pos, self.forward(), Vec3::Y)
+        Mat4::look_to(self.pos, self.forward(), self.up())
     }
 
     pub fn proj(&self, aspect: f32) -> Mat4 {
@@ -188,8 +221,13 @@ impl Camera {
     /// A ray through a point of the view (-1..1 each way, y up).
     pub fn ray(&self, ndc: [f32; 2], aspect: f32) -> crate::math::Ray {
         let f = self.forward();
-        let r = self.right();
-        let u = r.cross(f);
+        let mut r = self.right();
+        let mut u = r.cross(f);
+        if self.roll != 0.0 {
+            // (the picture banked: its axes with it)
+            let (s, c) = self.roll.sin_cos();
+            (r, u) = (r * c - u * s, u * c + r * s);
+        }
         let h = (self.fov_y * 0.5).tan();
         let dir = (f + r * (ndc[0] * h * aspect) + u * (ndc[1] * h)).normalized();
         crate::math::Ray {
@@ -286,6 +324,19 @@ impl Camera {
             self.free(solid);
         }
         self.warp = (self.warp - dt).max(0.0);
+        let roll_before = self.roll;
+        // (the bank wanted: the curve's, in a curved flight; none else -
+        // eased back, never let go at once)
+        let mut bank_want = 0.0;
+        self.step(dt, input, solid, &mut bank_want);
+        self.roll += (bank_want - self.roll) * (1.0 - (-dt / BANK_EASE).exp());
+        if bank_want == 0.0 && self.roll.abs() < 1e-4 {
+            self.roll = 0.0;
+        }
+        self.roll_turn = (self.roll - roll_before).abs();
+    }
+
+    fn step(&mut self, dt: f32, input: &Input, solid: &dyn Fn(Vec3) -> bool, bank_want: &mut f32) {
         if let Some(f) = self.flight.as_mut() {
             // any steering ends a flight
             let steer = input.move_dir.iter().any(|v| *v != 0.0)
@@ -297,7 +348,7 @@ impl Camera {
                 f.t = (f.t + dt / f.seconds).min(1.0);
                 // (eased: slow off and slow in - the last metres among the
                 // towers are where the picture changes most)
-                let e = f.t * f.t * f.t * (f.t * (f.t * 6.0 - 15.0) + 10.0);
+                let e = ease5(f.t);
                 self.pos = f.path.at(e);
                 // (a flight's path over the roofs is drawn from their
                 // districts' heights: where it grazes one, the eye goes
@@ -306,6 +357,21 @@ impl Camera {
                 let k = smoothstep((f.t * 1.4).min(1.0));
                 self.yaw = f.from.0 + wrap_angle(f.to.0 - f.from.0) * k;
                 self.pitch = f.from.1 + (f.to.1 - f.from.1) * k;
+                if f.curved {
+                    // the fly-through: the view turns as the classic
+                    // flight's does, and sways with the curve - by half
+                    // of how far the way ahead bends from the straight
+                    // line (it leans into the curve), most in the middle,
+                    // none at either end - banked into it by how fast the
+                    // way turns
+                    let ahead = f.path.heading(e);
+                    let envelope = (std::f32::consts::PI * f.t).sin().max(0.0);
+                    let sway = 0.5 * wrap_angle(ahead.0 - f.path.straight_yaw()) * envelope;
+                    self.yaw = wrap_angle(self.yaw + sway);
+                    let soon = ease5((f.t + 0.05 / f.seconds).min(1.0));
+                    let rate = wrap_angle(f.path.heading(soon).0 - ahead.0) / 0.05;
+                    *bank_want = (rate * 0.35).clamp(-f.bank, f.bank) * envelope;
+                }
                 if f.t >= 1.0 {
                     if let Some(t) = f.target {
                         self.target = t;
@@ -494,9 +560,18 @@ impl Camera {
         self.vel = Vec3::ZERO;
         self.turn_rate = 0.0;
         self.zoom_goal = None;
-        let path = safe_path(start, end, ceiling);
+        let style = self.style;
+        let curve = style
+            .curved()
+            .then(|| curved_path(start, end, ceiling, &style))
+            .flatten();
+        let curved = curve.is_some();
+        let path = curve.unwrap_or_else(|| safe_path(start, end, ceiling));
         let length = (end - start).length();
         let mut seconds = (0.8 + length.max(1.0).log10() * 0.45).clamp(0.8, 3.0);
+        if curved {
+            seconds *= style.slow.max(1.0);
+        }
         if slow {
             seconds *= 1.6;
         }
@@ -507,12 +582,16 @@ impl Camera {
             t: 0.0,
             seconds,
             target,
+            curved,
+            bank: if curved { style.bank.max(0.0) } else { 0.0 },
         });
     }
 
     /// Jumps at once (the teleport), with the warp.
     pub fn teleport(&mut self, pos: Vec3, yaw: f32, pitch: f32, warp: bool) {
         self.flight = None;
+        // (a jump: the view level at once - a cut, not a turn)
+        self.roll = 0.0;
         self.zoom_goal = None;
         self.vel = Vec3::ZERO;
         self.pos = pos;
@@ -632,11 +711,42 @@ pub struct Path {
     pub b: Vec3,
     pub cruise: f32,
     pub strict: bool,
+    /// A curved fly-through ([`curved_path`]): the way across bent aside
+    /// by this much (a cubic curve whose middle controls lie `side` off
+    /// the straight line; zero: straight).
+    pub side: Vec3,
+}
+
+/// The quintic ease of a flight (slow off, slow in).
+fn ease5(t: f32) -> f32 {
+    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
 }
 
 impl Path {
     pub fn at(&self, s: f32) -> Vec3 {
         let s = s.clamp(0.0, 1.0);
+        if self.side != Vec3::ZERO {
+            // the fly-through: up over the first 40 %, down over the last,
+            // across all the while (from a tenth in to a tenth before the
+            // end) along a cubic curve bent aside
+            let h = smoothstep(((s - 0.1) / 0.8).clamp(0.0, 1.0));
+            let y = if s < 0.4 {
+                self.a.y + (self.cruise - self.a.y) * smoothstep(s / 0.4)
+            } else if s > 0.6 {
+                self.cruise + (self.b.y - self.cruise) * smoothstep((s - 0.6) / 0.4)
+            } else {
+                self.cruise
+            };
+            let d = vec3(self.b.x - self.a.x, 0.0, self.b.z - self.a.z);
+            let a = vec3(self.a.x, 0.0, self.a.z);
+            let p1 = a + d * (1.0 / 3.0) + self.side;
+            let p2 = a + d * (2.0 / 3.0) + self.side;
+            let b = a + d;
+            let u = 1.0 - h;
+            let q =
+                a * (u * u * u) + p1 * (3.0 * u * u * h) + p2 * (3.0 * u * h * h) + b * (h * h * h);
+            return vec3(q.x, y, q.z);
+        }
         let (rise, across0, across1, fall) = if self.strict {
             (0.3, 0.3, 0.7, 0.7)
         } else {
@@ -658,6 +768,48 @@ impl Path {
     }
 }
 
+impl Path {
+    /// Where the way heads at `s` (yaw, and pitch kept within ±20° - a
+    /// fly-through looks ahead, not down a climb or a dive): the curve's
+    /// own direction across (at either end, where the eye only rises or
+    /// sinks, the way it sets off or arrives - never a jump).
+    pub fn heading(&self, s: f32) -> (f32, f32) {
+        let h = smoothstep(((s - 0.1) / 0.8).clamp(0.0, 1.0));
+        let d = vec3(self.b.x - self.a.x, 0.0, self.b.z - self.a.z);
+        let p1 = d * (1.0 / 3.0) + self.side;
+        let p2 = d * (2.0 / 3.0) + self.side;
+        let u = 1.0 - h;
+        // (the cubic's derivative: 3u²(P1-A) + 6uh(P2-P1) + 3h²(B-P2))
+        let dir = p1 * (3.0 * u * u) + (p2 - p1) * (6.0 * u * h) + (d - p2) * (3.0 * h * h);
+        let yaw = dir.x.atan2(-dir.z);
+        let (s0, s1) = ((s - 0.01).max(0.0), (s + 0.01).min(1.0));
+        let (p, q) = (self.at(s0), self.at(s1));
+        let flat = vec3(q.x - p.x, 0.0, q.z - p.z).length();
+        let rise = q.y - p.y;
+        let pitch = if flat > 1e-3 {
+            rise.atan2(flat)
+        } else {
+            rise.signum() * 0.35 * (rise.abs() > 1e-4) as u8 as f32
+        };
+        (yaw, pitch.clamp(-0.35, 0.35))
+    }
+
+    /// The straight way's heading (from `a` to `b`, seen from above).
+    pub fn straight_yaw(&self) -> f32 {
+        (self.b.x - self.a.x).atan2(-(self.b.z - self.a.z))
+    }
+
+    /// Whether every piece of the way keeps above the roofs below it.
+    fn clear(&self, ceiling: &dyn Fn(Vec3, Vec3) -> f32) -> bool {
+        (0..48).all(|i| {
+            let p = self.at(i as f32 / 48.0);
+            let q = self.at((i + 1) as f32 / 48.0);
+            let moving = (vec3(q.x - p.x, 0.0, q.z - p.z)).length() > 1e-3;
+            !moving || p.y.min(q.y) >= ceiling(p, q) + 0.5
+        })
+    }
+}
+
 pub fn safe_path(a: Vec3, b: Vec3, ceiling: &dyn Fn(Vec3, Vec3) -> f32) -> Path {
     let roof = ceiling(a, b);
     let span = vec3(b.x - a.x, 0.0, b.z - a.z).length();
@@ -667,18 +819,59 @@ pub fn safe_path(a: Vec3, b: Vec3, ceiling: &dyn Fn(Vec3, Vec3) -> f32) -> Path 
         b,
         cruise,
         strict: false,
+        side: Vec3::ZERO,
     };
     // every piece of the smooth path checked against the roofs below it
-    let clear = (0..48).all(|i| {
-        let p = smooth.at(i as f32 / 48.0);
-        let q = smooth.at((i + 1) as f32 / 48.0);
-        let moving = (vec3(q.x - p.x, 0.0, q.z - p.z)).length() > 1e-3;
-        !moving || p.y.min(q.y) >= ceiling(p, q) + 0.5
-    });
+    let clear = smooth.clear(ceiling);
     Path {
         strict: !clear,
         ..smooth
     }
+}
+
+/// A curved fly-through from `a` to `b` in `style`: across along a cubic
+/// curve bent aside by the style's swing (a share of the way, at most
+/// 600 m), as low over the roofs under the curve as the style keeps -
+/// tried to one side, then the other; None (the classic flight) where a
+/// way is too short to bend (under 40 m) or neither side keeps above
+/// every roof on the way up, across and down.
+pub fn curved_path(
+    a: Vec3,
+    b: Vec3,
+    ceiling: &dyn Fn(Vec3, Vec3) -> f32,
+    style: &FlightStyle,
+) -> Option<Path> {
+    let d = vec3(b.x - a.x, 0.0, b.z - a.z);
+    let span = d.length();
+    if span < 40.0 || style.swing <= 0.0 {
+        return None;
+    }
+    let across = vec3(-d.z, 0.0, d.x) * (1.0 / span);
+    let bend = (style.swing * span).min(600.0);
+    // (the side to the right of the way first, as seen from `a` - the
+    // same flight bends the same way every time)
+    for side in [across * bend, across * -bend] {
+        let mut path = Path {
+            a,
+            b,
+            cruise: a.y.max(b.y),
+            strict: false,
+            side,
+        };
+        // the highest roof under the curve, the cruise over it
+        let roof = (0..24)
+            .map(|i| {
+                let p = path.at(0.1 + 0.8 * i as f32 / 24.0);
+                let q = path.at(0.1 + 0.8 * (i + 1) as f32 / 24.0);
+                ceiling(p, q)
+            })
+            .fold(f32::MIN, f32::max);
+        path.cruise = (roof + style.clearance.max(2.0) + span * 0.03).max(a.y.max(b.y));
+        if path.clear(ceiling) {
+            return Some(path);
+        }
+    }
+    None
 }
 
 /// Lifts `pos` out of what is solid there (a metre over its roof).
@@ -736,6 +929,171 @@ mod tests {
         }
         assert!(!cam.flying());
         assert!((cam.pos - b).length() < 1e-3);
+    }
+
+    /// A city of towers: 120 m high where x is within 150 m of 500 (a
+    /// wall across the way), 40 m elsewhere; `ceiling(a, b)`: the highest
+    /// roof under the line a-b.
+    fn towers() -> (impl Fn(Vec3, Vec3) -> f32, impl Fn(Vec3) -> bool) {
+        let roof = |p: Vec3| {
+            if (p.x - 500.0).abs() < 150.0 {
+                120.0
+            } else {
+                40.0
+            }
+        };
+        let ceiling = move |a: Vec3, b: Vec3| {
+            (0..=32)
+                .map(|i| roof(a + (b - a) * (i as f32 / 32.0)))
+                .fold(0.0, f32::max)
+        };
+        let solid = move |p: Vec3| p.y < roof(p);
+        (ceiling, solid)
+    }
+
+    #[test]
+    fn a_curved_fly_through_bends_aside_keeps_above_the_roofs_and_banks_gently() {
+        let (ceiling, solid) = towers();
+        let style = crate::theme::DATASTREAM.flight;
+        let a = vec3(0.0, 60.0, 0.0);
+        let b = vec3(1000.0, 70.0, 100.0);
+        let p = curved_path(a, b, &ceiling, &style).expect("a curve");
+        assert_eq!(p.at(0.0), a);
+        assert!((p.at(1.0) - b).length() < 1e-3);
+        // (bent aside: its middle off the straight line by most of the
+        // swing, never through a roof)
+        let mid = p.at(0.5);
+        let line = vec3(b.x - a.x, 0.0, b.z - a.z).normalized();
+        let off = vec3(mid.x - a.x, 0.0, mid.z - a.z);
+        let aside = (off - line * off.dot(line)).length();
+        assert!(aside > 0.1 * 1005.0, "bent aside: {aside}");
+        for i in 0..400 {
+            let (x, y) = (p.at(i as f32 / 400.0), p.at((i + 1) as f32 / 400.0));
+            if (vec3(y.x - x.x, 0.0, y.z - x.z)).length() > 1e-3 {
+                assert!(x.y.min(y.y) >= ceiling(x, y), "at {i}: {x:?}");
+            }
+        }
+        // flown: along it, looking ahead, banked a little in its middle,
+        // level at both ends; it takes longer than the classic flight
+        let mut cam = Camera {
+            pos: a,
+            style,
+            ..Default::default()
+        };
+        cam.fly_path(b, (0.3, -0.4), &ceiling, false, None);
+        let seconds = cam.flight.as_ref().map(|f| f.seconds).unwrap();
+        let mut classic = Camera {
+            pos: a,
+            ..Default::default()
+        };
+        classic.fly_path(b, (0.3, -0.4), &ceiling, false, None);
+        assert!(!classic.flight.as_ref().unwrap().curved);
+        assert!(seconds > classic.flight.as_ref().unwrap().seconds * 1.2);
+        let dt = 1.0 / 120.0;
+        let (mut most, mut most_rate, mut most_turn) = (0f32, 0f32, 0f32);
+        let mut last = (cam.yaw, cam.pitch);
+        let mut n = 0;
+        while cam.flying() {
+            let before = cam.roll;
+            cam.update(dt, &Input::default(), &solid);
+            assert!(!solid(cam.pos), "never inside a tower: {:?}", cam.pos);
+            most = most.max(cam.roll.abs());
+            most_rate = most_rate.max((cam.roll - before).abs() / dt);
+            most_turn = most_turn
+                .max((wrap_angle(cam.yaw - last.0).abs() + (cam.pitch - last.1).abs()) / dt);
+            last = (cam.yaw, cam.pitch);
+            assert!((cam.roll_turn - (cam.roll - before).abs()).abs() < 1e-6);
+            n += 1;
+            assert!(n < 2000, "the flight ends");
+        }
+        assert!((cam.pos - b).length() < 1e-3);
+        assert!(
+            (cam.yaw - 0.3).abs() < 1e-3 && (cam.pitch + 0.4).abs() < 1e-3,
+            "the view asked for"
+        );
+        assert!(
+            most > 0.005 && most <= style.bank + 1e-4,
+            "banked, gently: {most}"
+        );
+        // (the bank turns slowly: under 15° a second; the view under 60°)
+        assert!(
+            most_rate < 15f32.to_radians(),
+            "bank rate {}",
+            most_rate.to_degrees()
+        );
+        assert!(
+            most_turn < 60f32.to_radians(),
+            "turn rate {}",
+            most_turn.to_degrees()
+        );
+        // (after the flight the bank eases back to level - never at once)
+        let left = cam.roll.abs();
+        assert!(left < 0.25 * style.bank, "nearly level at the end: {left}");
+        for _ in 0..240 {
+            cam.update(dt, &Input::default(), &solid);
+        }
+        assert_eq!(cam.roll, 0.0, "level after it");
+    }
+
+    #[test]
+    fn the_classic_flight_never_banks_and_short_or_blocked_ways_are_classic() {
+        let (ceiling, solid) = towers();
+        let mut cam = Camera {
+            pos: vec3(0.0, 60.0, 0.0),
+            ..Default::default()
+        };
+        cam.fly_path(vec3(1000.0, 70.0, 0.0), (0.0, 0.0), &ceiling, false, None);
+        while cam.flying() {
+            cam.update(1.0 / 60.0, &Input::default(), &solid);
+            assert_eq!(cam.roll, 0.0);
+            assert_eq!(cam.up(), Vec3::Y);
+        }
+        let style = crate::theme::LIGHTGRID.flight;
+        // (too short to bend)
+        assert!(
+            curved_path(
+                vec3(0.0, 50.0, 0.0),
+                vec3(30.0, 50.0, 0.0),
+                &ceiling,
+                &style
+            )
+            .is_none()
+        );
+        // (roofs everywhere higher than the climb can clear before it
+        // moves across: the classic path, strictly up, across, down)
+        let wall = |_: Vec3, _: Vec3| 500.0;
+        assert!(curved_path(vec3(0.0, 10.0, 0.0), vec3(900.0, 10.0, 0.0), &wall, &style).is_none());
+        let mut cam = Camera {
+            pos: vec3(0.0, 10.0, 0.0),
+            style,
+            ..Default::default()
+        };
+        cam.fly_path(vec3(900.0, 10.0, 0.0), (0.0, 0.0), &wall, false, None);
+        assert!(!cam.flight.as_ref().unwrap().curved);
+    }
+
+    #[test]
+    fn a_banked_view_picks_what_it_shows() {
+        // (the ray through a point of the picture and the view matrix agree
+        // when the view is banked)
+        let cam = Camera {
+            pos: vec3(10.0, 50.0, 20.0),
+            yaw: 0.7,
+            pitch: -0.3,
+            roll: 0.12,
+            ..Default::default()
+        };
+        let vp = cam.proj(1.5).mul(&cam.view());
+        for ndc in [[0.5f32, 0.25f32], [-0.8, 0.6], [0.0, -0.9]] {
+            let r = cam.ray(ndc, 1.5);
+            let p = r.origin + r.dir * 100.0;
+            let c = vp.transform([p.x, p.y, p.z, 1.0]);
+            let (x, y) = (c[0] / c[3], c[1] / c[3]);
+            assert!(
+                (x - ndc[0]).abs() < 1e-3 && (y - ndc[1]).abs() < 1e-3,
+                "{ndc:?}: {x} {y}"
+            );
+        }
     }
 
     #[test]

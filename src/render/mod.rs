@@ -54,6 +54,19 @@ pub struct Globals {
     /// x: how far the cross-fade under way was when a new one began (what
     /// is shown then is what the new one fades from). Set by the renderer.
     pub fade: [f32; 4],
+    /// The design ([`crate::theme::Style`]): x the one changed from, y the
+    /// one shown, z how far the change is (1: y alone - both are drawn
+    /// and mixed while it runs), w the low detail (1: the designs' costly
+    /// detail - text glyphs, streams, sheen - as its mean light).
+    pub design: [f32; 4],
+}
+
+impl Globals {
+    /// [`Globals::design`] for a design shown alone.
+    pub fn design_alone(style: crate::theme::Style, low_detail: bool) -> [f32; 4] {
+        let s = style as u32 as f32;
+        [s, s, 1.0, if low_detail { 1.0 } else { 0.0 }]
+    }
 }
 
 /// How much higher the far city is drawn, at most.
@@ -307,13 +320,11 @@ pub struct Renderer {
     globals_bg: wgpu::BindGroup,
     tex_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    sky: wgpu::RenderPipeline,
-    sea: wgpu::RenderPipeline,
-    boxes: wgpu::RenderPipeline,
-    glow: wgpu::RenderPipeline,
-    /// sky, sea, boxes and glow for four samples a pixel (None: the GPU
-    /// cannot).
-    scene_ms: Option<[wgpu::RenderPipeline; 4]>,
+    /// What the scene's pipelines are made of, and the pipelines made so
+    /// far - a set for each design drawn alone and each change from one to
+    /// another ([`SceneKit`]), made when first needed.
+    scene: SceneKit,
+    scenes: Vec<((u32, u32), ScenePipes)>,
     bright: wgpu::RenderPipeline,
     down: wgpu::RenderPipeline,
     up: wgpu::RenderPipeline,
@@ -448,6 +459,172 @@ fn view(t: &wgpu::Texture) -> wgpu::TextureView {
     t.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
+/// The scene's pipelines for one design, or one change of design: the
+/// sky, the sea, the boxes and the glowing ones, and the same with four
+/// samples a pixel (None: the GPU cannot).
+struct ScenePipes {
+    sky: wgpu::RenderPipeline,
+    sea: wgpu::RenderPipeline,
+    boxes: wgpu::RenderPipeline,
+    glow: wgpu::RenderPipeline,
+    ms: Option<[wgpu::RenderPipeline; 4]>,
+}
+
+/// What the scene's pipelines are made from. city.wgsl's designs are
+/// pipeline-overridable constants (`DESIGN_FROM`, `DESIGN_TO`): a design
+/// drawn alone is compiled with its own code alone - a GPU (and a software
+/// renderer above all) runs no other design's branches - and a change
+/// of design with both.
+struct SceneKit {
+    layout: wgpu::PipelineLayout,
+    module: wgpu::ShaderModule,
+    msaa_ok: bool,
+}
+
+/// Which pipelines a frame's globals ask for: (from, to) while a change of
+/// design runs, (to, to) else.
+fn design_key(g: &Globals) -> (u32, u32) {
+    let to = g.design[1].max(0.0) as u32;
+    let from = g.design[0].max(0.0) as u32;
+    if g.design[2] < 0.999 {
+        (from, to)
+    } else {
+        (to, to)
+    }
+}
+
+impl SceneKit {
+    fn build(&self, device: &wgpu::Device, design: (u32, u32)) -> ScenePipes {
+        use wgpu::CompareFunction as C;
+        let constants = [
+            ("DESIGN_FROM", design.0 as f64),
+            ("DESIGN_TO", design.1 as f64),
+        ];
+        let inst_attrs =
+            wgpu::vertex_attr_array![0 => Float32x3, 1 => Uint32, 2 => Float32x3, 3 => Uint32];
+        let inst_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<Instance>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &inst_attrs,
+        };
+        let depth = |write: bool, compare: wgpu::CompareFunction| {
+            Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(write),
+                depth_compare: Some(compare),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            })
+        };
+        let additive = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent::REPLACE,
+        };
+        let pipeline = |label: &str,
+                        vs: &str,
+                        fs: &str,
+                        blend: Option<wgpu::BlendState>,
+                        depth_stencil: Option<wgpu::DepthStencilState>,
+                        instanced: bool,
+                        cull: Option<wgpu::Face>,
+                        samples: u32| {
+            let buffers = [Some(inst_layout.clone())];
+            let options = wgpu::PipelineCompilationOptions {
+                constants: &constants,
+                ..Default::default()
+            };
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&self.layout),
+                vertex: wgpu::VertexState {
+                    module: &self.module,
+                    entry_point: Some(vs),
+                    compilation_options: options.clone(),
+                    buffers: if instanced { &buffers } else { &[] },
+                },
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: cull,
+                    ..Default::default()
+                },
+                depth_stencil,
+                multisample: wgpu::MultisampleState {
+                    count: samples,
+                    ..Default::default()
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.module,
+                    entry_point: Some(fs),
+                    compilation_options: options,
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: SCENE,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let set = |samples: u32| {
+            let x = if samples > 1 { " 4x" } else { "" };
+            [
+                pipeline(
+                    &format!("afm sky{x}"),
+                    "vs_full",
+                    "fs_sky",
+                    None,
+                    depth(false, C::GreaterEqual),
+                    false,
+                    None,
+                    samples,
+                ),
+                pipeline(
+                    &format!("afm sea{x}"),
+                    "vs_full",
+                    "fs_sea",
+                    None,
+                    depth(true, C::Greater),
+                    false,
+                    None,
+                    samples,
+                ),
+                pipeline(
+                    &format!("afm boxes{x}"),
+                    "vs_box",
+                    "fs_box",
+                    None,
+                    depth(true, C::Greater),
+                    true,
+                    Some(wgpu::Face::Back),
+                    samples,
+                ),
+                pipeline(
+                    &format!("afm glow{x}"),
+                    "vs_box",
+                    "fs_box",
+                    Some(additive),
+                    depth(false, C::Greater),
+                    true,
+                    None,
+                    samples,
+                ),
+            ]
+        };
+        let [sky, sea, boxes, glow] = set(1);
+        ScenePipes {
+            sky,
+            sea,
+            boxes,
+            glow,
+            ms: self.msaa_ok.then(|| set(4)),
+        }
+    }
+}
+
 impl Renderer {
     /// Sets the renderer up in egui's wgpu renderer (once, as the window
     /// is made); `stats` is what it reports back.
@@ -546,15 +723,6 @@ impl Renderer {
             bind_group_layouts: &[Some(&globals_layout), Some(&tex_layout)],
             immediate_size: 0,
         });
-        let depth = |write: bool, compare: wgpu::CompareFunction| {
-            Some(wgpu::DepthStencilState {
-                format: DEPTH,
-                depth_write_enabled: Some(write),
-                depth_compare: Some(compare),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            })
-        };
         let additive = wgpu::BlendState {
             color: wgpu::BlendComponent {
                 src_factor: wgpu::BlendFactor::One,
@@ -562,13 +730,6 @@ impl Renderer {
                 operation: wgpu::BlendOperation::Add,
             },
             alpha: wgpu::BlendComponent::REPLACE,
-        };
-        let inst_attrs =
-            wgpu::vertex_attr_array![0 => Float32x3, 1 => Uint32, 2 => Float32x3, 3 => Uint32];
-        let inst_layout = wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<Instance>() as u64,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &inst_attrs,
         };
         #[allow(clippy::too_many_arguments)]
         let pipeline = |label: &str,
@@ -614,115 +775,12 @@ impl Renderer {
                 cache: None,
             })
         };
-        use wgpu::CompareFunction as C;
-        let sky = pipeline(
-            "afm sky",
-            &scene_layout,
-            &city,
-            "vs_full",
-            "fs_sky",
-            SCENE,
-            None,
-            depth(false, C::GreaterEqual),
-            &[],
-            None,
-            1,
-        );
-        let sea = pipeline(
-            "afm sea",
-            &scene_layout,
-            &city,
-            "vs_full",
-            "fs_sea",
-            SCENE,
-            None,
-            depth(true, C::Greater),
-            &[],
-            None,
-            1,
-        );
-        let boxes = pipeline(
-            "afm boxes",
-            &scene_layout,
-            &city,
-            "vs_box",
-            "fs_box",
-            SCENE,
-            None,
-            depth(true, C::Greater),
-            &[Some(inst_layout.clone())],
-            Some(wgpu::Face::Back),
-            1,
-        );
-        let glow = pipeline(
-            "afm glow",
-            &scene_layout,
-            &city,
-            "vs_box",
-            "fs_box",
-            SCENE,
-            Some(additive),
-            depth(false, C::Greater),
-            &[Some(inst_layout.clone())],
-            None,
-            1,
-        );
-        let scene_ms = msaa_ok.then(|| {
-            [
-                pipeline(
-                    "afm sky 4x",
-                    &scene_layout,
-                    &city,
-                    "vs_full",
-                    "fs_sky",
-                    SCENE,
-                    None,
-                    depth(false, C::GreaterEqual),
-                    &[],
-                    None,
-                    4,
-                ),
-                pipeline(
-                    "afm sea 4x",
-                    &scene_layout,
-                    &city,
-                    "vs_full",
-                    "fs_sea",
-                    SCENE,
-                    None,
-                    depth(true, C::Greater),
-                    &[],
-                    None,
-                    4,
-                ),
-                pipeline(
-                    "afm boxes 4x",
-                    &scene_layout,
-                    &city,
-                    "vs_box",
-                    "fs_box",
-                    SCENE,
-                    None,
-                    depth(true, C::Greater),
-                    &[Some(inst_layout.clone())],
-                    Some(wgpu::Face::Back),
-                    4,
-                ),
-                pipeline(
-                    "afm glow 4x",
-                    &scene_layout,
-                    &city,
-                    "vs_box",
-                    "fs_box",
-                    SCENE,
-                    Some(additive),
-                    depth(false, C::Greater),
-                    &[Some(inst_layout.clone())],
-                    None,
-                    4,
-                ),
-            ]
-        });
+        let scene = SceneKit {
+            layout: scene_layout,
+            module: city,
+            msaa_ok,
+        };
+        let first = scene.build(device, (0, 0));
         let bright = pipeline(
             "afm bright",
             &post_layout,
@@ -862,11 +920,8 @@ impl Renderer {
             globals_bg,
             tex_layout,
             sampler,
-            sky,
-            sea,
-            boxes,
-            glow,
-            scene_ms,
+            scene,
+            scenes: vec![((0, 0), first)],
             bright,
             down,
             up,
@@ -1264,11 +1319,7 @@ impl Renderer {
         frame: (u32, u32),
         city: (u32, u32, u32, u32),
     ) {
-        let samples = if f.msaa && self.scene_ms.is_some() {
-            4
-        } else {
-            1
-        };
+        let samples = if f.msaa && self.scene.msaa_ok { 4 } else { 1 };
         let size = (city.2.max(1), city.3.max(1));
         self.ensure_targets(device, size, frame, samples);
         if std::mem::take(&mut self.veil_fresh) {
@@ -1349,6 +1400,12 @@ impl Renderer {
             self.opaque = f.opaque.min(n as u32);
             self.version = f.version;
         }
+        // the design's pipelines (made the first time it is drawn)
+        let design = design_key(&f.globals);
+        if !self.scenes.iter().any(|(k, _)| *k == design) {
+            let pipes = self.scene.build(device, design);
+            self.scenes.push((design, pipes));
+        }
         let Some(t) = self.targets.as_mut() else {
             return;
         };
@@ -1381,9 +1438,15 @@ impl Renderer {
                 }),
                 None => color(&t.scene, wgpu::LoadOp::Clear(wgpu::Color::BLACK)),
             };
-            let [sky, sea, boxes, glow] = match (&t.scene_ms, &self.scene_ms) {
+            let pipes = &self
+                .scenes
+                .iter()
+                .find(|(k, _)| *k == design)
+                .expect("made above")
+                .1;
+            let [sky, sea, boxes, glow] = match (&t.scene_ms, &pipes.ms) {
                 (Some(_), Some([a, b, c, d])) => [a, b, c, d],
-                _ => [&self.sky, &self.sea, &self.boxes, &self.glow],
+                _ => [&pipes.sky, &pipes.sea, &pipes.boxes, &pipes.glow],
             };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("afm scene"),

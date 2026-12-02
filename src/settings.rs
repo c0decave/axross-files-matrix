@@ -85,6 +85,9 @@ pub struct Settings {
     pub show_bind_mounts: bool,
     /// The machine's own island.
     pub hardware_island: bool,
+    /// The design: "matrix", "datastream" or "lightgrid" (an unknown one
+    /// reads as Matrix) - its colours, how the city is drawn and how the
+    /// camera flies ([`crate::theme`]).
     pub theme: String,
     pub mcp: McpSettings,
     /// Entries a local island reads by itself (the rest on demand).
@@ -113,6 +116,10 @@ pub struct Settings {
     pub idle_fps: u32,
     /// Smooth edges (four samples a pixel).
     pub msaa: bool,
+    /// Low detail, for weaker GPUs: the designs' costly detail (the text
+    /// glyphs, the streams of light, the sheen and the traced lines) drawn
+    /// as its mean light.
+    pub low_detail: bool,
     /// Less motion: no warp streaks, slower camera flights, still rain.
     pub reduce_motion: bool,
     /// Vivid motion: the city's fine detail and the names keep their full
@@ -185,6 +192,7 @@ impl Default for Settings {
             rain: true,
             idle_fps: 8,
             msaa: true,
+            low_detail: false,
             reduce_motion: false,
             vivid_motion: false,
             gpu: "auto".into(),

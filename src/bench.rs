@@ -44,6 +44,10 @@ pub struct BenchOptions {
     /// (round the city from the first view's distance), "teleport" (a jump
     /// every tenth of the frames).
     pub path: String,
+    /// The design drawn ([`crate::theme`]'s key: matrix, datastream,
+    /// lightgrid), and its low detail.
+    pub design: String,
+    pub low_detail: bool,
 }
 
 impl Default for BenchOptions {
@@ -60,6 +64,8 @@ impl Default for BenchOptions {
             sky: true,
             preference: Preference::Auto,
             path: "spiral".into(),
+            design: "matrix".into(),
+            low_detail: false,
         }
     }
 }
@@ -116,6 +122,8 @@ pub struct BenchReport {
     /// The variant run: the camera's path, the bloom and the guard's
     /// measuring on or off.
     pub path: String,
+    pub design: String,
+    pub low_detail: bool,
     pub bloom: bool,
     pub guard: bool,
     pub sky: bool,
@@ -182,8 +190,10 @@ impl BenchReport {
             }
         ));
         s.push_str(&format!(
-            "variant: path {}, every district open: {}, bloom {}, flash guard measuring {}, sky {}, {} samples a pixel\n",
+            "variant: path {}, design {}{}, every district open: {}, bloom {}, flash guard measuring {}, sky {}, {} samples a pixel\n",
             self.path,
+            self.design,
+            if self.low_detail { " (low detail)" } else { "" },
             if self.level_of_detail { "no" } else { "yes" },
             if self.bloom { "on" } else { "off" },
             if self.guard { "on" } else { "off" },
@@ -411,7 +421,7 @@ pub fn run(opts: &BenchOptions) -> Result<BenchReport, String> {
     let bvh_seconds = tb.elapsed().as_secs_f64();
     let (nodes, buildings, districts) = (tree.len(), l.buildings.len(), l.districts.len());
     let mut c = IslandCity::new(Ring::Local, Arc::new(l), Arc::new(bvh), Arc::new(boxes));
-    let theme = &crate::theme::MATRIX;
+    let theme = crate::theme::find(&opts.design);
     let ti = Instant::now();
     c.rebuild(theme);
     let instances_seconds = ti.elapsed().as_secs_f64();
@@ -504,6 +514,7 @@ pub fn run(opts: &BenchOptions) -> Result<BenchReport, String> {
                 params: [0.0, 1.35, 1.0, 0.1],
                 look: crate::render::far_look(side, c.layout.top),
                 lens: [2.0 * (cam.fov_y * 0.5).tan(), 0.0, 0.0, 0.0],
+                design: Globals::design_alone(theme.style, opts.low_detail),
                 ..Default::default()
             },
             instances: instances.clone(),
@@ -594,6 +605,8 @@ pub fn run(opts: &BenchOptions) -> Result<BenchReport, String> {
         flat: opts.flat,
         samples,
         path: opts.path.clone(),
+        design: theme.key.to_string(),
+        low_detail: opts.low_detail,
         bloom: opts.bloom,
         guard: opts.guard,
         sky: opts.sky,

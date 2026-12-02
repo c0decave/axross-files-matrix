@@ -28,6 +28,7 @@ struct Globals {
     overlay: vec4<f32>,     // x: egui's drawing laid over (1), y: its cross-fade from the last (1: the new only), zw: the frame's size (pixels)
     frame: vec4<f32>,       // the city's corner and size in the frame (shares of it)
     fade: vec4<f32>,        // x: how far the cross-fade under way was when a new one began, y: this frame's share of the city as shown
+    design: vec4<f32>,      // x: the design changed from, y: the design shown, z: how far the change is, w: low detail (1)
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;

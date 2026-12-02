@@ -676,6 +676,13 @@ impl IslandCity {
         self.set_instances(Arc::new(inst));
     }
 
+    /// [`IslandCity::rebuild`] for another design, the colours morphing
+    /// from what is shown (the machine's island: made here, small).
+    pub fn rebuild_morphing(&mut self, theme: &Theme, now: f32) {
+        let inst = make_instances(&self.layout, self.ring, self.offset, theme);
+        self.morph_to(Arc::new(inst), now);
+    }
+
     /// Takes instances made for this layout; the island stands where they
     /// were made for.
     pub fn set_instances(&mut self, inst: Arc<IslandInstances>) {

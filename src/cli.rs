@@ -34,6 +34,9 @@ pub struct Bench {
     /// The sky and its rain.
     pub sky: bool,
     pub path: String,
+    /// The design drawn, and its low detail.
+    pub design: String,
+    pub low_detail: bool,
     pub json: bool,
 }
 
@@ -50,6 +53,8 @@ impl Default for Bench {
             guard: true,
             sky: true,
             path: "spiral".into(),
+            design: "matrix".into(),
+            low_detail: false,
             json: false,
         }
     }
@@ -122,6 +127,8 @@ const BENCH: &[(&str, bool)] = &[
     ("--no-guard", false),
     ("--no-sky", false),
     ("--path", true),
+    ("--design", true),
+    ("--low-detail", false),
     ("--json", false),
 ];
 const DUMP: &[(&str, bool)] = &[
@@ -321,6 +328,16 @@ fn bench(args: &[String], rest: &[OsString]) -> Result<Bench, Error> {
                 b.sky = false;
             }
             "--json" => b.json = true,
+            "--low-detail" => b.low_detail = true,
+            "--design" => {
+                let v = value(args, k)?;
+                let keys: Vec<&str> = crate::theme::THEMES.iter().map(|t| t.key).collect();
+                if !keys.contains(&v) {
+                    return Err(Error(format!("--design {v}: one of {}", keys.join(", "))));
+                }
+                b.design = v.to_string();
+                k += 1;
+            }
             "--path" => {
                 let v = value(args, k)?;
                 if !PATHS.contains(&v) {
@@ -496,6 +513,17 @@ mod tests {
         assert!(p("--benchmark --frames many").is_err());
         assert!(p("--benchmark --size 12").is_err());
         assert!(p("--benchmark -- /tmp").is_err());
+        // a design to draw, its low detail; Matrix unless asked
+        assert_eq!(b.design, "matrix");
+        assert!(!b.low_detail);
+        let Ok(Command::Benchmark(b)) = p("--benchmark --design lightgrid --low-detail") else {
+            panic!()
+        };
+        assert_eq!(b.design, "lightgrid");
+        assert!(b.low_detail);
+        let e = p("--benchmark --design neon").unwrap_err().0;
+        assert!(e.contains("matrix, datastream, lightgrid"), "{e}");
+        assert!(p("--benchmark --design").is_err());
     }
 
     #[test]

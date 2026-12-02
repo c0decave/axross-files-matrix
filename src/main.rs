@@ -14,7 +14,8 @@ use axross_files_matrix::{app, cli, dump, update};
 const USAGE: &str = "axross-files-matrix [OPTIONS] [--] [FOLDER ...]
        axross-files-matrix --dump-city FOLDER [--json] [--depth N] [--anonymous[=hide|replace]]
        axross-files-matrix --benchmark [FILES] [--frames N] [--size WxH] [--all] [--flat] [--no-msaa]
-                           [--no-bloom] [--no-guard] [--no-sky] [--no-post] [--path P] [--json]
+                           [--no-bloom] [--no-guard] [--no-sky] [--no-post] [--path P]
+                           [--design D] [--low-detail] [--json]
        axross-files-matrix --help | --version | --self-test | --adapters
 
 Without folders every mountpoint the system shows is an island (pseudo file
@@ -58,6 +59,8 @@ a name that starts with a dash.
                     guard's measuring, --no-sky without the sky and its
                     rain, --no-post without all three (what each costs);
                     --path spiral|fly|orbit|teleport the camera's way;
+                    --design matrix|datastream|lightgrid the design
+                    drawn, --low-detail with its low detail;
                     --json. Each frame is drawn into a texture (no window,
                     no vsync) and waited for; the GPU's own time is said
                     where the backend has timestamp queries
@@ -162,6 +165,8 @@ fn main() -> eframe::Result {
                 guard: b.guard,
                 sky: b.sky,
                 path: b.path.clone(),
+                design: b.design.clone(),
+                low_detail: b.low_detail,
                 preference: axross_files_matrix::gpu::Preference::from_key(
                     &axross_files_matrix::settings::load(&settings_path).0.gpu,
                 ),
