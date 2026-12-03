@@ -266,9 +266,9 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          # (on a failure, the sessions' telling lines as annotations: read
-          # where the logs themselves cannot be)
-          trap 'rc=$?; if [ $rc -ne 0 ]; then for f in vr-session.log vr-script.log monado-service.log; do [ -f "$f" ] && grep -E "vr frames|--vr|panicked|rror|ailed|script:|XR_" "$f" | tail -n 12 | while IFS= read -r l; do echo "::error title=$f::${l//::/: :}"; done; done; fi' EXIT
+          # (on a failure, each session's exit and last lines as
+          # annotations: read where the logs themselves cannot be)
+          trap 'rc=$?; if [ $rc -ne 0 ]; then for f in vr-script.log vr-session.log monado-service.log; do [ -f "$f" ] && tail -n 15 "$f" | while IFS= read -r l; do echo "::error title=$f::${l//::/: :}"; done; done; fi' EXIT
           cargo build --locked --features vr
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"
           mkdir -p -m 700 "$XDG_RUNTIME_DIR"
@@ -284,18 +284,25 @@ jobs:
           for _ in $(seq 120); do [ -S "$XDG_RUNTIME_DIR/monado_comp_ipc" ] && break; sleep 0.5; done
           [ -S "$XDG_RUNTIME_DIR/monado_comp_ipc" ] || { cat monado-service.log; exit 1; }
           # (the API's validation layer: misuse of OpenXR fails the run)
-          XR_ENABLE_API_LAYERS=XR_APILAYER_LUNARG_core_validation \
-            timeout 900 target/debug/axross-files-matrix --vr --synthetic 2000 --frames 120 --no-msaa 2>&1 | tee vr-session.log
-          grep -q '^vr frames drawn 120 of 120, measured [1-9]' vr-session.log
-          # (the whole program, scripted as a player would use it: the
+          # The whole program, scripted as a player would use it: the
           # biggest island seen whole, a teleport, the inspector, a search,
           # another teleport - every frame drawn and measured, the guard
           # never veiling, no panic, every step taken; its settings and
-          # cache in a folder of its own)
-          export XDG_CONFIG_HOME="$RUNNER_TEMP/vr-config" XDG_CACHE_HOME="$RUNNER_TEMP/vr-cache"
-          XR_ENABLE_API_LAYERS=XR_APILAYER_LUNARG_core_validation \
-            timeout 1200 target/debug/axross-files-matrix --vr --synthetic 3000 --frames 400 --script 2>&1 | tee vr-script.log
+          # cache in folders of its own.
+          rc=0
+          XDG_CONFIG_HOME="$RUNNER_TEMP/vr-config" XDG_CACHE_HOME="$RUNNER_TEMP/vr-cache" \
+            XR_ENABLE_API_LAYERS=XR_APILAYER_LUNARG_core_validation \
+            timeout 1200 target/debug/axross-files-matrix --vr --synthetic 3000 --frames 400 --script --no-msaa > vr-script.log 2>&1 || rc=$?
+          echo "::notice title=scripted session::exit $rc; $(grep '^vr frames' vr-script.log || echo 'no summary line')"
+          [ "$rc" -eq 0 ]
           grep -E '^vr frames drawn 400 of 400, measured [1-9][0-9]*, guard engaged 0, veiled frames 0, islands [1-9][0-9]*, cuts ([2-9]|[1-9][0-9]+), script steps 5 of 5, inspected true$' vr-script.log
+          # (a second session after it, full detail: four samples a pixel)
+          rc=0
+          XR_ENABLE_API_LAYERS=XR_APILAYER_LUNARG_core_validation \
+            timeout 900 target/debug/axross-files-matrix --vr --synthetic 2000 --frames 120 --full-detail > vr-session.log 2>&1 || rc=$?
+          echo "::notice title=second session::exit $rc; $(grep '^vr frames' vr-session.log || echo 'no summary line')"
+          [ "$rc" -eq 0 ]
+          grep -q '^vr frames drawn 120 of 120, measured [1-9]' vr-session.log
           # (a "!" line never fails a step under bash -e: said outright)
           if grep -q 'panicked' vr-session.log vr-script.log; then echo "::error::a VR session panicked"; exit 1; fi
           exec 3>&-
