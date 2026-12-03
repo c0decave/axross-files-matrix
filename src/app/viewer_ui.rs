@@ -536,21 +536,48 @@ impl App {
         let now = self.time();
         let fade = ((now - v.shown_at) / FADE).clamp(0.0, 1.0);
         let drawn = Some((panel, shape, self.legend_rect(rect)));
-        let mut close = false;
-        let mut axross = false;
-        let mut more = false;
-        let mut cancel = false;
-        let can_ax = self.can_open(OpenHow::Axross);
-        let theme_text = t.text;
-        let muted = t.muted;
-        let strong = t.strong;
         let ctx = ui.ctx().clone();
         let v = self.viewer.as_mut().unwrap();
         v.drawn = drawn;
         if v.side.is_none_or(|(was, _)| was != left_side) {
             v.side = Some((left_side, now));
         }
-        // the picture's texture, made once
+        self.viewer_texture(&ctx);
+        let mut acts = ViewerActs::default();
+        egui::Area::new(egui::Id::unique("afm-viewer"))
+            .fixed_pos(panel.min)
+            .order(egui::Order::Foreground)
+            .show(&ctx, |ui| {
+                // (faded in as a whole: nothing laid out again for it)
+                ui.multiply_opacity(fade);
+                egui::Frame::popup(ui.style())
+                    .fill(t.surface)
+                    .show(ui, |ui| {
+                        ui.set_width(panel.width() - 16.0);
+                        ui.set_height(panel.height() - 16.0);
+                        acts = self.viewer_contents(ui);
+                    });
+            });
+        if side_changed {
+            self.cross_fade();
+        }
+        self.viewer_acts(acts);
+        if fade < 1.0
+            || self
+                .viewer
+                .as_ref()
+                .is_some_and(|v| v.view.is_none() || v.loading_more)
+        {
+            ui.ctx().request_repaint_after(Duration::from_millis(33));
+        }
+    }
+
+    /// The picture's texture, made once (in `ctx`: the egui that draws the
+    /// viewer).
+    pub(super) fn viewer_texture(&mut self, ctx: &egui::Context) {
+        let Some(v) = self.viewer.as_mut() else {
+            return;
+        };
         if v.texture.is_none()
             && let Some(Ok(View {
                 body: Body::Image { image, .. },
@@ -563,68 +590,83 @@ impl App {
                 egui::TextureOptions::LINEAR,
             ));
         }
+    }
+
+    /// The viewer's content in `ui` - its name and kind, Close, the body
+    /// (the window's panel beside the building; a headset's panel) - and
+    /// what was asked of it.
+    pub(super) fn viewer_contents(&mut self, ui: &mut Ui) -> ViewerActs {
+        let mut close = false;
+        let mut axross = false;
+        let mut more = false;
+        let mut cancel = false;
+        let can_ax = self.can_open(OpenHow::Axross);
+        let t = self.theme;
+        let theme_text = t.text;
+        let muted = t.muted;
+        let strong = t.strong;
+        let Some(v) = self.viewer.as_mut() else {
+            return ViewerActs::default();
+        };
         // (the view lent out while the panel is drawn: the panel changes
         // its page and scrolling)
         let shown = v.view.take();
-        egui::Area::new(egui::Id::unique("afm-viewer"))
-            .fixed_pos(panel.min)
-            .order(egui::Order::Foreground)
-            .show(&ctx, |ui| {
-                // (faded in as a whole: nothing laid out again for it)
-                ui.multiply_opacity(fade);
-                egui::Frame::popup(ui.style())
-                    .fill(t.surface)
-                    .show(ui, |ui| {
-                        ui.set_width(panel.width() - 16.0);
-                        ui.set_height(panel.height() - 16.0);
-                        ui.horizontal(|ui| {
-                            let kind = match &shown {
-                                Some(Ok(view)) => view.kind.label(),
-                                Some(Err(_)) => "could not be read",
-                                None => "reading",
-                            };
-                            ui.label(RichText::new(cut(&v.name, 80)).monospace().strong().color(strong));
-                            ui.label(RichText::new(format!("· {kind}")).color(muted));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                close = ui.button("Close (Esc)").clicked();
-                                if can_ax
-                                    && ui
-                                        .button("Open in axross")
-                                        .on_hover_text("axross's own viewer: its image viewer, Markdown viewer, SQLite browser, media player")
-                                        .clicked()
-                                {
-                                    axross = true;
-                                }
-                            });
-                        });
-                        ui.separator();
-                        match &shown {
-                            None => {
-                                let read = v.progress.read.load(std::sync::atomic::Ordering::Relaxed);
-                                ui.label(RichText::new(format!(
-                                    "reading … {} from {}",
-                                    crate::hw::human_bytes(read),
-                                    v.source.place()
-                                )).color(muted));
-                                cancel = ui.button("Cancel").clicked();
-                            }
-                            Some(Err(e)) => {
-                                ui.label(RichText::new(format!("It could not be read: {e}")).color(t.warn));
-                            }
-                            Some(Ok(view)) => {
-                                body(ui, view, v, theme_text, muted, &mut more);
-                            }
-                        }
-                    });
+        ui.horizontal(|ui| {
+            let kind = match &shown {
+                Some(Ok(view)) => view.kind.label(),
+                Some(Err(_)) => "could not be read",
+                None => "reading",
+            };
+            ui.label(RichText::new(cut(&v.name, 80)).monospace().strong().color(strong));
+            ui.label(RichText::new(format!("· {kind}")).color(muted));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                close = ui.button("Close (Esc)").clicked();
+                if can_ax
+                    && ui
+                        .button("Open in axross")
+                        .on_hover_text("axross's own viewer: its image viewer, Markdown viewer, SQLite browser, media player")
+                        .clicked()
+                {
+                    axross = true;
+                }
             });
-        v.view = shown;
-        if side_changed {
-            self.cross_fade();
+        });
+        ui.separator();
+        match &shown {
+            None => {
+                let read = v.progress.read.load(std::sync::atomic::Ordering::Relaxed);
+                ui.label(
+                    RichText::new(format!(
+                        "reading … {} from {}",
+                        crate::hw::human_bytes(read),
+                        v.source.place()
+                    ))
+                    .color(muted),
+                );
+                cancel = ui.button("Cancel").clicked();
+            }
+            Some(Err(e)) => {
+                ui.label(RichText::new(format!("It could not be read: {e}")).color(t.warn));
+            }
+            Some(Ok(view)) => {
+                body(ui, view, v, theme_text, muted, &mut more);
+            }
         }
-        if close {
+        v.view = shown;
+        ViewerActs {
+            close,
+            axross,
+            more,
+            cancel,
+        }
+    }
+
+    /// What the viewer's content asked for, done.
+    pub(super) fn viewer_acts(&mut self, a: ViewerActs) {
+        if a.close {
             self.close_viewer();
         }
-        if cancel {
+        if a.cancel {
             if let Some(v) = &self.viewer {
                 v.progress
                     .cancel
@@ -632,21 +674,22 @@ impl App {
             }
             self.close_viewer();
         }
-        if axross {
+        if a.axross {
             self.open_selected(OpenHow::Axross);
         }
-        if more {
+        if a.more {
             self.viewer_load_more();
         }
-        if fade < 1.0
-            || self
-                .viewer
-                .as_ref()
-                .is_some_and(|v| v.view.is_none() || v.loading_more)
-        {
-            ui.ctx().request_repaint_after(Duration::from_millis(33));
-        }
     }
+}
+
+/// What the viewer's content asked for this frame.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct ViewerActs {
+    close: bool,
+    axross: bool,
+    more: bool,
+    cancel: bool,
 }
 
 /// Text that came from a file, as laid out: at most `max` characters
