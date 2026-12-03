@@ -99,6 +99,20 @@ impl Renderer {
         self.draw_final(&mut pass, t);
     }
 
+    /// The city's boxes of `lead` (the other eye, drawn first this frame)
+    /// drawn by this eye too: one buffer, uploaded once a frame for both
+    /// eyes, not once an eye.
+    pub fn xr_share_instances(&mut self, lead: &Renderer) {
+        if lead.version == self.version {
+            return;
+        }
+        self.instances = lead.instances.clone();
+        self.capacity = lead.capacity;
+        self.count = lead.count;
+        self.opaque = lead.opaque;
+        self.version = lead.version;
+    }
+
     /// The eye's picture as shown this frame, before the veil (the city,
     /// the overlay over it; Rgba16Float, sRGB-encoded): what the eyes'
     /// guard measures.

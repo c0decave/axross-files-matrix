@@ -28,7 +28,8 @@ pub const CUT_SPACING: f32 = 0.5;
 pub const SNAP_DEG: f32 = 45.0;
 /// The smooth turn's rate (degrees a second).
 pub const SMOOTH_TURN_DEG_S: f32 = 60.0;
-/// The flight's speed (m/s) at the stick's end, boosted, and the most.
+/// The flight's speed (m/s) at the stick's end, boosted (only with the
+/// vignette), and the most.
 pub const FLY_SPEED: f32 = 12.0;
 pub const FLY_BOOST: f32 = 4.0;
 pub const FLY_MAX: f32 = 80.0;
@@ -36,6 +37,9 @@ pub const FLY_MAX: f32 = 80.0;
 /// swing far below WCAG's 0.1; never black) and its two halves (s).
 pub const BLINK_DIM: f32 = 0.2;
 pub const BLINK_HALF: f32 = 0.15;
+/// How much higher a seated player's head is set (m): a seated head is
+/// about this much lower than a standing one.
+pub const SEATED_LIFT: f32 = 0.45;
 /// The stick: past this a snap turn or a teleport's aim begins; back below
 /// the other it is let go.
 const STICK_ON: f32 = 0.7;
@@ -52,6 +56,13 @@ pub struct Comfort {
     pub vignette: bool,
     /// A short dim at each cut.
     pub blink: bool,
+    /// Seated: the head is set [`SEATED_LIFT`] higher in the city than it
+    /// is over the room's floor - a seated player sees from a standing
+    /// player's height.
+    pub seated: bool,
+    /// The panel follows the head gently when it is left out of sight
+    /// (off: it stays where it was put until asked).
+    pub panel_follows: bool,
 }
 
 impl Default for Comfort {
@@ -61,6 +72,8 @@ impl Default for Comfort {
             smooth_flight: false,
             vignette: true,
             blink: false,
+            seated: false,
+            panel_follows: false,
         }
     }
 }
@@ -114,6 +127,10 @@ pub struct Locomotion {
 enum Cut {
     Snap(f32),
     Teleport(Vec3),
+    /// A teleport, then turned to face a place.
+    Place(Vec3, Vec3),
+    /// The rig raised (or lowered) by this much: seated or standing.
+    Lift(f32),
 }
 
 impl Locomotion {
@@ -199,6 +216,11 @@ impl Locomotion {
                     match c {
                         Cut::Snap(a) => self.turn_about_head(head, a),
                         Cut::Teleport(p) => self.teleport(head, p),
+                        Cut::Place(p, face) => {
+                            self.teleport(head, p);
+                            self.face(head, face);
+                        }
+                        Cut::Lift(dy) => self.rig.position.y += dy,
                     }
                     self.pending = None;
                     self.last_cut = self.time;
@@ -212,7 +234,12 @@ impl Locomotion {
             let world_head = self.rig.mul(head);
             let fwd = world_head.dir(vec3(0.0, 0.0, -1.0));
             let right = world_head.dir(vec3(1.0, 0.0, 0.0));
-            let speed = FLY_SPEED * if w.boost { FLY_BOOST } else { 1.0 };
+            // (the boost only with the vignette: measured in VR, a flight at
+            // its boosted 48 m/s sweeps the edges of the view past the rule
+            // without it - C 10 to 13 - and within it with it, C 3 at
+            // most; at 12 m/s it reads nought without - tests/vr_gpu.rs)
+            let boost = w.boost && self.comfort.vignette;
+            let speed = FLY_SPEED * if boost { FLY_BOOST } else { 1.0 };
             let stick = |v: f32| {
                 if v.abs() < 0.15 {
                     0.0
@@ -276,6 +303,50 @@ impl Locomotion {
     fn teleport(&mut self, head: Pose, p: Vec3) {
         let feet = self.rig.point(vec3(head.position.x, 0.0, head.position.z));
         self.rig.position += p - feet;
+    }
+
+    /// The rig turned about the head so that it looks towards `p` (its
+    /// yaw only: the floor stays level).
+    fn face(&mut self, head: Pose, p: Vec3) {
+        let world_head = self.rig.mul(head);
+        let f = world_head.dir(vec3(0.0, 0.0, -1.0));
+        let to = p - world_head.position;
+        let (now, want) = (f.z.atan2(f.x), to.z.atan2(to.x));
+        if vec3(to.x, 0.0, to.z).length() < 1e-3 || vec3(f.x, 0.0, f.z).length() < 1e-3 {
+            return;
+        }
+        // (a yaw turns x towards -z: the angle on the floor, the other way)
+        let mut a = now - want;
+        while a > std::f32::consts::PI {
+            a -= std::f32::consts::TAU;
+        }
+        while a < -std::f32::consts::PI {
+            a += std::f32::consts::TAU;
+        }
+        self.turn_about_head(head, a);
+    }
+
+    /// A teleport to `feet`, facing `face` (the panel's "Teleport here", an
+    /// island seen whole): one cut, on the cuts' clock.
+    pub fn request_place(&mut self, feet: Vec3, face: Vec3) {
+        if feet.is_finite() && face.is_finite() {
+            self.pending = Some(Cut::Place(feet, face));
+        }
+    }
+
+    /// Seated or standing (the comfort setting changed): the rig raised or
+    /// lowered by [`SEATED_LIFT`] - a cut, on the cuts' clock.
+    pub fn set_seated(&mut self, seated: bool) {
+        if seated != self.comfort.seated {
+            self.comfort.seated = seated;
+            let dy = if seated { SEATED_LIFT } else { -SEATED_LIFT };
+            self.pending = Some(Cut::Lift(dy));
+        }
+    }
+
+    /// Whether a cut waits for its turn.
+    pub fn cut_pending(&self) -> bool {
+        self.pending.is_some()
     }
 
     /// A snap turn asked from the panel (controllers without a stick): as
@@ -507,6 +578,79 @@ mod tests {
 
     /// Smooth turning (opt-in) turns about the head at its rate, with the
     /// vignette.
+    /// A place asked for (an island seen whole, "Teleport here") is one
+    /// cut: the feet there, the head turned to face it; seated lifts the
+    /// head as a cut too - each on the cuts' clock.
+    #[test]
+    fn a_place_faces_its_target_and_seated_lifts_the_head() {
+        let mut l = Locomotion::new(
+            Pose {
+                orientation: Quat::IDENTITY,
+                position: vec3(5.0, 0.0, 5.0),
+            },
+            Comfort::default(),
+        );
+        let h = head();
+        let feet = vec3(100.0, 3.0, -40.0);
+        let target = vec3(100.0, 3.0, -140.0);
+        l.request_place(feet, target);
+        let m = l.step(0.011, h, &Wishes::default(), &never);
+        assert!(m.cut);
+        let w = l.rig.mul(h);
+        let under = l.rig.point(vec3(h.position.x, 0.0, h.position.z));
+        assert!((under - feet).length() < 1e-3, "{under:?}");
+        let f = w.dir(vec3(0.0, 0.0, -1.0));
+        let to = (target - w.position).normalized();
+        let flat = |v: Vec3| vec3(v.x, 0.0, v.z).normalized();
+        assert!(flat(f).dot(flat(to)) > 0.999, "{f:?} {to:?}");
+        // seated: up by the lift, but not before the cuts' clock allows
+        let y = l.rig.position.y;
+        l.set_seated(true);
+        let m = l.step(0.011, h, &Wishes::default(), &never);
+        assert!(!m.cut && l.cut_pending());
+        let mut t = 0.0;
+        while !l.step(0.011, h, &Wishes::default(), &never).cut {
+            t += 0.011;
+            assert!(t < 1.0);
+        }
+        assert!((l.rig.position.y - y - SEATED_LIFT).abs() < 1e-4);
+        assert!(t >= CUT_SPACING - 0.03, "{t}");
+        // asked again: nothing
+        l.set_seated(true);
+        assert!(!l.cut_pending());
+    }
+
+    /// Without the vignette there is no boost: the flight stays at the
+    /// stick's speed (the boosted flight is within the rule only with it).
+    #[test]
+    fn no_boost_without_the_vignette() {
+        let top = |vignette: bool| {
+            let mut l = Locomotion::new(
+                Pose {
+                    orientation: Quat::IDENTITY,
+                    position: vec3(0.0, 50.0, 0.0),
+                },
+                Comfort {
+                    smooth_flight: true,
+                    vignette,
+                    ..Comfort::default()
+                },
+            );
+            let w = Wishes {
+                fly: [0.0, 1.0],
+                boost: true,
+                ..Wishes::default()
+            };
+            let mut v = 0.0f32;
+            for _ in 0..300 {
+                v = v.max(l.step(0.011, head(), &w, &never).velocity.length());
+            }
+            v
+        };
+        assert!(top(false) <= FLY_SPEED + 1e-3, "{}", top(false));
+        assert!(top(true) > FLY_SPEED * 3.0, "{}", top(true));
+    }
+
     #[test]
     fn smooth_turns_are_opt_in() {
         let h = head();

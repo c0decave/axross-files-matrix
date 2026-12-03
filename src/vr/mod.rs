@@ -14,9 +14,13 @@
 //! - [`angular`], [`guard`], [`measure`]: the flash guard in VR - both
 //!   eyes, ten-degree fields, one veil, the head's turn told exactly
 //!   (docs/FLASH_SAFETY.md, "In VR");
-//! - `--vr` itself: [`run`].
+//! - [`world`]: a frame on the window's own core (src/app/headset.rs:
+//!   every island, the search, the inspector, the viewer - nothing on a
+//!   network), [`desk`] its panel;
+//! - `--vr` itself, OpenXR's frame loop: [`run`].
 
 pub mod angular;
+pub mod desk;
 pub mod guard;
 pub mod input;
 pub mod locomotion;
@@ -26,6 +30,7 @@ pub mod pose;
 pub mod profiles;
 pub mod run;
 pub mod session;
+pub mod world;
 
 #[cfg(test)]
 mod tests {
@@ -36,6 +41,9 @@ mod tests {
     fn nothing_in_the_vr_path_talks_to_a_network() {
         let sources = [
             ("angular.rs", include_str!("angular.rs")),
+            ("desk.rs", include_str!("desk.rs")),
+            ("world.rs", include_str!("world.rs")),
+            ("app/headset.rs", include_str!("../app/headset.rs")),
             ("guard.rs", include_str!("guard.rs")),
             ("input.rs", include_str!("input.rs")),
             ("locomotion.rs", include_str!("locomotion.rs")),

@@ -13,12 +13,13 @@ mod m11;
 use axross_files_matrix::city::{self, FrameSet, Lod};
 use axross_files_matrix::math::{Frustum, vec3};
 use axross_files_matrix::render::{FrameData, Raise, Renderer};
+use axross_files_matrix::theme::{self, Theme};
 use axross_files_matrix::vr::angular::{EyeView, HeadGrid, typical_eyes};
 use axross_files_matrix::vr::guard::{StereoGuard, measure};
 use axross_files_matrix::vr::measure::{GpuMeasure, Meta};
 use axross_files_matrix::vr::panel::{Item, Painter, PanelUi, Quad};
 use axross_files_matrix::vr::pose::{Fov, Pose, Quat};
-use axross_files_matrix::vr::run::{City, CitySource, EyeLook, ease_turn, eye_globals, fog_for};
+use axross_files_matrix::vr::run::{City, Design, EyeLook, ease_turn, eye_globals, fog_for};
 use eframe::wgpu;
 use std::sync::Arc;
 
@@ -180,19 +181,60 @@ const WORLD: f32 = 24.0;
 
 const SIZE: (u32, u32) = (176, 176);
 
-/// The city drawn for two eyes at `fps` for `seconds`, the head turned by
-/// `head(t)` (about the vertical, with the eyes' own pitch); `strobe`: the
-/// renderer's test picture flashing the whole view at 7.5 Hz; `guard`: the
-/// veil laid (false: the picture unguarded).
-fn run_city(
+/// A scene drawn in VR.
+#[derive(Clone, Copy)]
+struct Scene<'a> {
     fps: f32,
     seconds: f32,
-    head: &dyn Fn(f32) -> Quat,
+    /// The head's turn at a time (about the vertical, with the eyes' own
+    /// pitch).
+    head: &'a dyn Fn(f32) -> Quat,
+    /// The renderer's test picture flashing the whole view at 7.5 Hz.
     strobe: bool,
-    guard_on: bool,
-) -> Option<Run> {
+    /// The veil laid (false: the picture unguarded).
+    guard: bool,
+    /// The design, and its low detail.
+    design: &'static Theme,
+    low_detail: bool,
+    /// A flight through the city (m/s: the rig flown ahead and down into
+    /// it - the comfort tab's smooth flight).
+    fly: f32,
+    /// The comfort vignette (0: none; the comfort tab's follows the speed).
+    vignette: f32,
+}
+
+impl Scene<'_> {
+    fn matrix(fps: f32, seconds: f32, head: &dyn Fn(f32) -> Quat) -> Scene<'_> {
+        Scene {
+            fps,
+            seconds,
+            head,
+            strobe: false,
+            guard: true,
+            design: &theme::MATRIX,
+            low_detail: false,
+            fly: 0.0,
+            vignette: 0.0,
+        }
+    }
+}
+
+/// The city drawn for two eyes as the scene says.
+fn run_city(sc: Scene<'_>) -> Option<Run> {
+    let Scene {
+        fps,
+        seconds,
+        head,
+        strobe,
+        guard: guard_on,
+        design,
+        low_detail,
+        fly,
+        vignette,
+    } = sc;
     let (device, queue) = gpu()?;
-    let mut city = City::build(&CitySource::Synthetic(3000)).expect("a made-up city");
+    let mut city = City::synthetic(3000);
+    city.recolor(design);
     let eyes: [EyeView; 2] = typical_eyes(0.0);
     let hg = HeadGrid::for_eyes(&eyes);
     let mut guard = StereoGuard::new(hg);
@@ -248,13 +290,22 @@ fn run_city(
     let look = axross_files_matrix::render::far_look(side, top);
     let fog = fog_for(side);
     let dt = 1.0 / fps;
-    let rig = Pose {
+    let rig0 = Pose {
         orientation: Quat::IDENTITY,
         position: vec3(c.x, top * 0.8 + 20.0, c.z + side * 0.55),
     };
     let mut set = FrameSet::default();
+    let mut last_eye: Option<axross_files_matrix::math::Vec3> = None;
     for n in 0..(seconds * fps) as usize {
         let t = n as f32 * dt;
+        // (the flight: ahead and down into the city, eased in over a
+        // quarter of a second - the comfort tab's flight eases in over
+        // 0.3 s)
+        let flown = fly * (t - 0.25 * (1.0 - (-t / 0.25).exp()));
+        let rig = Pose {
+            orientation: Quat::IDENTITY,
+            position: rig0.position + vec3(0.0, -0.25, -1.0).normalized() * flown,
+        };
         let turned = head(t);
         turn = ease_turn(turn, turned.angle_to(last_turn) / dt, dt);
         last_turn = turned;
@@ -339,21 +390,28 @@ fn run_city(
                     eyes[k].in_head,
                     &items,
                     Some(&panel.bind),
-                    0.0,
+                    vignette,
                     0.0,
                 );
             }
+            let vel = last_eye.map_or(axross_files_matrix::math::Vec3::ZERO, |p| {
+                (world_head.position - p) * (1.0 / dt)
+            });
             let mut g = eye_globals(&EyeLook {
                 eye: eye_world[k],
                 fov: eyes[k].fov,
                 near,
                 clock: t,
-                motion: 0.0,
-                flow: [0.0, 0.0, 0.0, turn],
+                motion: (vel.length() / 40.0).min(1.0),
+                flow: [vel.x, vel.y, vel.z, turn],
                 look,
                 fog,
                 hover: None,
                 selected: None,
+                design: Design {
+                    low_detail,
+                    ..Design::alone(design)
+                },
             });
             // (the renderer's test picture: the whole view towards light
             // grey at 90 %)
@@ -367,7 +425,7 @@ fn run_city(
                 dt,
                 msaa: false,
                 cut: false,
-                moving: false,
+                moving: fly > 0.0,
                 bloom: true,
                 sky: true,
                 overlay: Default::default(),
@@ -392,12 +450,13 @@ fn run_city(
                 targets[k].size(),
             );
         }
+        last_eye = Some(world_head.position);
         m.finish(
             &mut enc,
             Meta {
                 head: world_head.orientation,
                 dt,
-                moving: false,
+                moving: fly > 0.0,
             },
         );
         queue.submit([enc.finish()]);
@@ -483,7 +542,7 @@ fn the_city_in_vr_is_calm_and_unveiled_at_72_90_and_120_hz() {
             ("looking about", &looking),
             ("turning 45 deg/s", &turning),
         ] {
-            let Some(r) = run_city(fps, 1.0, head, false, true) else {
+            let Some(r) = run_city(Scene::matrix(fps, 1.0, head)) else {
                 return;
             };
             eprintln!(
@@ -510,7 +569,11 @@ fn the_city_in_vr_is_calm_and_unveiled_at_72_90_and_120_hz() {
 /// rate.
 #[test]
 fn a_strobe_in_vr_is_caught_on_the_gpu_at_72_90_and_120_hz() {
-    let Some(raw) = run_city(90.0, 1.2, &still, true, false) else {
+    let Some(raw) = run_city(Scene {
+        strobe: true,
+        guard: false,
+        ..Scene::matrix(90.0, 1.2, &still)
+    }) else {
         return;
     };
     eprintln!("strobe unguarded at 90 Hz: C {:?}", raw.c);
@@ -520,7 +583,10 @@ fn a_strobe_in_vr_is_caught_on_the_gpu_at_72_90_and_120_hz() {
         raw.c
     );
     for fps in [72.0f32, 90.0, 120.0] {
-        let Some(r) = run_city(fps, 1.2, &still, true, true) else {
+        let Some(r) = run_city(Scene {
+            strobe: true,
+            ..Scene::matrix(fps, 1.2, &still)
+        }) else {
             return;
         };
         eprintln!(
@@ -529,5 +595,438 @@ fn a_strobe_in_vr_is_caught_on_the_gpu_at_72_90_and_120_hz() {
         );
         assert!(r.engaged > 0, "{fps}");
         assert!(r.c[0] <= 6 && r.c[1] <= 6, "{fps}: {:?}", r.c);
+    }
+}
+
+/// Flights through the city ahead and down, the head still: at the
+/// stick's speed with no vignette (the most a flight is without it), and
+/// boosted - the most there is - with the vignette at its full (as the
+/// comfort tab's is at that speed).
+const FLY: f32 = 12.0;
+const FLY_FAST: f32 = 48.0;
+
+/// The designs (Datastream, Lightgrid; Matrix beside them) in VR, before
+/// they are offered there: each at 72, 90 and 120 Hz, with the guard off and on, the head
+/// still, looking about and turning, and flights through the city (the
+/// stick's 12 m/s bare, the boosted 48 m/s with the vignette: the boost
+/// needs it) - in full detail and in the low detail (a headset's
+/// default). Held as the
+/// city in Matrix is: within the rule on the display with the head still
+/// and in the flight, in the world with the head looking about; never
+/// veiled with the guard on. `AFM_VR_DESIGNS` narrows the run to one
+/// design (CI: a step each).
+#[test]
+fn the_designs_in_vr_keep_the_rule_at_72_90_and_120_hz() {
+    let only = std::env::var("AFM_VR_DESIGNS").ok();
+    for design in [&theme::MATRIX, &theme::DATASTREAM, &theme::LIGHTGRID] {
+        if only.as_deref().is_some_and(|o| o != design.key) {
+            continue;
+        }
+        for low_detail in [false, true] {
+            for fps in [72.0f32, 90.0, 120.0] {
+                for (how, head, fly, vignette) in [
+                    ("still", &still as &dyn Fn(f32) -> Quat, 0.0, 0.0),
+                    ("looking about", &looking, 0.0, 0.0),
+                    ("turning 45 deg/s", &turning, 0.0, 0.0),
+                    ("flying through", &still, FLY, 0.0),
+                    ("flying fast, vignette", &still, FLY_FAST, 1.0),
+                ] {
+                    // (the guard on: when it never engaged its veil was
+                    // nought everywhere and the picture is the unguarded
+                    // one - read once for both; else the unguarded is
+                    // read too)
+                    let on = run_city(Scene {
+                        design,
+                        low_detail,
+                        fly,
+                        vignette,
+                        ..Scene::matrix(fps, 1.0, head)
+                    });
+                    let Some(on) = on else { return };
+                    let off = if on.engaged == 0 {
+                        None
+                    } else {
+                        run_city(Scene {
+                            guard: false,
+                            design,
+                            low_detail,
+                            fly,
+                            vignette,
+                            ..Scene::matrix(fps, 1.0, head)
+                        })
+                    };
+                    for (guard, r) in [(true, Some(on)), (false, off)] {
+                        let Some(r) = r else { continue };
+                        eprintln!(
+                            "{} {}at {fps} Hz, {how}, guard {}: display C {:?}, world C {:?}, engaged {}",
+                            design.key,
+                            if low_detail { "low detail " } else { "" },
+                            if guard {
+                                if r.engaged == 0 {
+                                    "on (never engaged: as off)"
+                                } else {
+                                    "on"
+                                }
+                            } else {
+                                "off"
+                            },
+                            r.c,
+                            r.world,
+                            r.engaged
+                        );
+                        let what = format!("{} {low_detail} {fps} {how} {guard}", design.key);
+                        if guard {
+                            assert_eq!(r.engaged, 0, "{what}");
+                        }
+                        match how {
+                            "still" | "flying through" | "flying fast, vignette" => {
+                                assert!(r.c[0] <= 6 && r.c[1] <= 6, "{what}: {:?}", r.c)
+                            }
+                            "looking about" => {
+                                assert!(r.world[0] <= 6 && r.world[1] <= 6, "{what}: {:?}", r.world)
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The whole program in VR without a runtime: the window's core (its
+/// islands walked and laid out on their threads, the search, the
+/// inspector), the panel, the controllers' cuts, both eyes drawn and
+/// guarded - the frames `--vr` draws, here into pictures of the test's
+/// own, read back and held to the meter. A player's script: the biggest
+/// island seen whole, a teleport, the inspector, a search, another
+/// teleport - the head held still, so the display's reading is the
+/// world's (the head's own sweep: the tests above). Nothing panics, every
+/// frame is drawn and measured, the guard never veils, the display stays
+/// within the rule.
+#[test]
+fn the_whole_program_in_vr_scripted_is_calm() {
+    use axross_files_matrix::vr::input::Hands;
+    use axross_files_matrix::vr::run::{SCRIPT, start_options};
+    use axross_files_matrix::vr::world::{Eyes, Headset};
+    let Some((device, queue)) = gpu() else { return };
+    let scratch = axross_files_matrix::testdir::Scratch::new("vr-whole");
+    let fps = 90.0f32;
+    let dt = 1.0 / fps;
+    let mut opts = start_options(&axross_files_matrix::vr::run::CitySource::Synthetic(3000));
+    opts.config_dir = Some(scratch.path().join("config"));
+    opts.cache_dir = Some(scratch.path().join("cache"));
+    opts.use_cache = false;
+    opts.step = Some(dt);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut w = Headset::new(&device, &queue, format, false, opts, true);
+    let eyes_v: [EyeView; 2] = typical_eyes(0.0);
+    let targets: Vec<wgpu::Texture> = (0..2)
+        .map(|_| {
+            texture(
+                &device,
+                SIZE,
+                format,
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            )
+        })
+        .collect();
+    let views: Vec<wgpu::TextureView> = targets
+        .iter()
+        .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()))
+        .collect();
+    let row = (SIZE.0 * 4).div_ceil(256) * 256;
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("afm vr whole read"),
+        size: (row * SIZE.1 * 2) as u64,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let [l, rr, _, _] = eyes_v[0].fov.tangents();
+    let px_per_deg = SIZE.0 as f32 / (rr - l) * std::f32::consts::PI / 180.0;
+    let field = (10.0 * px_per_deg).round() as usize;
+    let mut meters = [0, 1].map(|_| {
+        m11::M11::with_field_stride(
+            SIZE.0 as usize,
+            SIZE.1 as usize,
+            fps,
+            false,
+            field,
+            field,
+            (field / 4).max(1),
+            (field / 4).max(1),
+        )
+    });
+    let eyes_at = |t: f32| {
+        let pitch = Quat::from_axis_angle(vec3(1.0, 0.0, 0.0), -0.2);
+        let head = Pose {
+            orientation: still(t).mul(pitch),
+            position: vec3(0.0, 1.6, 0.0),
+        };
+        let stage = [0, 1].map(|k| Pose {
+            orientation: head.orientation.mul(eyes_v[k].in_head),
+            position: head.point(vec3(if k == 0 { -0.032 } else { 0.032 }, 0.0, 0.0)),
+        });
+        Eyes {
+            head,
+            stage,
+            fov: [eyes_v[0].fov, eyes_v[1].fov],
+        }
+    };
+    let hands = Hands::default();
+    let t0 = std::time::Instant::now();
+    let mut n = 0usize;
+    let frame = |w: &mut Headset, n: usize, metered: Option<&mut [m11::M11; 2]>| {
+        let t = n as f32 * dt;
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let d = w.frame(
+            &device,
+            &queue,
+            &mut enc,
+            dt,
+            &eyes_at(t),
+            &hands,
+            [&views[0], &views[1]],
+            [SIZE, SIZE],
+        );
+        if let Some(meters) = metered {
+            for (k, target) in targets.iter().enumerate() {
+                enc.copy_texture_to_buffer(
+                    target.as_image_copy(),
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &readback,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: (k as u32 * row * SIZE.1) as u64,
+                            bytes_per_row: Some(row),
+                            rows_per_image: Some(SIZE.1),
+                        },
+                    },
+                    target.size(),
+                );
+            }
+            queue.submit([enc.finish()]);
+            readback.map_async(wgpu::MapMode::Read, .., |_| {});
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            {
+                let data = readback.get_mapped_range(..).expect("mapped");
+                for (k, meter) in meters.iter_mut().enumerate() {
+                    let px: Vec<[u8; 3]> = (0..SIZE.1)
+                        .flat_map(|y| {
+                            let data = &data;
+                            (0..SIZE.0).map(move |x| {
+                                let o = (k as u32 * row * SIZE.1 + y * row + x * 4) as usize;
+                                [data[o], data[o + 1], data[o + 2]]
+                            })
+                        })
+                        .collect();
+                    meter.push(&px);
+                }
+            }
+            readback.unmap();
+        } else {
+            queue.submit([enc.finish()]);
+        }
+        d
+    };
+    // the island walked and laid out on the App's threads
+    while w.standing() == 0 {
+        assert!(t0.elapsed().as_secs() < 120, "no island stood");
+        frame(&mut w, n, None);
+        n += 1;
+    }
+    // the world placed in sight (the first cut), then settled
+    for _ in 0..60 {
+        frame(&mut w, n, None);
+        n += 1;
+    }
+    let from = n;
+    let mut step = 0;
+    let mut cuts = 0;
+    let total = (SCRIPT.last().unwrap().0 + 90) as usize;
+    for i in 0..total {
+        while let Some(&(at, act)) = SCRIPT.get(step)
+            && i as u64 >= at
+        {
+            w.act(act);
+            step += 1;
+        }
+        let d = frame(&mut w, from + i, Some(&mut meters));
+        if d.moved.cut {
+            cuts += 1;
+        }
+    }
+    let c = [meters[0].reading().c[0], meters[1].reading().c[0]];
+    eprintln!(
+        "whole program: {} frames, measured {}, cuts {cuts}, engaged {}, display C {c:?}, selected {:?}, tab {:?}, search hits {}",
+        total,
+        w.measured,
+        w.engaged(),
+        w.app.selected,
+        w.desk.tab,
+        w.app.search.as_ref().map_or(0, |s| s.hits.len())
+    );
+    assert_eq!(step, SCRIPT.len());
+    assert!(w.measured as usize >= n + total - 2);
+    assert!(cuts >= 2, "the island's place and the teleports: {cuts}");
+    assert!(w.app.selected.is_some(), "the inspector's choice");
+    assert!(w.app.search.is_some());
+    assert_eq!(w.engaged(), 0, "never veiled");
+    assert!(c[0] <= 6 && c[1] <= 6, "{c:?}");
+}
+
+/// A stereo frame's cost on this machine's GPU (lavapipe in the tests: a
+/// proxy, docs/FLASH_SAFETY.md and README "VR"): the whole program's frame
+/// at a few sizes an eye, full and low detail, each frame waited for.
+/// Said, not held (`cargo test --features vr --test vr_gpu -- --ignored
+/// frame_times`).
+#[test]
+#[ignore]
+fn vr_frame_times() {
+    use axross_files_matrix::vr::input::Hands;
+    use axross_files_matrix::vr::run::{CitySource, start_options};
+    use axross_files_matrix::vr::world::{Eyes, Headset};
+    let Some((device, queue)) = gpu() else { return };
+    let scratch = axross_files_matrix::testdir::Scratch::new("vr-times");
+    let files: usize = std::env::var("AFM_VR_FILES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(20_000);
+    let mut opts = start_options(&CitySource::Synthetic(files));
+    opts.config_dir = Some(scratch.path().join("config"));
+    opts.cache_dir = Some(scratch.path().join("cache"));
+    opts.use_cache = false;
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut w = Headset::new(&device, &queue, format, true, opts, false);
+    let eyes_v: [EyeView; 2] = typical_eyes(0.0);
+    let eyes = |t: f32| {
+        let head = Pose {
+            orientation: looking(t).mul(Quat::from_axis_angle(vec3(1.0, 0.0, 0.0), -0.2)),
+            position: vec3(0.0, 1.6, 0.0),
+        };
+        Eyes {
+            head,
+            stage: [0, 1].map(|k| Pose {
+                orientation: head.orientation.mul(eyes_v[k].in_head),
+                position: head.point(vec3(if k == 0 { -0.032 } else { 0.032 }, 0.0, 0.0)),
+            }),
+            fov: [eyes_v[0].fov, eyes_v[1].fov],
+        }
+    };
+    let hands = Hands::default();
+    let mut t = 0.0f32;
+    let mut run = |w: &mut Headset, size: (u32, u32), frames: usize| -> (f64, f64) {
+        let tex: Vec<wgpu::Texture> = (0..2)
+            .map(|_| {
+                texture(
+                    &device,
+                    size,
+                    format,
+                    wgpu::TextureUsages::RENDER_ATTACHMENT,
+                )
+            })
+            .collect();
+        let v: Vec<wgpu::TextureView> = tex
+            .iter()
+            .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()))
+            .collect();
+        let mut cpu = Vec::new();
+        let mut all = Vec::new();
+        let mut parts: Vec<[f32; 4]> = Vec::new();
+        for i in 0..frames + 10 {
+            t += 1.0 / 90.0;
+            let s = std::time::Instant::now();
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            w.frame(
+                &device,
+                &queue,
+                &mut enc,
+                1.0 / 90.0,
+                &eyes(t),
+                &hands,
+                [&v[0], &v[1]],
+                [size, size],
+            );
+            let c = s.elapsed().as_secs_f64() * 1000.0;
+            queue.submit([enc.finish()]);
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            if i >= 10 {
+                cpu.push(c);
+                all.push(s.elapsed().as_secs_f64() * 1000.0);
+                let p = w.parts;
+                parts.push([p.app, p.choose, p.panel, p.eyes]);
+            }
+        }
+        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
+        let n = parts.len().max(1) as f32;
+        let mut sum = [0.0f32; 4];
+        for p in &parts {
+            for k in 0..4 {
+                sum[k] += p[k] / n;
+            }
+        }
+        if frames > 1 {
+            eprintln!(
+                "  parts (ms): the App {:.1}, the city chosen {:.1}, the panel {:.1}, the eyes encoded {:.1}",
+                sum[0], sum[1], sum[2], sum[3]
+            );
+        }
+        (mean(&cpu), mean(&all))
+    };
+    let t0 = std::time::Instant::now();
+    while w.standing() == 0 && t0.elapsed().as_secs() < 120 {
+        run(&mut w, (64, 64), 1);
+    }
+    for _ in 0..40 {
+        run(&mut w, (64, 64), 1);
+    }
+    for low in [true, false] {
+        w.low_detail = low;
+        for side in [256u32, 512, 768] {
+            let (cpu, all) = run(&mut w, (side, side), 20);
+            eprintln!(
+                "vr frame, {files} files, {side} x {side} an eye, {}: {cpu:.1} ms on the frames' thread, {all:.1} ms drawn",
+                if low {
+                    "low detail"
+                } else {
+                    "full detail (4x MSAA)"
+                }
+            );
+        }
+    }
+}
+
+/// Smooth flight's speeds (ignored: a measure, `AFM_VR_FLY=m/s`,
+/// `AFM_VR_VIGNETTE=0..1`, `AFM_VR_DESIGNS=key`).
+#[test]
+#[ignore]
+fn vr_flight_speeds() {
+    let speed: f32 = std::env::var("AFM_VR_FLY")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(25.0);
+    let vignette: f32 = std::env::var("AFM_VR_VIGNETTE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.0);
+    let only = std::env::var("AFM_VR_DESIGNS").ok();
+    for design in [&theme::MATRIX, &theme::DATASTREAM, &theme::LIGHTGRID] {
+        if only.as_deref().is_some_and(|o| o != design.key) {
+            continue;
+        }
+        for fps in [72.0f32, 90.0, 120.0] {
+            let Some(r) = run_city(Scene {
+                design,
+                fly: speed,
+                vignette,
+                guard: false,
+                ..Scene::matrix(fps, 1.0, &still)
+            }) else {
+                return;
+            };
+            eprintln!(
+                "flight {} at {speed} m/s, vignette {vignette}, {fps} Hz: display C {:?}, world C {:?}",
+                design.key, r.c, r.world
+            );
+        }
     }
 }

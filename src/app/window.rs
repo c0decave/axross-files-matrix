@@ -5,7 +5,7 @@
 //! signals that close it. Everything else of the App - the islands, their
 //! walks and layouts, the cache, the machine, the search, the inspector's
 //! and the viewer's state - is the App's core, which needs no eframe
-//! window.
+//! window: a headset drives the same core (src/app/headset.rs).
 
 use super::*;
 

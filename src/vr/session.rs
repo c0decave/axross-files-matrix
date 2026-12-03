@@ -123,7 +123,10 @@ impl Xr {
     /// Finds the runtime, makes the GPU through it and the session. Nothing
     /// here talks to a network: the loader and the runtime are local
     /// libraries the system names (XR_RUNTIME_JSON, the active runtime).
-    pub fn start(app_name: &str) -> Result<Xr, Error> {
+    /// `scale`: the eyes' pictures this much of the runtime's recommended
+    /// size each way (the low detail: a fifth smaller; at most its
+    /// maximum).
+    pub fn start(app_name: &str, scale: f32) -> Result<Xr, Error> {
         // SAFETY: loading the Khronos loader (libopenxr_loader) by name.
         // (the desktop's: no platform data to pass)
         let entry = unsafe { xr::Entry::load(&()) }.map_err(|e| {
@@ -237,7 +240,7 @@ impl Xr {
         let view_space = session
             .create_reference_space(xr::ReferenceSpaceType::VIEW, xr::Posef::IDENTITY)
             .map_err(err("the view space"))?;
-        // the eyes' swapchains, at the runtime's recommended size
+        // the eyes' swapchains, at the runtime's recommended size (scaled)
         let formats = session
             .enumerate_swapchain_formats()
             .map_err(err("the swapchain formats"))?;
@@ -254,9 +257,14 @@ impl Xr {
         }
         let mut chains = Vec::new();
         for v in &views {
+            let scaled = |n: u32, most: u32| {
+                ((n as f32 * scale.clamp(0.25, 1.0)).round() as u32)
+                    .min(most.max(16))
+                    .clamp(16, 8192)
+            };
             let size = (
-                v.recommended_image_rect_width.clamp(16, 8192),
-                v.recommended_image_rect_height.clamp(16, 8192),
+                scaled(v.recommended_image_rect_width, v.max_image_rect_width),
+                scaled(v.recommended_image_rect_height, v.max_image_rect_height),
             );
             let handle = session
                 .create_swapchain(&xr::SwapchainCreateInfo {
