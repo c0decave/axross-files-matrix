@@ -32,9 +32,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod device_lost;
+mod headset;
 mod overlay;
 mod viewer_ui;
 mod window;
+pub use headset::{HeadsetGo, IslandRow};
 pub use viewer_ui::ViewerUi;
 #[cfg(unix)]
 pub use window::close_on_signals;
@@ -117,6 +119,11 @@ pub struct StartOptions {
     pub mcp_client: Option<Arc<Client>>,
     /// How long a system's connect may take (tests: short).
     pub connect_timeout: Option<Duration>,
+    /// A headset drives the App (`--vr`, src/vr/; [`App::for_headset`]):
+    /// nothing on a network - no axross server, no update check - nothing
+    /// opened in a desktop program, and the panel's moves are the
+    /// headset's to make ([`App::take_headset_go`]).
+    pub headset: bool,
 }
 
 impl std::fmt::Debug for dyn world::Probe {
@@ -160,6 +167,7 @@ impl Default for StartOptions {
             opener: None,
             mcp_client: None,
             connect_timeout: None,
+            headset: false,
         }
     }
 }
@@ -1244,6 +1252,8 @@ pub struct App {
     /// Settings was open last frame (its opening measures the cache).
     settings_shown: bool,
     cache_clearing: bool,
+    /// A move the headset's panel asked for ([`App::take_headset_go`]).
+    headset_go: Option<HeadsetGo>,
 }
 
 fn now_secs() -> i64 {
@@ -1470,6 +1480,7 @@ impl App {
             cache_usage: None,
             settings_shown: false,
             cache_clearing: false,
+            headset_go: None,
             opts,
         };
         if let settings::Loaded::Salvaged { keys, backup } = &loaded {
@@ -1599,7 +1610,10 @@ impl App {
             self.islands[i].expected = files + files / 6;
             self.start_walk(i, &[]);
         }
-        if self.opts.demo && self.opts.mcp_client.is_none() {
+        if self.opts.headset {
+            // (a headset: no server at all, the demo's neither)
+            self.mcp = McpState::Off;
+        } else if self.opts.demo && self.opts.mcp_client.is_none() {
             // (the demo's own server did not start: no other is looked
             // for - the demo shows nothing of this machine's)
             self.mcp = McpState::Off;
@@ -1607,8 +1621,10 @@ impl App {
         } else if self.opts.mcp && (self.settings.mcp.enabled || self.opts.demo) {
             self.connect_mcp();
         }
-        if self.opts.demo {
-            // (axross of this machine is neither asked nor run)
+        if self.opts.demo || self.opts.headset {
+            // (axross of this machine is neither asked nor run: the demo
+            // shows nothing of this machine's; a headset opens nothing in
+            // a desktop program)
             self.axross = Axross::Missing;
         } else {
             self.probe_axross();
@@ -5355,8 +5371,9 @@ impl App {
     /// Whether the chosen thing can be opened at all (and how): None for
     /// the machine's and the made-up islands.
     pub fn can_open(&self, how: OpenHow) -> bool {
-        // (anonymous: off - a program opened shows the real name and path)
-        if crate::anon::on() {
+        // (anonymous: off - a program opened shows the real name and path;
+        // a headset: a desktop program would open where no one looks)
+        if crate::anon::on() || self.opts.headset {
             return false;
         }
         let Some((i, _)) = self.selected else {
@@ -7614,11 +7631,16 @@ impl App {
             {
                 view = true;
             }
-            fly = ui.button("Fly here").clicked();
-            frame = ui
-                .button("Frame island")
-                .on_hover_text("See its whole island (Z); kept framed while it grows")
-                .clicked();
+            if self.opts.headset {
+                fly = ui.button("Teleport here").clicked();
+                frame = ui.button("See the island").clicked();
+            } else {
+                fly = ui.button("Fly here").clicked();
+                frame = ui
+                    .button("Frame island")
+                    .on_hover_text("See its whole island (Z); kept framed while it grows")
+                    .clicked();
+            }
             if can_ax {
                 let label = if ax_ready { "Open in axross" } else { "Open in axross…" };
                 if ui.button(label).on_hover_text(ax_hint).clicked() {
@@ -7641,7 +7663,7 @@ impl App {
                     open_how = Some(OpenHow::DefaultProgram);
                 }
             }
-            if !path_text.is_empty() && ui.button("Copy path").clicked() {
+            if !path_text.is_empty() && !self.opts.headset && ui.button("Copy path").clicked() {
                 // (the path as it is where it can be: escaped only when it is no text)
                 // (anonymous: the path as shown, never the real one)
                 let text = raw_path
@@ -7655,11 +7677,21 @@ impl App {
         if view {
             self.open_viewer();
         }
-        if fly {
-            self.fly_to(i, node);
-        }
-        if frame {
-            self.frame_island(i);
+        if self.opts.headset {
+            // (the headset moves the player: asked, not flown)
+            if fly {
+                self.headset_go = Some(HeadsetGo::Node(i, node));
+            }
+            if frame {
+                self.headset_go = Some(HeadsetGo::Island(i));
+            }
+        } else {
+            if fly {
+                self.fly_to(i, node);
+            }
+            if frame {
+                self.frame_island(i);
+            }
         }
         if let Some(how) = open_how {
             self.open_selected(how);
