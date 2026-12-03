@@ -33,7 +33,7 @@ def metadata(target, offline):
     args = ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target]
     if offline:
         args.append("--offline")
-    out = subprocess.run(args, cwd=ROOT, check=True, capture_output=True, text=True).stdout
+    out = subprocess.run(args, cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8").stdout
     return json.loads(out)
 
 
@@ -56,7 +56,8 @@ def texts(package):
     """(file, text) of the licence files the package carries."""
     top = Path(package["manifest_path"]).parent
     found = []
-    for path in sorted(top.rglob("*")):
+    # (sorted and named with "/" on every OS, as axross-android-buddy's)
+    for path in sorted(top.rglob("*"), key=lambda q: q.relative_to(top).as_posix()):
         rel = path.relative_to(top)
         if not path.is_file() or len(rel.parts) > 3:
             continue
@@ -75,7 +76,7 @@ def texts(package):
         except OSError:
             continue
         if text.strip():
-            found.append((str(rel), text.strip() + "\n"))
+            found.append((rel.as_posix(), text.strip() + "\n"))
     if package.get("license_file"):
         own = top / package["license_file"]
         if own.is_file() and all(f != package["license_file"] for f, _ in found):
