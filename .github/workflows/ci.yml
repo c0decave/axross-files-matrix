@@ -284,6 +284,16 @@ jobs:
           XR_ENABLE_API_LAYERS=XR_APILAYER_LUNARG_core_validation \
             timeout 900 target/debug/axross-files-matrix --vr --synthetic 2000 --frames 120 --no-msaa 2>&1 | tee vr-session.log
           grep -q '^vr frames drawn 120 of 120, measured [1-9]' vr-session.log
+          # (the whole program, scripted as a player would use it: the
+          # biggest island seen whole, a teleport, the inspector, a search,
+          # another teleport - every frame drawn and measured, the guard
+          # never veiling, no panic, every step taken; its settings and
+          # cache in a folder of its own)
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/vr-config" XDG_CACHE_HOME="$RUNNER_TEMP/vr-cache"
+          XR_ENABLE_API_LAYERS=XR_APILAYER_LUNARG_core_validation \
+            timeout 1200 target/debug/axross-files-matrix --vr --synthetic 3000 --frames 400 --script 2>&1 | tee vr-script.log
+          grep -E '^vr frames drawn 400 of 400, measured [1-9][0-9]*, guard engaged 0, veiled frames 0, islands [1-9][0-9]*, cuts ([2-9]|[1-9][0-9]+), script steps 5 of 5, inspected true$' vr-script.log
+          ! grep -q 'panicked' vr-session.log vr-script.log
           exec 3>&-
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -292,5 +302,6 @@ jobs:
           path: |
             target-vr.log
             vr-session.log
+            vr-script.log
             monado-service.log
           if-no-files-found: ignore
