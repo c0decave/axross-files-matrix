@@ -1105,10 +1105,13 @@ impl Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testdir::Scratch;
 
+    /// (the fixture's sysfs names, `0000:01:00.0`, Windows refuses: see
+    /// `linux::tests`)
+    #[cfg(unix)]
     #[test]
     fn the_fixture_machine_becomes_an_island() {
+        use crate::testdir::Scratch;
         let dir = Scratch::new("hw-island");
         linux::tests::fixture(dir.path());
         let m = linux::detect(dir.path());

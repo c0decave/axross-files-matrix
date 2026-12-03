@@ -269,13 +269,21 @@ mod tests {
         let dir = Scratch::new("dump");
         std::fs::create_dir_all(dir.path().join("src/deep")).unwrap();
         std::fs::write(dir.path().join("src/main.rs"), vec![b'x'; 300]).unwrap();
-        std::fs::write(dir.path().join("src/deep/a\nb.txt"), b"12").unwrap();
+        // (a name Windows refuses - a control character: there another
+        // of the same size, the escape not shown; always on Linux)
+        let deep = dir.path().join("src/deep");
+        let newline = crate::testdir::write_odd(&deep, std::ffi::OsStr::new("a\nb.txt"), b"12");
+        if !newline {
+            std::fs::write(deep.join("a-b.txt"), b"12").unwrap();
+        }
         std::fs::write(dir.path().join("big.iso"), vec![0u8; 10_000]).unwrap();
         let (tree, l, status, w, s) = city_of(dir.path(), None);
         let text = render(&tree, &l, &status, &DumpOptions::default(), w, s);
         assert!(text.contains("3 files, 10302 bytes"), "{text}");
         assert!(text.contains("file big.iso 10000 B"));
-        assert!(text.contains("a\\nb.txt"), "the newline escaped: {text}");
+        if newline {
+            assert!(text.contains("a\\nb.txt"), "the newline escaped: {text}");
+        }
         let json: Value = serde_json::from_str(&render(
             &tree,
             &l,
@@ -316,8 +324,9 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         let dir = Scratch::new("dump-exact");
         std::fs::write(dir.path().join("new\nline.txt"), b"1").unwrap();
+        // (APFS refuses a name that is no UTF-8: there only the rest)
         let bad = std::ffi::OsStr::from_bytes(b"bad\xff\xfeutf8.bin");
-        std::fs::write(dir.path().join(bad), b"22").unwrap();
+        let raw_made = crate::testdir::write_odd(dir.path(), bad, b"22");
         let (tree, l, status, w, s) = city_of(dir.path(), None);
         let out = render(
             &tree,
@@ -337,10 +346,11 @@ mod tests {
                 .iter()
                 .any(|n| n["name"] == "new\nline.txt" && n["path"] == "new\nline.txt")
         );
-        let b = nodes
-            .iter()
-            .find(|n| n.get("name_b64").is_some())
-            .expect("the raw bytes");
+        let b = nodes.iter().find(|n| n.get("name_b64").is_some());
+        let Some(b) = b else {
+            assert!(!raw_made, "the raw bytes");
+            return;
+        };
         let raw = crate::mcp::b64_decode(b["name_b64"].as_str().unwrap()).unwrap();
         assert_eq!(raw, b"bad\xff\xfeutf8.bin");
         assert_eq!(b["name"], "bad\\xff\\xfeutf8.bin");

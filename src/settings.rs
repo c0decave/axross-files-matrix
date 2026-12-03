@@ -894,10 +894,23 @@ mod tests {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
         assert!(matches!(load(&path).1, Loaded::NotOurs(_)));
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-        // the fallback: the user's own, never the shared folder's name
-        let fallback = crate::cache::private_temp("axross-files-matrix-config");
-        assert_ne!(fallback, std::env::temp_dir().join("axross-files-matrix"));
-        assert!(fallback.starts_with(std::env::temp_dir()));
+        // the fallback: the user's own, never the shared folder's name -
+        // under the shared temporary folder without a session folder ...
+        let name = "axross-files-matrix-config";
+        let shared = std::env::temp_dir().join(name);
+        let in_temp = crate::cache::private_temp_in(None, name);
+        assert_ne!(in_temp, shared);
+        assert!(in_temp.starts_with(std::env::temp_dir()));
+        // ... and in the session's own one ($XDG_RUNTIME_DIR, as on
+        // GitHub's runners) where there is one
+        let fallback = crate::cache::private_temp(name);
+        assert_ne!(fallback, shared);
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+        assert!(
+            fallback == in_temp || runtime.is_some_and(|r| fallback == r.join(name)),
+            "{}",
+            fallback.display()
+        );
     }
 
     /// A link in place of the settings' folder - the fallback's

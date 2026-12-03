@@ -75,7 +75,19 @@ pub struct Limits {
     pub max_depth: u32,
     /// Worker threads reading local folders.
     pub workers: usize,
+    /// Local paths at least this long (bytes) are opened folder by folder
+    /// from the island's root: the system's PATH_MAX (4096 on Linux, 1024
+    /// on macOS and the BSDs). A test plays another system's with it.
+    pub path_max: usize,
 }
+
+/// The system's PATH_MAX (the longest path it opens whole, its NUL
+/// counted).
+#[cfg(unix)]
+pub const PATH_MAX: usize = libc::PATH_MAX as usize;
+/// (Windows: the standard library makes a long path a verbatim one.)
+#[cfg(not(unix))]
+pub const PATH_MAX: usize = usize::MAX;
 
 impl Default for Limits {
     fn default() -> Limits {
@@ -86,6 +98,7 @@ impl Default for Limits {
             hard_cap: 8_000_000,
             max_depth: MAX_DEPTH,
             workers: 4,
+            path_max: PATH_MAX,
         }
     }
 }
@@ -446,17 +459,20 @@ const PIECE: usize = 8192;
 /// its place (the island's own root, as it was named). On Unix the folder
 /// is opened without following a link and read only if it still is the
 /// folder the walk saw (its device and inode): one swapped meanwhile for a
-/// link, or for another folder moved in, is not read through.
+/// link, or for another folder moved in, is not read through. `root`: the
+/// island's root (a path past `path_max` is opened from it, name by name).
 fn read_local(
     path: &Path,
+    root: &Path,
     want: Want,
     cap: usize,
     device: Option<u64>,
+    path_max: usize,
     piece: impl FnMut(Vec<Found>, bool) -> bool,
 ) -> std::io::Result<bool> {
     #[cfg(unix)]
     {
-        let fd = deep::open(path, want.follow)?;
+        let fd = deep::open(path, want.follow, root, path_max)?;
         if let Some(id) = want.id {
             let now = deep::id_of(&fd)?;
             if now != id {
@@ -467,7 +483,7 @@ fn read_local(
     }
     #[cfg(not(unix))]
     {
-        let _ = want;
+        let _ = (want, root, path_max);
         read_std(path, cap, device, piece)
     }
 }
@@ -549,12 +565,6 @@ fn read_std(
     Ok(cut)
 }
 
-/// A path at least this long is read folder by folder, each opened
-/// relative to the one above it (`openat`): no limit of a path's length
-/// (PATH_MAX, 4096 bytes) stops a walk.
-#[cfg(unix)]
-const DEEP_PATH: usize = 3000;
-
 #[cfg(unix)]
 mod deep {
     use super::{Found, Kind};
@@ -598,9 +608,28 @@ mod deep {
         (d >= 0).then_some(Fd(d))
     }
 
+    /// Whether `e` says the process (or the system) is out of descriptors.
+    fn out_of_descriptors(e: &std::io::Error) -> bool {
+        matches!(e.raw_os_error(), Some(libc::EMFILE | libc::ENFILE))
+    }
+
     /// `path`'s folder opened one name at a time, no link followed - from
-    /// the nearest folder above it this thread has open.
-    fn open_dir(path: &Path) -> std::io::Result<Fd> {
+    /// the nearest folder above it this thread has open, else from the
+    /// island's `root` (opened as it was named: on macOS the temporary
+    /// folder lies below the link /var, which a start from / refused).
+    /// Out of descriptors (macOS gives a program 256), this thread's kept
+    /// folders are let go and it is tried once more.
+    fn open_dir(path: &Path, root: &Path) -> std::io::Result<Fd> {
+        match open_dir_once(path, root) {
+            Err(e) if out_of_descriptors(&e) => {
+                OPEN.with(|o| o.borrow_mut().clear());
+                open_dir_once(path, root)
+            }
+            done => done,
+        }
+    }
+
+    fn open_dir_once(path: &Path, root: &Path) -> std::io::Result<Fd> {
         let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
         let near = OPEN.with(|o| {
             o.borrow()
@@ -611,15 +640,7 @@ mod deep {
         });
         let (skip, mut fd) = match near {
             Some((n, d)) => (n, d),
-            None => {
-                let start = if path.is_absolute() { c"/" } else { c"." };
-                // SAFETY: a NUL-ended path
-                let fd = Fd(unsafe { libc::open(start.as_ptr(), flags) });
-                if fd.0 < 0 {
-                    return Err(last_error());
-                }
-                (0, fd)
-            }
+            None => start(path, root)?,
         };
         let fd = {
             for c in path.components().skip(skip) {
@@ -647,11 +668,42 @@ mod deep {
         Ok(fd)
     }
 
-    /// The folder at `path`, its last name no link unless `follow` (a path
-    /// too long to be used as one: opened name by name, none a link).
-    pub fn open(path: &Path, follow: bool) -> std::io::Result<Fd> {
-        if path.as_os_str().len() >= super::DEEP_PATH {
-            return open_dir(path);
+    /// Where a folder-by-folder opening of `path` starts, and the names of
+    /// `path` already passed: the island's root when `path` lies below it
+    /// (its own links followed, as the walk's root is), else `/` or `.`.
+    fn start(path: &Path, root: &Path) -> std::io::Result<(usize, Fd)> {
+        let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
+        if path.starts_with(root)
+            && let Ok(c) = CString::new(root.as_os_str().as_bytes())
+        {
+            // SAFETY: a NUL-ended path
+            let fd = Fd(unsafe { libc::open(c.as_ptr(), flags) });
+            if fd.0 >= 0 {
+                return Ok((root.components().count(), fd));
+            }
+            let e = last_error();
+            // (a root itself too long to be opened whole: from / then)
+            if e.raw_os_error() != Some(libc::ENAMETOOLONG) {
+                return Err(e);
+            }
+        }
+        let start = if path.is_absolute() { c"/" } else { c"." };
+        // SAFETY: a NUL-ended path
+        let fd = Fd(unsafe { libc::open(start.as_ptr(), flags | libc::O_NOFOLLOW) });
+        if fd.0 < 0 {
+            return Err(last_error());
+        }
+        Ok((0, fd))
+    }
+
+    /// The folder at `path`, its last name no link unless `follow`. A path
+    /// too long to be opened whole - `path_max` or more, or one the system
+    /// calls too long - is opened name by name from the island's `root`,
+    /// none a link.
+    pub fn open(path: &Path, follow: bool, root: &Path, path_max: usize) -> std::io::Result<Fd> {
+        // (PATH_MAX counts the NUL at the end)
+        if path.as_os_str().len() >= path_max {
+            return open_dir(path, root);
         }
         let c = CString::new(path.as_os_str().as_bytes()).map_err(std::io::Error::other)?;
         let mut flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
@@ -661,7 +713,11 @@ mod deep {
         // SAFETY: a NUL-ended path
         let fd = Fd(unsafe { libc::open(c.as_ptr(), flags) });
         if fd.0 < 0 {
-            return Err(last_error());
+            let e = last_error();
+            if e.raw_os_error() == Some(libc::ENAMETOOLONG) {
+                return open_dir(path, root);
+            }
+            return Err(e);
         }
         Ok(fd)
     }
@@ -854,6 +910,28 @@ struct Done {
     result: Option<std::io::Result<bool>>,
 }
 
+/// macOS starts a program with 256 descriptors (its soft limit), and a
+/// deep walk keeps up to 32 folders open a reader, four readers an island:
+/// the soft limit raised once to what the system allows (OPEN_MAX, 10240,
+/// at most) - as Go's runtime does there.
+#[cfg(target_os = "macos")]
+fn more_descriptors() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: a zeroed struct getrlimit fills, then setrlimit reads
+        unsafe {
+            let mut r: libc::rlimit = std::mem::zeroed();
+            if libc::getrlimit(libc::RLIMIT_NOFILE, &mut r) == 0 {
+                let want = r.rlim_max.min(10240);
+                if r.rlim_cur < want {
+                    r.rlim_cur = want;
+                    libc::setrlimit(libc::RLIMIT_NOFILE, &r);
+                }
+            }
+        }
+    });
+}
+
 #[allow(clippy::too_many_arguments)]
 fn walk_local(
     root: PathBuf,
@@ -864,6 +942,8 @@ fn walk_local(
     requests: Receiver<NodeId>,
     cancel: Arc<AtomicBool>,
 ) {
+    #[cfg(target_os = "macos")]
+    more_descriptors();
     let device = match std::fs::metadata(&root) {
         Ok(m) if m.is_dir() => cfg!(unix).then(|| device_of(&m)),
         Ok(_) => {
@@ -902,6 +982,8 @@ fn walk_local(
         let rx = job_rx.clone();
         let tx = done_tx.clone();
         let cap = limits.per_dir;
+        let path_max = limits.path_max;
+        let root = root.clone();
         let c = cancel.clone();
         let _ = std::thread::Builder::new()
             .name(format!("afm-read-{k}"))
@@ -916,26 +998,34 @@ fn walk_local(
                         break;
                     }
                     let dir = job.dir;
-                    let result = read_local(&job.path, job.want, cap, device, |found, more| {
-                        // (the last piece goes with the result below)
-                        if !more {
-                            let _ = tx.send(Done {
+                    let result = read_local(
+                        &job.path,
+                        &root,
+                        job.want,
+                        cap,
+                        device,
+                        path_max,
+                        |found, more| {
+                            // (the last piece goes with the result below)
+                            if !more {
+                                let _ = tx.send(Done {
+                                    dir,
+                                    found,
+                                    more: true,
+                                    result: None,
+                                });
+                                return true;
+                            }
+                            tx.send(Done {
                                 dir,
                                 found,
-                                more: true,
+                                more,
                                 result: None,
-                            });
-                            return true;
-                        }
-                        tx.send(Done {
-                            dir,
-                            found,
-                            more,
-                            result: None,
-                        })
-                        .is_ok()
-                            && !c.load(Ordering::Relaxed)
-                    });
+                            })
+                            .is_ok()
+                                && !c.load(Ordering::Relaxed)
+                        },
+                    );
                     if tx
                         .send(Done {
                             dir,
@@ -1674,7 +1764,7 @@ mod tests {
             id: None,
             follow: true,
         };
-        read_local(ro, want, 200, None, |f, _| {
+        read_local(ro, ro, want, 200, None, PATH_MAX, |f, _| {
             found.extend(f);
             true
         })
@@ -1709,11 +1799,16 @@ mod tests {
         std::fs::create_dir_all(root.join("a/b/c")).unwrap();
         std::fs::write(root.join("a/one.txt"), b"12345").unwrap();
         std::fs::write(root.join("a/b/c/two.rs"), vec![0u8; 1000]).unwrap();
-        std::fs::write(root.join("new\nline.txt"), b"x").unwrap();
+        // (names Windows refuses - a control character - and APFS - no
+        // UTF-8: made where the file system takes them, always on Linux)
+        let newline = crate::testdir::write_odd(root, OsStr::new("new\nline.txt"), b"x");
+        #[cfg(unix)]
+        let latin1 = {
+            use std::os::unix::ffi::OsStrExt;
+            crate::testdir::write_odd(root, OsStr::from_bytes(b"caf\xe9.bin"), b"yz")
+        };
         #[cfg(unix)]
         {
-            use std::os::unix::ffi::OsStrExt;
-            std::fs::write(root.join(OsStr::from_bytes(b"caf\xe9.bin")), b"yz").unwrap();
             // a loop: a link back up, never followed
             std::os::unix::fs::symlink(root, root.join("a/b/loop")).unwrap();
             std::os::unix::fs::symlink("/nonexistent", root.join("dangling")).unwrap();
@@ -1723,13 +1818,13 @@ mod tests {
         assert!(status.error.is_none());
         assert_eq!(find(&t, "one.txt").unwrap().size, 5);
         assert_eq!(find(&t, "two.rs").unwrap().size, 1000);
-        assert!(find(&t, "new\nline.txt").is_some());
+        assert_eq!(find(&t, "new\nline.txt").is_some(), newline);
         #[cfg(unix)]
         {
             assert_eq!(find(&t, "loop").unwrap().kind, Kind::Link);
             assert_eq!(find(&t, "dangling").unwrap().kind, Kind::Link);
             let raw = crate::tree::os_from_bytes(b"caf\xe9.bin");
-            assert!(t.nodes.iter().any(|n| *n.name == *raw));
+            assert_eq!(t.nodes.iter().any(|n| *n.name == *raw), latin1);
         }
         // folders are read; the totals add up
         assert_eq!(find(&t, "c").unwrap().listing, Listing::Listed);
@@ -1741,7 +1836,7 @@ mod tests {
             .map(|n| n.size)
             .sum();
         assert_eq!(find(&t, "a").unwrap().total, 1005 + links);
-        assert!(t.root().total >= 1006);
+        assert!(t.root().total >= 1005 + u64::from(newline));
         // paths come back from the chain
         let two = t
             .nodes
@@ -1959,6 +2054,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn folders_past_the_length_of_a_path_are_read() {
+        let _one = one_deep_walk();
         // (1500 levels: the path is longer than PATH_MAX; read folder by
         // folder, relative)
         let dir = Scratch::new("past-path-max");
@@ -1985,6 +2081,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_chain_thousands_deep_costs_a_call_a_folder() {
+        let _one = one_deep_walk();
         // (2500 levels, far past the length of a path: read from the
         // nearest open folder above, never all the names from / again - not
         // quadratic)
@@ -2005,13 +2102,22 @@ mod tests {
         );
         let opened = deep::OPENED.load(std::sync::atomic::Ordering::Relaxed) - before;
         // (a few calls a deep folder - its own name, the readers taking
-        // turns, a start from / for each - never one per level above it:
+        // turns, a start from the root for each - never one per level above it:
         // the former way took millions here)
         assert!(opened < made * 8, "{opened} calls for {made} levels");
         eprintln!(
             "{made} levels in {:?}, {opened} folders opened one by one",
             t0.elapsed()
         );
+    }
+
+    /// Held by each test whose walk opens folders name by name (a chain
+    /// past a PATH_MAX - macOS's 1024 too): one at a time, the count of
+    /// [`deep::OPENED`] is one walk's.
+    #[cfg(unix)]
+    fn one_deep_walk() -> std::sync::MutexGuard<'static, ()> {
+        static DEEP: Mutex<()> = Mutex::new(());
+        DEEP.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// A chain of `levels` folders "dd" below `root` with bottom.txt at its
@@ -2251,6 +2357,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn folders_past_the_deepest_level_are_marked_not_entered() {
+        let _one = one_deep_walk();
         // (a chain 1100 deep: read to the default's 1024 levels, the next
         // folder shown as not entered)
         let dir = Scratch::new("past-max-depth");
@@ -2266,6 +2373,105 @@ mod tests {
                 .iter()
                 .filter(|n| n.kind == Kind::Dir && n.listing != Listing::NotEntered)
                 .all(|n| n.listing == Listing::Listed)
+        );
+    }
+
+    /// A chain past macOS's PATH_MAX (1024) below a root named through a
+    /// link (macOS's temporary folder lies below the link /var), walked
+    /// as macOS walks it: past 1024 bytes name by name from the root.
+    /// (Before: whole paths up to 3000 bytes - refused there past 1024, the
+    /// walk ended 473 levels down - and a start from /, refused at /var.)
+    #[cfg(unix)]
+    #[test]
+    fn a_chain_past_macos_s_path_max_below_a_linked_root_is_read() {
+        let _one = one_deep_walk();
+        let dir = Scratch::new("macos-path-max");
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let made = deep_chain(&real, 1100, c"d");
+        let linked = dir.path().join("linked");
+        std::os::unix::fs::symlink(&real, &linked).unwrap();
+        // (the chain reaches past 1024 bytes well before the deepest level)
+        assert!(linked.as_os_str().len() + 2 * 600 > 1024);
+        let macos = Limits {
+            path_max: 1024,
+            ..Limits::default()
+        };
+        // the default's deepest level reached, the next not entered
+        let before = deep::OPENED.load(std::sync::atomic::Ordering::Relaxed);
+        let (t, status) = walk_blocking(local(&linked), macos, OsStr::new("r"));
+        assert!(status.error.is_none(), "{status:?}");
+        // (every folder past 1024 bytes opened name by name: one call
+        // each at least)
+        let long = (1..=MAX_DEPTH as usize)
+            .filter(|d| linked.as_os_str().len() + 2 * d >= 1024)
+            .count();
+        let opened = deep::OPENED.load(std::sync::atomic::Ordering::Relaxed) - before;
+        assert!(opened >= long, "{opened} opened name by name, {long} long");
+        let deepest = (0..t.len() as NodeId).max_by_key(|&i| t.depth(i)).unwrap();
+        assert_eq!(t.depth(deepest), MAX_DEPTH as usize + 1);
+        assert_eq!(t.nodes[deepest as usize].listing, Listing::NotEntered);
+        assert!(
+            t.nodes
+                .iter()
+                .filter(|n| n.kind == Kind::Dir && n.listing != Listing::NotEntered)
+                .all(|n| n.listing == Listing::Listed)
+        );
+        // deeper allowed: to the bottom
+        let (t, status) = walk_blocking(
+            local(&linked),
+            Limits {
+                max_depth: 4000,
+                ..macos
+            },
+            OsStr::new("r"),
+        );
+        assert!(status.error.is_none(), "{status:?}");
+        let b = t
+            .nodes
+            .iter()
+            .position(|n| n.name.as_ref() == OsStr::new("bottom.txt"))
+            .expect("found at the bottom");
+        assert_eq!(t.depth(b as NodeId), made + 1);
+        assert!(
+            t.nodes
+                .iter()
+                .all(|n| n.kind != Kind::Dir || n.listing == Listing::Listed)
+        );
+    }
+
+    /// A path the system calls too long though the walk took it for short
+    /// enough (a limit it did not know: ENAMETOOLONG) is opened name by
+    /// name from the root all the same - here Linux's own 4096, the walk
+    /// told of none.
+    #[cfg(unix)]
+    #[test]
+    fn a_path_the_system_calls_too_long_is_opened_name_by_name() {
+        let _one = one_deep_walk();
+        let dir = Scratch::new("too-long");
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        // (1500 levels of "dd": 4500 bytes, past any PATH_MAX)
+        let made = make_deep(&real, 1500);
+        let linked = dir.path().join("linked");
+        std::os::unix::fs::symlink(&real, &linked).unwrap();
+        let limits = Limits {
+            path_max: usize::MAX,
+            max_depth: 4000,
+            ..Limits::default()
+        };
+        let (t, status) = walk_blocking(local(&linked), limits, OsStr::new("r"));
+        assert!(status.error.is_none(), "{status:?}");
+        let b = t
+            .nodes
+            .iter()
+            .position(|n| n.name.as_ref() == OsStr::new("bottom.txt"))
+            .expect("found at the bottom");
+        assert_eq!(t.depth(b as NodeId), made + 1);
+        assert!(
+            t.nodes
+                .iter()
+                .all(|n| n.kind != Kind::Dir || n.listing == Listing::Listed)
         );
     }
 

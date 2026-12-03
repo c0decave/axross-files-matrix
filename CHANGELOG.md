@@ -170,8 +170,11 @@ The first release: the MVP of the spec.
   0 stills it), one a second unfocused.
 - **Every folder is read once**: a big folder streaming in pieces or pages
   is never read again when the window asks for it meanwhile (it was
-  counted twice). Folders past the longest path a system takes are read
-  folder by folder (`openat`).
+  counted twice). Folders past the longest path a system takes - its own
+  PATH_MAX (1024 bytes on macOS, 4096 on Linux), or any path it calls too
+  long - are read folder by folder (`openat`) from the island's root, its
+  own links followed as named (macOS's temporary folder lies below the
+  link `/var`); macOS's 256 descriptors are raised to what it allows.
 - **Answers read into typed, bounded shapes**: lists cut at their bound
   and the rest skipped unbuilt, strings cut, wrong types counted as
   missing; no answer is held as a generic JSON tree (four million tiny

@@ -577,12 +577,18 @@ pub(crate) mod tests {
     use super::*;
     use crate::testdir::Scratch;
 
+    // (the fixtures hold sysfs's names - `0000:01:00.0`, `b8:1` - which
+    // Windows refuses, or takes `b8:1` for the stream "1" of the file
+    // "b8": made on Unix only, where this reader's names are taken as
+    // they are; the reader itself runs on Linux only)
+    #[cfg(unix)]
     fn put(root: &Path, rel: &str, text: &str) {
         let p = root.join(rel.trim_start_matches('/'));
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, text).unwrap();
     }
 
+    #[cfg(unix)]
     fn put_raw(root: &Path, rel: &str, bytes: &[u8]) {
         let p = root.join(rel.trim_start_matches('/'));
         fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -608,6 +614,7 @@ pub(crate) mod tests {
         r
     }
 
+    #[cfg(unix)]
     pub fn fixture(root: &Path) {
         put(
             root,
@@ -709,6 +716,7 @@ pub(crate) mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn reads_a_fixture_machine() {
         let dir = Scratch::new("hw");
@@ -762,6 +770,7 @@ pub(crate) mod tests {
         assert_eq!(t[3], (50, 100));
     }
 
+    #[cfg(unix)]
     #[test]
     fn layered_and_pooled_storage_reaches_its_disks() {
         let dir = Scratch::new("hw-layers");
