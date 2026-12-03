@@ -683,10 +683,15 @@ fn a_system_that_grows_after_its_connect_is_framed_again() {
         a.system_island("sftp-box")
             .is_some_and(|i| a.islands[i].status.done && a.islands[i].city.is_some())
     });
-    // the flights and re-framings play out
-    for _ in 0..240 {
+    // the flights and re-framings play out (on the wall clock: a slow
+    // machine steps fewer frames in a flight's time - then on until the
+    // camera has landed, half a minute at most)
+    let t0 = std::time::Instant::now();
+    let mut n = 0;
+    while n < 240 || (h.state().camera.flying() && t0.elapsed() < Duration::from_secs(30)) {
         h.step();
         h.state_mut().pump(Duration::from_millis(2));
+        n += 1;
     }
     let app = h.state_mut();
     let i = island_of(app, "sftp-box");
