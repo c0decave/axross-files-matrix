@@ -706,12 +706,24 @@ fn the_designs_in_vr_keep_the_rule_at_72_90_and_120_hz() {
 /// within the rule.
 #[test]
 fn the_whole_program_in_vr_scripted_is_calm() {
+    whole_program(90.0, &still, true);
+}
+
+/// The same at Monado's simulated headset's pace in CI (20 frames a
+/// second), the head wobbling (its default movement) - said, the display's
+/// reading not held (the head's own motion).
+#[test]
+#[ignore]
+fn the_whole_program_in_vr_as_on_monado() {
+    whole_program(20.0, &|t: f32| Quat::yaw((t * 0.8).sin() * 0.3), false);
+}
+
+fn whole_program(fps: f32, head_turn: &dyn Fn(f32) -> Quat, hold_display: bool) {
     use axross_files_matrix::vr::input::Hands;
     use axross_files_matrix::vr::run::{SCRIPT, start_options};
     use axross_files_matrix::vr::world::{Eyes, Headset};
     let Some((device, queue)) = gpu() else { return };
     let scratch = axross_files_matrix::testdir::Scratch::new("vr-whole");
-    let fps = 90.0f32;
     let dt = 1.0 / fps;
     let mut opts = start_options(&axross_files_matrix::vr::run::CitySource::Synthetic(3000));
     opts.config_dir = Some(scratch.path().join("config"));
@@ -760,7 +772,7 @@ fn the_whole_program_in_vr_scripted_is_calm() {
     let eyes_at = |t: f32| {
         let pitch = Quat::from_axis_angle(vec3(1.0, 0.0, 0.0), -0.2);
         let head = Pose {
-            orientation: still(t).mul(pitch),
+            orientation: head_turn(t).mul(pitch),
             position: vec3(0.0, 1.6, 0.0),
         };
         let stage = [0, 1].map(|k| Pose {
@@ -871,7 +883,9 @@ fn the_whole_program_in_vr_scripted_is_calm() {
     assert!(w.app.selected.is_some(), "the inspector's choice");
     assert!(w.app.search.is_some());
     assert_eq!(w.engaged(), 0, "never veiled");
-    assert!(c[0] <= 6 && c[1] <= 6, "{c:?}");
+    if hold_display {
+        assert!(c[0] <= 6 && c[1] <= 6, "{c:?}");
+    }
 }
 
 /// A stereo frame's cost on this machine's GPU (lavapipe in the tests: a
