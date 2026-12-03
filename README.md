@@ -648,14 +648,20 @@ folder and files only you can read.
 
 *Work in progress (P0, the desktop; not yet in a release).* Built with the
 `vr` feature (off by default: without it the program and its crates are as
-they are), `axross-files-matrix --vr [FOLDER]` shows the city in a VR
-headset through the desktop's OpenXR runtime - plain Khronos OpenXR, no
-vendor SDK, no engine:
+they are), `axross-files-matrix --vr` shows the program in a VR headset
+through the desktop's OpenXR runtime - plain Khronos OpenXR, no vendor SDK,
+no engine. The headset drives the window's own core: every island the
+window shows (the mountpoints, the folders added in Sources, the system's
+own trees, the machine), the walk cache, the search, the inspector and the
+viewer - only axross's remote systems stay in the window (they go through
+its server: nothing on a network in VR):
 
 ```sh
 cargo build --release --features vr
-axross-files-matrix --vr ~/src          # a folder (default: home)
+axross-files-matrix --vr                # what the window shows
+axross-files-matrix --vr ~/src          # these folders alone
 axross-files-matrix --vr --demo         # a made-up city: nothing of this machine's read
+axross-files-matrix --vr --seated       # a standing player's height, seated
 ```
 
 - **Runtimes and headsets.** Linux: Monado (Index, Vive, WMR headsets and
@@ -669,13 +675,30 @@ axross-files-matrix --vr --demo         # a made-up city: nothing of this machin
   with their own bindings (a vendor's profile only where the runtime has
   its extension). The trigger points and chooses, the right stick pushed
   ahead aims a teleport, left or right turns 45 degrees, the left menu
-  button shows the panel (inspector, search with a keyboard of its own,
-  viewer, comfort).
+  button shows the panel: the islands (Go: one seen whole), the window's
+  inspector (Teleport here, See the island, View here; no desktop
+  program is opened from a headset), the search with a keyboard of its
+  own (every island; a hit teleports there), the window's viewer, comfort.
 - **Comfort.** Teleport and snap turns by default; smooth flight and
-  smooth turns in the panel, with a vignette. No warp in VR.
-- **Design.** VR shows Matrix. Datastream and Lightgrid (the window's
-  *Settings › Design*) are not offered in VR yet: their flash readings
-  are the window's, not yet a headset's.
+  smooth turns in the panel, with a vignette (its boost only with the
+  vignette). Seated or standing (seated
+  sets the head 0.45 m higher: a standing player's view). The panel stays
+  where it was put; "The panel follows me" lets it glide back before you
+  when you turn away, "Bring the panel here" once. Every teleport, snap
+  turn, Go and height change is a cut on one clock - at most two a
+  second. No warp in VR.
+- **Detail.** The low detail is a headset's default: one sample a pixel,
+  the designs' cheaper shading and the eyes' pictures a fifth smaller
+  each way than the runtime recommends (`--full-detail`: its whole size,
+  four samples a pixel; the Comfort tab switches the shading and samples
+  while running).
+- **Design.** Matrix, Datastream and Lightgrid, in the Comfort tab (the
+  window's setting, shared): each measured in VR at 72, 90 and 120 Hz,
+  the guard off and on, in full and low detail.
+- **Smooth flight's boost needs the vignette.** Without the vignette the
+  flight stays at the stick's 12 m/s: boosted (48 m/s) it sweeps the
+  edges of the view past the flash rule, within it only with the
+  vignette.
 - **Photosensitivity.** The flash guard measures both eyes on 10-degree
   fields of the head's angles, lays the same veil on both, and tells the
   head's turn from its pose; everything shown, the panels too, is inside
@@ -687,8 +710,11 @@ axross-files-matrix --vr --demo         # a made-up city: nothing of this machin
 What this program guarantees, in VR as in the window:
 
 - **The files stay on this machine.** `--vr` reads local folders and
-  mounts only: no axross MCP server, no update check, no socket - nothing
-  in the VR code talks to a network (a test reads its sources for it).
+  mounts only: no axross MCP server (the demo's neither), no update check,
+  the axross program not asked, no socket - nothing in the VR code talks
+  to a network (a test reads its sources for it, another starts the
+  window's core as a headset does and holds it to that, whatever the
+  options ask).
   The runtime gets the eyes' pictures and nothing else; the search's
   keyboard is the program's own, never the system's.
 - **No telemetry crate.** None of the crates the program is built from -

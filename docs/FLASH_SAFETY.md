@@ -512,9 +512,23 @@ second) runs on another grid, `src/vr/guard.rs`:
   at the head's angles, eased in over 0.15 s and out over 0.4 s. The
   panel's changes as a whole (a tab, shown or hidden) cross-fade over
   0.3 s, at most twice a second; the stick scrolls it at most about eight
-  lines a second. Vivid motion is not offered in VR, nor are the designs
-  (Datastream, Lightgrid: measured in the window above, not in VR) - VR
-  shows Matrix.
+  lines a second; what the program changes in it (a walk's counts, a
+  line said) shows when it is next drawn, at most every quarter of a
+  second. Vivid motion is not offered in VR.
+- **Smooth flight's boost only with the vignette.** Measured in VR (Matrix,
+  the head still, no vignette): the stick's 12 m/s reads C 0 on the
+  display, 25 m/s C 6 - 7, the boosted 48 m/s C 10 - 13 - the city's edges
+  swept through the view's edges, where the window's 60 Hz and motion
+  blends would have calmed it. With the vignette at its full, as the
+  comfort tab's is from 18 m/s, 25 m/s reads C 0 and 48 m/s C 1 - 3. So
+  with the vignette turned off the flight stays at 12 m/s: the boost
+  needs it.
+- **The designs** (Datastream, Lightgrid) are offered in VR, measured
+  there as below - each at 72, 90 and 120 Hz, guard off and on, in full
+  and low detail.
+- **The whole program.** The headset drives the window's own core: every
+  island, the inspector, the search, the viewer, in the panel - all of it
+  inside the picture the guard measures.
 
 - **The veil at its strongest from the first.** In the window the veil
   is 85 % from four transitions in a second and 95 % from six; in VR it is
@@ -573,6 +587,38 @@ The display's readings with the head moving are the head's own sweep of
 the city across the display (the window calms a turn of its view with its
 60 Hz and motion blends, both off in VR: blended against the head they
 would smear the world).
+
+**The designs in VR.** `tests/vr_gpu.rs`
+(`the_designs_in_vr_keep_the_rule_at_72_90_and_120_hz`) draws the same
+city in each design for two eyes at 72, 90 and 120 Hz, in full detail and
+in the low detail (a headset's default), the head still, looking about,
+turning 45 degrees a second, and flying through the city ahead and down -
+at the stick's 12 m/s with no vignette (the most a flight is without it)
+and boosted to 48 m/s with the vignette at its full (as the comfort tab's
+is from 18 m/s; the boost needs it). Each with the guard on; it never
+engaged, so its veil was nought everywhere and the picture is the
+unguarded one (a run it engages in is read unguarded too). The worse eye,
+over the three rates and both details:
+
+| Design | still (display) | looking about (display / world) | turning (display / world) | 12 m/s, no vignette (display) | 48 m/s, vignette (display) | veiled |
+|---|---|---|---|---|---|---|
+| Matrix | C 0 | C 19 - 22 / C 0 | C 17 - 19 / C 0 | C 0 | C 2 - 3 | never |
+| Datastream | C 0 | C 16 - 21 / C 0 | C 17 / C 0 | C 0 | C 1 | never |
+| Lightgrid | C 0 | C 15 - 23 / C 0 | C 16 - 19 / C 0 | C 0 | C 2 - 4 | never |
+
+Held: the display with the head still and in both flights, the world with
+the head looking about - as for Matrix above; the display's readings with
+the head moving are its own sweep. So the designs are offered in VR.
+
+**The whole program in VR.** `the_whole_program_in_vr_scripted_is_calm`
+runs the frames `--vr` draws - the window's core with its island walked
+and laid out on its threads, the panel, the guard on its measure of both
+eyes - headless into pictures of the test's own at 90 Hz, a player's
+script played (the island seen whole, a teleport, the inspector, a
+search, another teleport: three cuts): C 1 in each eye on the display (the
+head still), never veiled. CI runs the same script through Monado's
+simulated headset (`--vr --script`) and holds it to every frame drawn and
+measured, the guard never engaged and no veil.
 
 **Not claimed in VR.** These are the eyes' pictures as the program draws
 them at test sizes, on a software renderer, not a headset: what the lenses
