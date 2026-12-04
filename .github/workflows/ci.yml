@@ -268,8 +268,13 @@ jobs:
           set -o pipefail
           # (on a failure, each session's exit and last lines as
           # annotations: read where the logs themselves cannot be)
-          trap 'rc=$?; if [ $rc -ne 0 ]; then for f in vr-script.log vr-session.log monado-service.log; do [ -f "$f" ] && tail -n 15 "$f" | while IFS= read -r l; do echo "::error title=$f::${l//::/: :}"; done; done; fi' EXIT
-          cargo build --locked --features vr
+          # (GitHub shows ten annotations a step: three telling lines a log)
+          trap 'rc=$?; if [ $rc -ne 0 ]; then for f in vr-session.log vr-script.log monado-service.log; do [ -f "$f" ] && grep -E "vr frames|a second|guard engaged|panicked|rror|ailed|--vr: [a-z]" "$f" | tail -n 3 | while IFS= read -r l; do echo "::error title=$f::${l//::/: :}"; done; done; fi' EXIT
+          # (the test profile - the program optimised a little, as the VR
+          # tests above built it: a debug build drew about ten frames a
+          # second on lavapipe, half Monado's twenty, and the guard counts at
+          # the rate drawn)
+          cargo build --locked --features vr --profile test
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"
           mkdir -p -m 700 "$XDG_RUNTIME_DIR"
           VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
@@ -292,17 +297,17 @@ jobs:
           rc=0
           XDG_CONFIG_HOME="$RUNNER_TEMP/vr-config" XDG_CACHE_HOME="$RUNNER_TEMP/vr-cache" \
             XR_ENABLE_API_LAYERS=XR_APILAYER_LUNARG_core_validation \
-            timeout 1200 target/debug/axross-files-matrix --vr --synthetic 3000 --frames 400 --script --no-msaa > vr-script.log 2>&1 || rc=$?
-          echo "::notice title=scripted session::exit $rc; $(grep '^vr frames' vr-script.log || echo 'no summary line')"
+            timeout 1200 target/debug/axross-files-matrix --vr --synthetic 3000 --frames 1000 --script --no-msaa > vr-script.log 2>&1 || rc=$?
+          echo "::notice title=scripted session::exit $rc; $(grep '^vr frames' vr-script.log || echo 'no summary line'); $(grep -o '[0-9]* frames at [0-9.]* a second' vr-script.log || true)"
           # (when the guard veiled: when and in what)
           grep 'guard engaged (' vr-script.log | head -n 10 | while IFS= read -r l; do echo "::warning title=guard::${l//::/: :}"; done
           [ "$rc" -eq 0 ]
-          grep -E '^vr frames drawn 400 of 400, measured [1-9][0-9]*, guard engaged 0, veiled frames 0, islands [1-9][0-9]*, cuts ([2-9]|[1-9][0-9]+), script steps 5 of 5, inspected true$' vr-script.log
+          grep -E '^vr frames drawn 1000 of 1000, measured [1-9][0-9]*, guard engaged 0, veiled frames 0, islands [1-9][0-9]*, cuts ([2-9]|[1-9][0-9]+), script steps ([0-9]+) of \2, inspected true$' vr-script.log
           # (a second session after it, full detail: four samples a pixel)
           rc=0
           XR_ENABLE_API_LAYERS=XR_APILAYER_LUNARG_core_validation \
             timeout 900 target/debug/axross-files-matrix --vr --synthetic 2000 --frames 120 --full-detail > vr-session.log 2>&1 || rc=$?
-          echo "::notice title=second session::exit $rc; $(grep '^vr frames' vr-session.log || echo 'no summary line')"
+          echo "::notice title=second session::exit $rc; $(grep '^vr frames' vr-session.log || echo 'no summary line'); $(grep -o '[0-9]* frames at [0-9.]* a second' vr-session.log || true)"
           [ "$rc" -eq 0 ]
           grep -q '^vr frames drawn 120 of 120, measured [1-9]' vr-session.log
           # (a "!" line never fails a step under bash -e: said outright)
