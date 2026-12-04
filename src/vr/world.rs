@@ -203,6 +203,10 @@ pub struct Parts {
     pub eyes: f32,
 }
 
+/// A measure kept for the diagnosis of a veil: what it was, its time, each
+/// cell's light in both eyes.
+type Kept = (Meta, [f32; 2], Vec<[f32; 2]>);
+
 /// What a frame did.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Drawn {
@@ -261,6 +265,8 @@ pub struct Headset {
     panel_goal: Option<Quad>,
     /// The head in the stage, last frame (the diagnosis of a veil).
     last_head: Pose,
+    /// The last measures kept (`--vr --frames`: the diagnosis of a veil).
+    diag: Option<std::collections::VecDeque<Kept>>,
     /// The last frame's parts.
     pub parts: Parts,
     /// Tests only (as the window's `StartOptions::flash_guard`): the guard
@@ -330,6 +336,7 @@ impl Headset {
                 orientation: Quat::IDENTITY,
                 position: Vec3::ZERO,
             },
+            diag: None,
             parts: Parts::default(),
             test_unveiled: false,
         }
@@ -360,6 +367,41 @@ impl Headset {
             (ax.to_degrees(), ay.to_degrees())
         });
         Some((((sx / sw).to_degrees(), (sy / sw).to_degrees()), panel))
+    }
+
+    /// The last measures kept from now on (`--vr --frames`).
+    pub fn enable_diagnosis(&mut self) {
+        self.diag = Some(std::collections::VecDeque::new());
+    }
+
+    /// The light (both eyes) of the head's cell at angles (deg right, up)
+    /// over the last measures, with the head's yaw and pitch then (deg).
+    pub fn diagnosis_at(&self, ax: f32, ay: f32) -> Vec<String> {
+        let (Some(d), Some((g, _))) = (self.diag.as_ref(), self.guard.as_ref()) else {
+            return Vec::new();
+        };
+        let h = g.head();
+        let cx = ((ax.to_radians() - h.ax0) / h.cell) as isize;
+        let cy = ((h.ay0 - ay.to_radians()) / h.cell) as isize;
+        if cx < 0 || cy < 0 || cx as usize >= h.w || cy as usize >= h.h {
+            return Vec::new();
+        }
+        let i = cy as usize * h.w + cx as usize;
+        d.iter()
+            .map(|(meta, _, lum)| {
+                let f = meta.head.rotate(vec3(0.0, 0.0, -1.0));
+                let (yaw, pitch) = look_angles(Vec3::ZERO, f);
+                let l = lum.get(i).copied().unwrap_or([f32::NAN; 2]);
+                format!(
+                    "{:.3}/{:.3}@{:.1},{:.1}{}",
+                    l[0],
+                    l[1],
+                    yaw.to_degrees(),
+                    pitch.to_degrees(),
+                    if meta.moving { "m" } else { "" }
+                )
+            })
+            .collect()
     }
 
     /// The guard's veil reached so far (fields).
@@ -722,6 +764,19 @@ impl Headset {
         let sync = self.sync;
         let (g, m) = self.guard.as_mut().expect("made above");
         for (meta, cells) in m.read(device, sync) {
+            if let Some(d) = self.diag.as_mut() {
+                // (each cell's light in both eyes, kept for eight measures)
+                let lum: Vec<[f32; 2]> = cells[0]
+                    .lum
+                    .iter()
+                    .zip(&cells[1].lum)
+                    .map(|(a, b)| [*a, *b])
+                    .collect();
+                d.push_back((meta, [self.clock, 0.0], lum));
+                if d.len() > 8 {
+                    d.pop_front();
+                }
+            }
             g.take(meta, cells);
             self.measured += 1;
         }

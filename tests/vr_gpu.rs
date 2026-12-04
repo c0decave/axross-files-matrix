@@ -742,9 +742,17 @@ fn the_whole_program_in_vr_as_on_monado() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(20.0);
+    // (AFM_VR_ROTATE=1: Monado's other simulated movement - a steady turn
+    // about the vertical, a quarter radian a second)
+    let rotate = |t: f32| Quat::yaw(t / 4.0);
+    let head: &dyn Fn(f32) -> Quat = if std::env::var_os("AFM_VR_ROTATE").is_some() {
+        &rotate
+    } else {
+        &wobble
+    };
     whole_program_at(
         fps,
-        &wobble,
+        head,
         false,
         (side, side),
         wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -800,7 +808,10 @@ fn whole_program_at(
     opts.config_dir = Some(scratch.path().join("config"));
     opts.cache_dir = Some(scratch.path().join("cache"));
     opts.use_cache = false;
-    opts.step = Some(dt);
+    // (AFM_VR_WALL=1: the App on the wall clock, as in a headset)
+    if std::env::var_os("AFM_VR_WALL").is_none() {
+        opts.step = Some(dt);
+    }
     let mut w = Headset::new(&device, &queue, format, false, opts, sync);
     w.test_unveiled = unveiled;
     // (AFM_VR_FOV=45: Monado's simulated headset - 45 degrees each way)

@@ -500,6 +500,9 @@ fn run(opts: &Options) -> Result<(), String> {
         false,
     );
     world.low_detail = opts.low_detail;
+    if opts.frames.is_some() {
+        world.enable_diagnosis();
+    }
     if opts.seated {
         world.loco.set_seated(true);
     }
@@ -598,6 +601,16 @@ fn run(opts: &Options) -> Result<(), String> {
             // (the tests' and CI's: when the guard veils, what was going on)
             let e = world.engaged();
             if e > engaged_said {
+                if engaged_said < 3
+                    && let Some(((ax, ay), _)) = world.veil_where()
+                {
+                    // (the veil's cell over the last measures: its light in
+                    // each eye, the head's yaw and pitch, m: moving)
+                    eprintln!(
+                        "axross-files-matrix --vr: guard engaged (its cell over the last measures, light left/right @ yaw,pitch): {}",
+                        world.diagnosis_at(ax, ay).join(" ")
+                    );
+                }
                 engaged_said = e;
                 eprintln!(
                     "axross-files-matrix --vr: guard engaged ({e}) at frame {drawn}: dt {dt:.3}, last cut {}, script step {script_done}, tab {:?}, veil at / panel at (deg right, up) {:?}, {} x {} an eye",
