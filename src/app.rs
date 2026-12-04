@@ -36,7 +36,7 @@ mod headset;
 mod overlay;
 mod viewer_ui;
 mod window;
-pub use headset::{HeadsetGo, IslandRow};
+pub use headset::{HeadsetGo, HeadsetWindow, IslandRow};
 pub use viewer_ui::ViewerUi;
 #[cfg(unix)]
 pub use window::close_on_signals;
@@ -124,6 +124,9 @@ pub struct StartOptions {
     /// opened in a desktop program, and the panel's moves are the
     /// headset's to make ([`App::take_headset_go`]).
     pub headset: bool,
+    /// In a headset, axross's local server too (`--vr --axross`, or the
+    /// setting asked for in VR): off by default.
+    pub headset_axross: bool,
 }
 
 impl std::fmt::Debug for dyn world::Probe {
@@ -168,6 +171,7 @@ impl Default for StartOptions {
             mcp_client: None,
             connect_timeout: None,
             headset: false,
+            headset_axross: false,
         }
     }
 }
@@ -1254,6 +1258,10 @@ pub struct App {
     cache_clearing: bool,
     /// A move the headset's panel asked for ([`App::take_headset_go`]).
     headset_go: Option<HeadsetGo>,
+    /// Moves asked for (Home, Frame, the overview, a spot, a teleport, a
+    /// flight, a system): a headset follows them at once, the first
+    /// view's own framing of a growing world less often.
+    pub moves_asked: u64,
 }
 
 fn now_secs() -> i64 {
@@ -1481,6 +1489,7 @@ impl App {
             settings_shown: false,
             cache_clearing: false,
             headset_go: None,
+            moves_asked: 0,
             opts,
         };
         if let settings::Loaded::Salvaged { keys, backup } = &loaded {
@@ -1610,21 +1619,25 @@ impl App {
             self.islands[i].expected = files + files / 6;
             self.start_walk(i, &[]);
         }
-        if self.opts.headset {
-            // (a headset: no server at all, the demo's neither)
+        if self.opts.headset && !self.opts.headset_axross {
+            // (a headset: no server unless asked for in VR - the demo's
+            // never)
             self.mcp = McpState::Off;
         } else if self.opts.demo && self.opts.mcp_client.is_none() {
             // (the demo's own server did not start: no other is looked
             // for - the demo shows nothing of this machine's)
             self.mcp = McpState::Off;
             self.toast("The demo's made-up systems could not start".into());
-        } else if self.opts.mcp && (self.settings.mcp.enabled || self.opts.demo) {
+        } else if self.opts.mcp
+            && (self.settings.mcp.enabled || self.opts.demo || self.opts.headset_axross)
+        {
+            // (asked for in VR: axross's server even where the window does
+            // not look for it)
             self.connect_mcp();
         }
-        if self.opts.demo || self.opts.headset {
+        if self.opts.demo {
             // (axross of this machine is neither asked nor run: the demo
-            // shows nothing of this machine's; a headset opens nothing in
-            // a desktop program)
+            // shows nothing of this machine's)
             self.axross = Axross::Missing;
         } else {
             self.probe_axross();
@@ -2219,6 +2232,7 @@ impl App {
     /// at once, "connecting…" - and the camera flies there. `path`: a
     /// district inside it to fly to once it has been read (a saved spot).
     pub fn teleport_system(&mut self, name: &str, path: Vec<Vec<u8>>) {
+        self.moves_asked += 1;
         if let Some(l) = self.live.get_mut(name) {
             l.visited = Instant::now();
         }
@@ -3846,6 +3860,7 @@ impl App {
     /// Frames an island whole (Z, the inspect panel's button): the low
     /// view, kept while the island grows until the camera is moved.
     pub fn frame_island(&mut self, island: usize) {
+        self.moves_asked += 1;
         let Some(id) = self
             .islands
             .get(island)
@@ -3883,6 +3898,7 @@ impl App {
 
     /// Home: back to the low view of the biggest city (the first view).
     pub fn home(&mut self) {
+        self.moves_asked += 1;
         let best = self
             .islands
             .iter()
@@ -4044,7 +4060,11 @@ impl App {
         }
         self.settings.size_mode = m.key().into();
         let _ = self.save_settings();
-        self.relayout_all(true);
+        // (a headset: at once - the buildings growing beside the player's
+        // eye over the morph's second sweep their lit edges across the
+        // view past the flash rule (tests/vr_gpu.rs); at once it is one
+        // change of the picture, on the look's clock)
+        self.relayout_all(!self.opts.headset);
         self.toast(format!("Heights: {}", size_mode_words(m)));
     }
 
@@ -4056,7 +4076,7 @@ impl App {
         self.settings.size_per_island = on;
         let _ = self.save_settings();
         if self.size_mode() != crate::layout::SizeMode::Skyline {
-            self.relayout_all(true);
+            self.relayout_all(!self.opts.headset);
         }
     }
 
@@ -4206,6 +4226,7 @@ impl App {
 
     /// Looks at the whole world from above and aside.
     pub fn overview(&mut self, fly: bool) {
+        self.moves_asked += 1;
         self.auto_frame = false;
         let Some(b) = self.world_box() else { return };
         let c = b.center();
@@ -4395,6 +4416,7 @@ impl App {
 
     /// Flies to an island's node and chooses it.
     pub fn fly_to(&mut self, island: usize, node: NodeId) {
+        self.moves_asked += 1;
         self.auto_frame = false;
         let Some(b) = self.node_box(island, node) else {
             return;
@@ -4410,6 +4432,7 @@ impl App {
 
     /// Jumps to an island's node at once (with the warp).
     pub fn teleport_to(&mut self, island: usize, node: NodeId) {
+        self.moves_asked += 1;
         self.auto_frame = false;
         if self.time() - self.last_teleport < TELEPORT_GAP {
             // (its turn comes: nothing changes before - not even the
@@ -4455,6 +4478,7 @@ impl App {
     /// A teleport, at most one every [`TELEPORT_GAP`] (more wait their
     /// turn: the warp never strobes).
     pub fn teleport(&mut self, pos: Vec3, yaw: f32, pitch: f32) {
+        self.moves_asked += 1;
         if self.time() - self.last_teleport < TELEPORT_GAP {
             self.queued_teleport = Some((pos, yaw, pitch));
             return;
@@ -5328,6 +5352,7 @@ impl App {
     }
 
     pub fn jump_spot(&mut self, n: usize) {
+        self.moves_asked += 1;
         let Some(Some(s)) = self.settings.bookmarks.get(n - 1).cloned() else {
             self.toast(format!("No spot {n} yet (Ctrl+{n} saves one)"));
             return;
@@ -5371,9 +5396,8 @@ impl App {
     /// Whether the chosen thing can be opened at all (and how): None for
     /// the machine's and the made-up islands.
     pub fn can_open(&self, how: OpenHow) -> bool {
-        // (anonymous: off - a program opened shows the real name and path;
-        // a headset: a desktop program would open where no one looks)
-        if crate::anon::on() || self.opts.headset {
+        // (anonymous: off - a program opened shows the real name and path)
+        if crate::anon::on() {
             return false;
         }
         let Some((i, _)) = self.selected else {
@@ -7640,6 +7664,11 @@ impl App {
                     .button("Frame island")
                     .on_hover_text("See its whole island (Z); kept framed while it grows")
                     .clicked();
+            }
+            if self.opts.headset && (can_ax || can_local) {
+                // (a headset: these open on the PC's desktop - take the
+                // headset off to see them)
+                ui.label(RichText::new("On the PC's desktop:").color(t.warn));
             }
             if can_ax {
                 let label = if ax_ready { "Open in axross" } else { "Open in axross…" };

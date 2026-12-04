@@ -128,6 +128,10 @@ pub struct Settings {
     /// and zoom - outside the flash guarantee (docs/FLASH_SAFETY.md).
     /// Turned on only after a warning is confirmed; Reduce motion wins.
     pub vivid_motion: bool,
+    /// In VR, talk to axross's local MCP server (its remote systems):
+    /// asked for in the headset, off unless asked (README, "Privacy in
+    /// VR").
+    pub vr_axross: bool,
     /// Which GPU: "auto", "high" (a dedicated one) or "low" (an integrated
     /// one) - at the next start.
     pub gpu: String,
@@ -196,6 +200,7 @@ impl Default for Settings {
             low_detail: false,
             reduce_motion: false,
             vivid_motion: false,
+            vr_axross: false,
             gpu: "auto".into(),
             bookmarks: vec![None; 9],
             update_mode: "notify".into(),
