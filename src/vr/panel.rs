@@ -467,18 +467,21 @@ pub struct PanelUi {
     last_change: f64,
     events: Vec<egui::Event>,
     pointer: Option<egui::Pos2>,
-    /// When the panel is next drawn again without an input (egui's own
-    /// wish - an animation, a hover - or [`REFRESH`]).
+    /// When the panel is next drawn again without an input ([`REFRESH`]).
     next_due: f64,
     /// Frames the panel was drawn (tests, the frame's parts).
     pub drawn: u64,
 }
 
-/// The panel drawn again at least this often (s) while nothing is asked of
-/// it: what the App changes in it (a walk's counts, a line said) shows
-/// within a quarter of a second. In between, its picture stays as it is -
-/// 960 x 720 pixels not drawn again at 90 frames a second.
-pub const REFRESH: f64 = 0.25;
+/// While nothing is asked of the panel (no pointer on it, no tab changed),
+/// its content changes at most this often (s): what the App changes in it
+/// (a walk's counts, a line said) shows within half a second - and
+/// whatever came and went faster (a layout that flips between two sizes,
+/// an animation) can change the picture no more than twice a second, the
+/// window's own clock for its changes (`overlay::UI_GAP`), below the
+/// guard's four transitions a second. In between, its picture stays as it
+/// is - 960 x 720 pixels not drawn again at 90 frames a second.
+pub const REFRESH: f64 = 0.5;
 
 /// A cross-fade's length and the least time between two (s).
 pub const FADE: f64 = 0.3;
@@ -608,8 +611,9 @@ impl PanelUi {
         ui: impl FnMut(&mut egui::Ui),
     ) -> bool {
         self.time += dt.max(0.0) as f64;
-        let fading = self.time - self.fade_at < FADE;
-        if !(change || fading || !self.events.is_empty() || self.time >= self.next_due) {
+        // (a cross-fade is the shader's mix of the picture before and the
+        // new one: the content is drawn once, at the change)
+        if !(change || !self.events.is_empty() || self.time >= self.next_due) {
             return false;
         }
         if change {
@@ -638,13 +642,11 @@ impl PanelUi {
             textures_delta: mut textures,
             shapes,
             pixels_per_point,
-            viewport_output,
             ..
         } = self.ctx.run_ui(input, ui);
-        let wish = viewport_output
-            .get(&egui::ViewportId::ROOT)
-            .map_or(0.0, |v| v.repaint_delay.as_secs_f64());
-        self.next_due = self.time + wish.min(REFRESH);
+        // (never sooner than the panel's clock while nothing is asked of
+        // it, whatever egui would like: an input draws it at once)
+        self.next_due = self.time + REFRESH;
         self.drawn += 1;
         for (id, deltas) in &textures.set {
             for delta in deltas {

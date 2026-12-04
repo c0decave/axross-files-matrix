@@ -600,9 +600,10 @@ fn run(opts: &Options) -> Result<(), String> {
             if e > engaged_said {
                 engaged_said = e;
                 eprintln!(
-                    "axross-files-matrix --vr: guard engaged ({e}) at frame {drawn}: dt {dt:.3}, last cut {}, script step {script_done}, tab {:?}, {} x {} an eye",
+                    "axross-files-matrix --vr: guard engaged ({e}) at frame {drawn}: dt {dt:.3}, last cut {}, script step {script_done}, tab {:?}, veil at / panel at (deg right, up) {:?}, {} x {} an eye",
                     last_cut.map_or("none".into(), |c| format!("{} frames before", drawn - c)),
                     world.desk.tab,
+                    world.veil_where(),
                     sizes[0].0,
                     sizes[0].1
                 );

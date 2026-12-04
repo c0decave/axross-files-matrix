@@ -259,6 +259,8 @@ pub struct Headset {
     pub script_folder: Option<std::path::PathBuf>,
     /// The panel's place eased towards (it follows the head).
     panel_goal: Option<Quad>,
+    /// The head in the stage, last frame (the diagnosis of a veil).
+    last_head: Pose,
     /// The last frame's parts.
     pub parts: Parts,
     /// Tests only (as the window's `StartOptions::flash_guard`): the guard
@@ -324,9 +326,40 @@ impl Headset {
             map_go: None,
             script_folder: None,
             panel_goal: None,
+            last_head: Pose {
+                orientation: Quat::IDENTITY,
+                position: Vec3::ZERO,
+            },
             parts: Parts::default(),
             test_unveiled: false,
         }
+    }
+
+    /// Where the guard's veil is now (its weighted middle in the head's
+    /// angles, degrees: right and up) and where the panel is - tests' and
+    /// CI's diagnosis of a veil.
+    pub fn veil_where(&self) -> Option<((f32, f32), (f32, f32))> {
+        let v = self.guard.as_ref()?.0.veil()?;
+        let h = v.head;
+        let (mut sx, mut sy, mut sw) = (0.0f32, 0.0f32, 0.0f32);
+        for (i, w) in v.veil.iter().enumerate() {
+            if *w > 0.01 {
+                let (ax, ay) = h.angles_at([(i % h.w) as f32 + 0.5, (i / h.w) as f32 + 0.5]);
+                sx += ax * w;
+                sy += ay * w;
+                sw += w;
+            }
+        }
+        if sw <= 0.0 {
+            return None;
+        }
+        let panel = self.panel_quad.map_or((f32::NAN, f32::NAN), |q| {
+            let d = q.center - self.last_head.position;
+            let d = self.last_head.orientation.conj().rotate(d);
+            let (ax, ay) = super::angular::angles_of(d.normalized());
+            (ax.to_degrees(), ay.to_degrees())
+        });
+        Some((((sx / sw).to_degrees(), (sy / sw).to_degrees()), panel))
     }
 
     /// The guard's veil reached so far (fields).
@@ -471,6 +504,7 @@ impl Headset {
         sizes: [(u32, u32); 2],
     ) -> Drawn {
         self.clock += dt;
+        self.last_head = e.head;
         let t0 = std::time::Instant::now();
         let ms = |t: std::time::Instant| t.elapsed().as_secs_f32() * 1000.0;
         // the App's work of a frame, bounded (a slow disk never holds it)
