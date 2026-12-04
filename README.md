@@ -650,11 +650,12 @@ folder and files only you can read.
 `vr` feature (off by default: without it the program and its crates are as
 they are), `axross-files-matrix --vr` shows the program in a VR headset
 through the desktop's OpenXR runtime - plain Khronos OpenXR, no vendor SDK,
-no engine. The headset drives the window's own core: every island the
-window shows (the mountpoints, the folders added in Sources, the system's
-own trees, the machine), the walk cache, the search, the inspector and the
-viewer - only axross's remote systems stay in the window (they go through
-its server: nothing on a network in VR):
+no engine. The headset drives the window's own core and has what the
+window has: every island (the mountpoints, the folders added in Sources,
+the system's own trees, the machine), the walk cache, the search, the
+inspector, the viewer, the Teleport menu, the Sources, the Settings, the
+legend, the saved spots - and, asked for, axross's remote systems (see
+"Privacy in VR"). A short guide in German: [docs/VR-LINUX.de.md](docs/VR-LINUX.de.md).
 
 ```sh
 cargo build --release --features vr
@@ -662,7 +663,29 @@ axross-files-matrix --vr                # what the window shows
 axross-files-matrix --vr ~/src          # these folders alone
 axross-files-matrix --vr --demo         # a made-up city: nothing of this machine's read
 axross-files-matrix --vr --seated       # a standing player's height, seated
+axross-files-matrix --vr --axross       # axross's remote systems too (kept once asked)
 ```
+
+The panel (the left menu button) has these tabs, every one used with the
+trigger on any controller the program supports:
+
+| Tab | What it does (the window's key) |
+|---|---|
+| Islands | each island: Go (seen whole), Frame (Z); Home; the world from above |
+| Teleport | the window's Teleport menu (T): systems, islands, districts, spots, hits, its filter typed on the panel's keyboard; spots saved (Ctrl+1..9) and gone to (1..9), shared with the window - a spot inside a remote system opens it |
+| Sources | the window's Sources: list, add a folder (its path typed on the panel's keyboard), remove, stop, walk again |
+| Inspector | the window's inspector: Teleport here, See the island, View here; Open, Show in file manager, Open in axross - **on the PC's desktop**, with the window's questions first (a program, a script, a file on removable or network media) |
+| Search | names and the access view's terms (`is:setuid`, `is:world-writable`, `owner:root`, ...); next and previous hit (N) |
+| Viewer | the window's viewer |
+| Map | the world from above; pointed at with the trigger: a teleport there |
+| Legend | the colour legend (L): its rows switch the heights (B) and the colours (P) and search the access view's terms |
+| Settings | the window's Settings, shared: heights (skyline, logarithmic, true size; each island its own scale), colours by type or access, rain, bloom, sizes on disk or by length, pseudo file systems, reduce motion, ... |
+| Comfort | smooth motion, vignette, blink, seated or standing, the panel following, the design, the low detail, anonymous names, axross's remote systems, Leave VR |
+
+What the pointer is on is said at the panel's foot (VR draws no labels
+over the city). In VR there are no scanlines (a display's rows, seen
+through lenses), the headset sets the frame rate, Reduce motion turns
+smooth motion off, and the update check stays the window's.
 
 - **Runtimes and headsets.** Linux: Monado (Index, Vive, WMR headsets and
   others) or WiVRn (Quest, Pico, streamed from the PC); SteamVR on Linux
@@ -675,10 +698,7 @@ axross-files-matrix --vr --seated       # a standing player's height, seated
   with their own bindings (a vendor's profile only where the runtime has
   its extension). The trigger points and chooses, the right stick pushed
   ahead aims a teleport, left or right turns 45 degrees, the left menu
-  button shows the panel: the islands (Go: one seen whole), the window's
-  inspector (Teleport here, See the island, View here; no desktop
-  program is opened from a headset), the search with a keyboard of its
-  own (every island; a hit teleports there), the window's viewer, comfort.
+  button shows the panel (above).
 - **Comfort.** Teleport and snap turns by default; smooth flight and
   smooth turns in the panel, with a vignette (its boost only with the
   vignette). Seated or standing (seated
@@ -699,6 +719,9 @@ axross-files-matrix --vr --seated       # a standing player's height, seated
   flight stays at the stick's 12 m/s: boosted (48 m/s) it sweeps the
   edges of the view past the flash rule, within it only with the
   vignette.
+- **Vivid motion is not offered in VR.** Measured in a headset's view it
+  flashes past the rule ([docs/FLASH_SAFETY.md](docs/FLASH_SAFETY.md),
+  "In VR"); the window's setting stays the window's.
 - **Photosensitivity.** The flash guard measures both eyes on 10-degree
   fields of the head's angles, lays the same veil on both, and tells the
   head's turn from its pose; everything shown, the panels too, is inside
@@ -709,14 +732,23 @@ axross-files-matrix --vr --seated       # a standing player's height, seated
 
 What this program guarantees, in VR as in the window:
 
-- **The files stay on this machine.** `--vr` reads local folders and
-  mounts only: no axross MCP server (the demo's neither), no update check,
-  the axross program not asked, no socket - nothing in the VR code talks
-  to a network (a test reads its sources for it, another starts the
-  window's core as a headset does and holds it to that, whatever the
-  options ask).
-  The runtime gets the eyes' pictures and nothing else; the search's
-  keyboard is the program's own, never the system's.
+- **The files stay on this machine - unless you ask for axross.** By
+  default `--vr` reads local folders and mounts only: no axross MCP
+  server (the demo's never), no update check, no socket - nothing in the
+  VR code talks to a network (a test reads its sources for it, another
+  starts the window's core as a headset does and holds it to that,
+  whatever the options ask).
+- **axross's remote systems, asked for.** The Comfort tab's "axross's
+  remote systems" (or `--vr --axross`) lets VR talk to axross's local MCP
+  server, which reaches your remote systems over the network as it does
+  for the window; kept once asked, off again from the same place. The
+  update check stays out of VR either way.
+- **The runtime gets the eyes' pictures and nothing else** - with or
+  without axross; the panel's keyboard is the program's own, never the
+  system's (nothing typed goes to the headset's software).
+- **Opening on the PC.** Open, Show in file manager and Open in axross,
+  asked from the headset, start a program on the PC's desktop - never in
+  the headset - with the window's questions first.
 - **No telemetry crate.** None of the crates the program is built from -
   any feature, any platform - sends data anywhere: `Cargo.lock` is held
   to a deny-list of telemetry, analytics and crash-reporting crates in

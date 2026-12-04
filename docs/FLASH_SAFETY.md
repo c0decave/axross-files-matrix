@@ -613,12 +613,58 @@ the head moving are its own sweep. So the designs are offered in VR.
 **The whole program in VR.** `the_whole_program_in_vr_scripted_is_calm`
 runs the frames `--vr` draws - the window's core with its island walked
 and laid out on its threads, the panel, the guard on its measure of both
-eyes - headless into pictures of the test's own at 90 Hz, a player's
-script played (the island seen whole, a teleport, the inspector, a
-search, another teleport: three cuts): C 1 in each eye on the display (the
-head still), never veiled. CI runs the same script through Monado's
-simulated headset (`--vr --script`) and holds it to every frame drawn and
-measured, the guard never engaged and no veil.
+eyes - headless into pictures of the test's own at 90 Hz, the head held
+(bobbing as Monado's simulated headset's does), a player's script of 17
+steps 50 frames apart: the island seen whole, a teleport, the inspector,
+a search and its next hit, the heights changed, the colours changed, the
+legend, a spot saved, Home, the spot gone to, the map pointed at, the
+world from above, an island framed, the Teleport menu, bloom off and on in
+the Settings - eight cuts. **C 2 in each eye on the display, never
+veiled.** `the_window_s_tools_in_vr` adds a folder in the Sources, shows
+a file in the PC's file manager (logged, not started), confirms vivid
+motion and opens the Teleport, Sources and Settings tabs with the
+window's windows in the panel: C 2, never veiled. CI runs the 17 steps
+through Monado's simulated headset (`--vr --script`) and holds every frame
+drawn and measured, the guard never engaged and no veil.
+
+Three things the whole program's run found and that were changed at their
+cause (the guard unchanged):
+
+- **The heights change at once in a headset.** In the window a change of
+  the heights (B) or of each island's own scale grows and shrinks the
+  buildings over 1.2 s. In a headset the player stands among them: the
+  buildings beside the eye growing past it swept their lit edges across
+  the lower view - C 13 on the display *with* the guard's veil, 1688
+  times engaged. In a headset the new heights now come at once, one change
+  of the picture like a teleport's cut, on the look's clock (two a second
+  at most): C 2, never veiled.
+- **The panel is filtered over its footprint.** A scroll bar that came and
+  went changed the panel's layout every other frame (text flickering at
+  half the frame rate), and the panel's texture shown smaller than itself
+  (a low-resolution eye, the low detail, a panel far off) picked one texel
+  of a letter here and another there as the head moved by a millimetre:
+  pixel-fine flicker, finer than the guard's degree cells - the meter
+  read C 14 - 17, its per-pixel strict share 0.83 (the rule fails at
+  0.25). The scroll bar now always stands; panel.wgsl averages as many
+  taps as texels a pixel covers (up to 16 each way): C 2 - 3, strict share
+  0.05 - 0.09.
+- **A frame rate far below the headset's.** On Monado's simulated headset
+  CI drew about ten frames a second at times (a debug build on lavapipe;
+  the runtime's rate is twenty), and the guard engaged at the head's own
+  bob: at ten frames a second the near buildings' lit edges jump several
+  pixels a frame as the head moves 5 cm - the unveiled picture reads C 10
+  there (C 1 at twenty, never veiled). That is the guard veiling what
+  flashes at that rate, as it should; it compensates the head's turn, not
+  its sideways motion. CI's sessions are built optimised and keep the
+  runtime's rate; a headset runs at 72 - 120 Hz, where the same bob in the
+  whole program's run reads C 2, cuts included, never veiled.
+
+**Vivid motion is not offered in VR.** Measured as the designs
+(`vivid_motion_in_vr`, the three designs at 72, 90 and 120 Hz, unguarded):
+with the head looking about or turning, the world's reading - the one
+held in VR - is **C 3 to 51** (the calm look: C 0); the head still and
+the flights read C 0 - 4. VR draws the calm look whatever the window's
+setting says; the guard is unchanged.
 
 **Not claimed in VR.** These are the eyes' pictures as the program draws
 them at test sizes, on a software renderer, not a headset: what the lenses
