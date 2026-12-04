@@ -36,7 +36,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 pub const USAGE: &str = "axross-files-matrix --vr [FOLDER... | --synthetic N | --demo] [--seated]
-    [--full-detail] [--no-msaa] [--frames N] [--script]
+    [--full-detail] [--no-msaa] [--axross] [--frames N] [--script]
 
 The program in a VR headset, through the desktop's OpenXR runtime
 (SteamVR, Monado, WiVRn; a Quest through Steam Link, WiVRn or Meta's link):
@@ -57,9 +57,12 @@ The low detail is the default in a headset (one sample a pixel, a picture
 a fifth smaller each way): --full-detail draws the runtime's whole size
 with four samples a pixel. --seated sets your head a standing player's
 height in the city. --frames N leaves after N frames drawn and says what
-was drawn; --script does what a player would (opens the biggest island,
-teleports, opens the inspector, searches) - tests on Monado's simulated
-headset.";
+was drawn; --script does what a player would (the biggest island,
+a teleport, the inspector, a search and its next hit, the heights, the
+colours, the legend, a spot saved and gone to, Home, the map, the world
+from above, an island framed, the Teleport menu, the Settings) - tests on
+Monado's simulated headset. --axross: axross's remote systems too (VR then
+talks to axross's local server; off by default, kept once asked).";
 
 /// What the headset shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -84,17 +87,39 @@ pub struct Options {
     pub frames: Option<u64>,
     /// A player's steps scripted ([`SCRIPT`]).
     pub script: bool,
+    /// axross's local server asked for (its remote systems).
+    pub axross: bool,
 }
 
 /// The scripted session (`--script`): at which frame (counted from the
-/// first island standing) each step is taken.
-pub const SCRIPT: [(u64, Act); 5] = [
+/// first island standing) each step is taken - 50 frames apart, past the
+/// cuts' clock even at 90 Hz - a player's use of the
+/// program in a headset, every move a cut on the cuts' clock, every change
+/// of the look on the window's.
+pub const SCRIPT: [(u64, Act); 17] = [
     (5, Act::OpenIsland),
-    (40, Act::TeleportAhead),
-    (70, Act::Inspect),
-    (100, Act::Search),
-    (130, Act::TeleportAhead),
+    (55, Act::TeleportAhead),
+    (105, Act::Inspect),
+    (155, Act::Search),
+    (205, Act::NextHit),
+    (255, Act::Heights),
+    (305, Act::Colours),
+    (355, Act::Legend),
+    (405, Act::SaveSpot),
+    (455, Act::Home),
+    (505, Act::JumpSpot),
+    (555, Act::MapGo),
+    (605, Act::Overview),
+    (655, Act::FrameIsland),
+    (705, Act::Teleport),
+    (755, Act::Settings),
+    (805, Act::Settings),
 ];
+
+/// Vivid motion in VR: not offered - measured in a headset's view it
+/// flashes past the rule (tests/vr_gpu.rs `vivid_motion_in_vr`,
+/// docs/FLASH_SAFETY.md "In VR"); the window's setting stays the window's.
+pub const VIVID_IN_VR: bool = false;
 
 /// The picture's size each way in the low detail (of the runtime's
 /// recommended size).
@@ -109,6 +134,7 @@ pub fn parse(args: &[OsString]) -> Result<Options, String> {
     let mut seated = false;
     let mut frames = None;
     let mut script = false;
+    let mut axross = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.to_str() {
@@ -126,6 +152,7 @@ pub fn parse(args: &[OsString]) -> Result<Options, String> {
             Some("--full-detail") => low_detail = false,
             Some("--seated") => seated = true,
             Some("--script") => script = true,
+            Some("--axross") => axross = true,
             Some("--frames") => {
                 frames = Some(
                     it.next()
@@ -152,6 +179,7 @@ pub fn parse(args: &[OsString]) -> Result<Options, String> {
         seated,
         frames,
         script,
+        axross,
     })
 }
 
@@ -262,6 +290,9 @@ pub struct Design {
     pub low_detail: bool,
     pub rain: bool,
     pub bloom: bool,
+    /// Vivid motion: the shader's calming of fine detail in motion off
+    /// (only where VR offers it: [`VIVID_IN_VR`]).
+    pub vivid: bool,
 }
 
 impl Design {
@@ -274,6 +305,7 @@ impl Design {
             low_detail: false,
             rain: true,
             bloom: true,
+            vivid: false,
         }
     }
 }
@@ -340,7 +372,7 @@ pub fn eye_globals(l: &EyeLook) -> Globals {
         sel_max,
         params: [0.0, 1.35, 0.0, 0.0],
         look: l.look,
-        lens: [l.fov.lens(), l.motion, 0.0, 0.0],
+        lens: [l.fov.lens(), l.motion, 0.0, if d.vivid { 1.0 } else { 0.0 }],
         flow: l.flow,
         // (the designs as in the window - measured in VR too:
         // docs/FLASH_SAFETY.md, "In VR")
@@ -461,7 +493,10 @@ fn run(opts: &Options) -> Result<(), String> {
         &xr.queue,
         xr.format,
         msaa,
-        start_options(&opts.source),
+        StartOptions {
+            headset_axross: opts.axross,
+            ..start_options(&opts.source)
+        },
         false,
     );
     world.low_detail = opts.low_detail;
@@ -475,6 +510,7 @@ fn run(opts: &Options) -> Result<(), String> {
     let mut script_done = 0usize;
     let mut cuts = 0u64;
     let mut last_cut: Option<u64> = None;
+    let mut dt_sum = 0.0f64;
     let mut engaged_said = 0u64;
     loop {
         let enough = opts.frames.is_some_and(|n| drawn >= n);
@@ -550,6 +586,7 @@ fn run(opts: &Options) -> Result<(), String> {
             &xr.chains[1].views[images[1] as usize],
         ];
         let sizes = [xr.chains[0].size, xr.chains[1].size];
+        dt_sum += dt as f64;
         let d = world.frame(
             &xr.device, &xr.queue, &mut enc, dt, &eyes, &hands, targets, sizes,
         );
@@ -610,6 +647,15 @@ fn run(opts: &Options) -> Result<(), String> {
     drop(world);
     drop(xr);
     eprintln!("axross-files-matrix --vr: left VR");
+    if drawn > 0 {
+        // (the frames as the runtime timed them: a machine too slow for
+        // the runtime's rate draws fewer - the guard counts at the rate
+        // drawn)
+        eprintln!(
+            "axross-files-matrix --vr: {drawn} frames at {:.1} a second",
+            drawn as f64 / dt_sum.max(1e-6)
+        );
+    }
     if let Some(want) = opts.frames {
         // (the tests' line)
         println!(

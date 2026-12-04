@@ -1,30 +1,55 @@
-//! The headset's panel: the App's own inspector and viewer, the islands,
-//! the search with a keyboard of the panel's own (nothing typed leaves the
-//! program: no system keyboard), and comfort - egui drawn into the panel's
-//! texture ([`super::panel`]).
+//! The headset's panel: the window's own parts in VR - the islands, the
+//! Teleport menu (systems, islands, districts, spots, hits), the Sources,
+//! the inspector, the search, the viewer, a map of the world from above,
+//! the colour legend, the Settings (the window's, shared) - and comfort.
+//! The window's windows are drawn in the panel as they are in the window
+//! (the App's egui is the panel's); a keyboard of the panel's own types
+//! into the search, the Teleport menu's filter and the folder to add
+//! (nothing typed leaves the program: no system keyboard).
 
 use super::locomotion::Comfort;
-use crate::app::{App, HeadsetGo};
+use crate::app::{App, HeadsetGo, HeadsetWindow};
+use crate::math::Vec3;
 use std::time::Duration;
 
 /// The panel's tabs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Islands,
+    Teleport,
+    Sources,
     Inspector,
     Search,
     Viewer,
+    Map,
+    Legend,
+    Settings,
     Comfort,
 }
 
 impl Tab {
-    pub const ALL: [(Tab, &'static str); 5] = [
+    pub const ALL: [(Tab, &'static str); 10] = [
         (Tab::Islands, "Islands"),
+        (Tab::Teleport, "Teleport"),
+        (Tab::Sources, "Sources"),
         (Tab::Inspector, "Inspector"),
         (Tab::Search, "Search"),
         (Tab::Viewer, "Viewer"),
+        (Tab::Map, "Map"),
+        (Tab::Legend, "Legend"),
+        (Tab::Settings, "Settings"),
         (Tab::Comfort, "Comfort"),
     ];
+
+    /// The window's window the tab shows.
+    fn window(self) -> HeadsetWindow {
+        match self {
+            Tab::Teleport => HeadsetWindow::Teleport,
+            Tab::Sources => HeadsetWindow::Sources,
+            Tab::Settings => HeadsetWindow::Settings,
+            _ => HeadsetWindow::None,
+        }
+    }
 }
 
 /// The designs a headset offers (measured in VR: docs/FLASH_SAFETY.md,
@@ -34,6 +59,14 @@ pub const DESIGNS: [(&str, &str); 3] = [
     ("datastream", "Datastream"),
     ("lightgrid", "Lightgrid"),
 ];
+
+/// Where the panel's keyboard types.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Typing {
+    Search,
+    Filter,
+    Folder,
+}
 
 /// What the panel shows and asks.
 pub struct Desk {
@@ -48,6 +81,14 @@ pub struct Desk {
     pub bring_panel: bool,
     pub leave: bool,
     leave_armed: bool,
+    /// A place on the map pointed at (x, z).
+    pub map_go: Option<(f32, f32)>,
+    /// What the pointer is on (its name), and where the player stands
+    /// and looks (the map's mark).
+    pub hover: Option<String>,
+    pub player: (Vec3, f32),
+    /// The keyboard's upper case.
+    shift: bool,
     /// The viewer was open last frame (one opened: its tab is shown).
     viewer_was: bool,
 }
@@ -57,6 +98,9 @@ impl Default for Desk {
         Desk::new()
     }
 }
+
+/// The keyboard's rows (lower case; Shift for upper).
+const KEYS: [&str; 4] = ["1234567890-", "qwertyuiop/", "asdfghjkl:~", "zxcvbnm._ "];
 
 impl Desk {
     pub fn new() -> Desk {
@@ -69,6 +113,10 @@ impl Desk {
             bring_panel: false,
             leave: false,
             leave_armed: false,
+            map_go: None,
+            hover: None,
+            player: (Vec3::ZERO, 0.0),
+            shift: false,
             viewer_was: false,
         }
     }
@@ -81,15 +129,15 @@ impl Desk {
             self.want_tab = Some(Tab::Viewer);
         }
         self.viewer_was = viewer;
+        let ctx = ui.ctx().clone();
         egui::Frame::new()
             .fill(egui::Color32::from_rgba_premultiplied(4, 12, 6, 235))
             .stroke(egui::Stroke::new(1.5, egui::Color32::from_rgb(30, 110, 50)))
-            .inner_margin(12.0)
+            .inner_margin(10.0)
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("files-matrix VR").color(green).strong());
-                    ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new("VR").color(green).strong());
                     for (t, label) in Tab::ALL {
                         let on = self.tab == t || self.want_tab == Some(t);
                         if ui.selectable_label(on, label).clicked() && self.tab != t {
@@ -98,28 +146,172 @@ impl Desk {
                     }
                 });
                 ui.separator();
-                let rest = ui.available_height() - 24.0;
-                egui::ScrollArea::vertical()
-                    .id_salt(("afm vr tab", self.tab as u8))
-                    .max_height(rest.max(40.0))
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| match self.tab {
-                        Tab::Islands => self.islands(ui, app),
-                        Tab::Inspector => app.inspector_ui(ui),
-                        Tab::Search => self.search_ui(ui, app),
-                        Tab::Viewer => app.viewer_ui(ui),
-                        Tab::Comfort => self.comfort(ui, app, comfort, low),
-                    });
-                // (what the App said last: one line at the foot)
-                let said = app.toast_now().unwrap_or(" ").to_string();
-                ui.add(
-                    egui::Label::new(egui::RichText::new(said).color(egui::Color32::GRAY))
-                        .truncate(),
+                let typing = match self.tab {
+                    Tab::Search => Some(Typing::Search),
+                    Tab::Teleport => Some(Typing::Filter),
+                    Tab::Sources => Some(Typing::Folder),
+                    _ => None,
+                };
+                let keys_h = if typing.is_some() {
+                    4.0 * 30.0 + 8.0
+                } else {
+                    0.0
+                };
+                let foot_h = 22.0;
+                let body_h = (ui.available_height() - keys_h - foot_h).max(60.0);
+                let body = egui::Rect::from_min_size(
+                    ui.cursor().min,
+                    egui::vec2(ui.available_width(), body_h),
                 );
+                // (the window's windows stand in the tab's body)
+                app.set_panel_area(body.shrink(4.0));
+                let w = self.tab.window();
+                ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+                    if self.tab == Tab::Legend {
+                        // (the legend paints its own place in the body)
+                        let r = egui::Rect::from_min_size(
+                            ui.cursor().min,
+                            egui::vec2(ui.available_width(), body_h - 8.0),
+                        );
+                        ui.allocate_rect(r, egui::Sense::hover());
+                        app.legend_ui(ui, r);
+                        return;
+                    }
+                    // (the scroll bar always there: one that came and went
+                    // with the content's height changed the layout every
+                    // other frame - text flickering at half the frame rate,
+                    // finer than the guard's degree cells, caught by the
+                    // meter: tests/vr_gpu.rs)
+                    egui::ScrollArea::vertical()
+                        .id_salt(("afm vr tab", self.tab as u8))
+                        .max_height(body_h)
+                        .auto_shrink([false, false])
+                        .scroll_bar_visibility(
+                            egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
+                        )
+                        .show(ui, |ui| match self.tab {
+                            Tab::Islands => self.islands(ui, app),
+                            Tab::Teleport => {
+                                ui.label("The Teleport menu - type its filter below.");
+                            }
+                            Tab::Sources => {
+                                ui.label("The Sources - type a folder's path below.");
+                            }
+                            Tab::Inspector => app.inspector_ui(ui),
+                            Tab::Search => self.search_ui(ui, app),
+                            Tab::Viewer => app.viewer_ui(ui),
+                            Tab::Map => self.map(ui, app),
+                            Tab::Legend => {}
+                            Tab::Settings => {
+                                ui.label(
+                                    "The window's Settings, shared with it. In VR: no scanlines \
+                                     (a display's rows, seen through lenses), no labels over the \
+                                     city (what the pointer is on is said at the panel's foot), \
+                                     the headset sets the frame rate; Reduce motion turns smooth \
+                                     motion off.",
+                                );
+                            }
+                            Tab::Comfort => self.comfort(ui, app, comfort, low),
+                        });
+                });
+                app.headset_windows(&ctx, w);
+                if let Some(t) = typing {
+                    let at = egui::pos2(body.left(), body.bottom() + 4.0);
+                    egui::Area::new(egui::Id::unique("afm vr keys"))
+                        .fixed_pos(at)
+                        .order(egui::Order::Foreground)
+                        .show(&ctx, |ui| self.keyboard(ui, app, t));
+                }
+                // (what the pointer is on, else what the App said last)
+                let foot = egui::pos2(body.left(), body.bottom() + keys_h + 2.0);
+                let said = self
+                    .hover
+                    .clone()
+                    .or_else(|| app.toast_now().map(String::from))
+                    .unwrap_or_else(|| " ".into());
+                egui::Area::new(egui::Id::unique("afm vr foot"))
+                    .fixed_pos(foot)
+                    .order(egui::Order::Foreground)
+                    .show(&ctx, |ui| {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(said).color(egui::Color32::GRAY))
+                                .truncate(),
+                        );
+                    });
             });
     }
 
+    /// The panel's keyboard, typing into `t`.
+    fn keyboard(&mut self, ui: &mut egui::Ui, app: &mut App, t: Typing) {
+        let mut typed: Option<char> = None;
+        let mut back = false;
+        let mut clear = false;
+        for row in KEYS {
+            ui.horizontal(|ui| {
+                for c in row.chars() {
+                    let c = if self.shift {
+                        c.to_ascii_uppercase()
+                    } else {
+                        c
+                    };
+                    let label = if c == ' ' {
+                        "space".to_string()
+                    } else {
+                        c.to_string()
+                    };
+                    if ui
+                        .add(egui::Button::new(label).min_size(egui::vec2(28.0, 24.0)))
+                        .clicked()
+                    {
+                        typed = Some(c);
+                    }
+                }
+                if row.ends_with(' ') {
+                    if ui.selectable_label(self.shift, "Shift").clicked() {
+                        self.shift = !self.shift;
+                    }
+                    back = ui.button("Delete").clicked();
+                    clear = ui.button("Clear").clicked();
+                }
+            });
+        }
+        let text: &mut String = match t {
+            Typing::Search => &mut self.query,
+            Typing::Filter => &mut app.teleport_filter,
+            Typing::Folder => &mut app.add_source_text,
+        };
+        let before = text.clone();
+        if let Some(c) = typed
+            && text.chars().count() < 200
+        {
+            text.push(c);
+        }
+        if back {
+            text.pop();
+        }
+        if clear {
+            text.clear();
+        }
+        if t == Typing::Search && *text != before {
+            // (every island's tree, a little each frame: App::headset_step)
+            let q = text.clone();
+            app.run_search(&q);
+        }
+    }
+
     fn islands(&mut self, ui: &mut egui::Ui, app: &mut App) {
+        ui.horizontal(|ui| {
+            if ui
+                .button("Home")
+                .on_hover_text("Back to the first view")
+                .clicked()
+            {
+                app.home();
+            }
+            if ui.button("The world from above").clicked() {
+                app.overview(false);
+            }
+        });
         let rows = app.island_rows();
         if rows.is_empty() {
             ui.label("Reading the disks...");
@@ -132,6 +324,13 @@ impl Desk {
                     .clicked()
                 {
                     app.ask_headset_go(HeadsetGo::Island(r.index));
+                }
+                if ui
+                    .add_enabled(r.standing, egui::Button::new("Frame"))
+                    .on_hover_text("See it whole (Z), kept framed while it grows")
+                    .clicked()
+                {
+                    app.frame_island(r.index);
                 }
                 ui.label(egui::RichText::new(&r.title).strong());
             });
@@ -149,42 +348,21 @@ impl Desk {
                     .strong(),
             );
         });
-        // our own keyboard on the panel (no system keyboard: nothing typed
-        // leaves the program)
-        let mut changed = false;
-        for row in ["1234567890", "qwertyuiop", "asdfghjkl.", "zxcvbnm-_ "] {
-            ui.horizontal(|ui| {
-                for c in row.chars() {
-                    let label = if c == ' ' {
-                        "space".to_string()
-                    } else {
-                        c.to_string()
-                    };
-                    if ui
-                        .add(egui::Button::new(label).min_size(egui::vec2(34.0, 28.0)))
-                        .clicked()
-                        && self.query.len() < 64
-                    {
-                        self.query.push(c);
-                        changed = true;
-                    }
-                }
-            });
-        }
+        ui.label(
+            egui::RichText::new(
+                "Names, and the access view's terms: is:setuid, is:world-writable, \
+                 is:unreadable, owner:root ...",
+            )
+            .color(egui::Color32::GRAY),
+        );
         ui.horizontal(|ui| {
-            if ui.button("Delete").clicked() {
-                self.query.pop();
-                changed = true;
+            if ui.button("Previous hit").clicked() {
+                app.previous_hit(true);
             }
-            if ui.button("Clear").clicked() {
-                self.query.clear();
-                changed = true;
+            if ui.button("Next hit (N)").clicked() {
+                app.next_hit(true);
             }
         });
-        if changed {
-            // (every island's tree, a little each frame: App::headset_step)
-            app.run_search(&self.query);
-        }
         ui.separator();
         let Some(s) = app.search.as_ref() else {
             return;
@@ -203,10 +381,81 @@ impl Desk {
         }
     }
 
+    /// The world from above: each island's ground, the player's place and
+    /// way; pointed at with the trigger, a teleport there.
+    fn map(&mut self, ui: &mut egui::Ui, app: &mut App) {
+        let Some(world) = app.world_bounds() else {
+            ui.label("Reading the disks...");
+            return;
+        };
+        let avail = ui.available_size();
+        let side = avail.x.min(avail.y - 24.0).max(80.0);
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(avail.x, side), egui::Sense::click());
+        let (w, d) = (world.max.x - world.min.x, world.max.z - world.min.z);
+        let k = (rect.width() / w.max(1.0)).min(rect.height() / d.max(1.0)) * 0.94;
+        let mid = world.center();
+        let to = |x: f32, z: f32| rect.center() + egui::vec2((x - mid.x) * k, (z - mid.z) * k);
+        let from = |p: egui::Pos2| {
+            let v = p - rect.center();
+            (mid.x + v.x / k, mid.z + v.y / k)
+        };
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(2, 8, 5));
+        for r in app.island_rows() {
+            let Some(b) = app.island_bounds(r.index) else {
+                continue;
+            };
+            let a = to(b.min.x, b.min.z);
+            let c = to(b.max.x, b.max.z);
+            painter.rect_filled(
+                egui::Rect::from_two_pos(a, c),
+                2.0,
+                egui::Color32::from_rgb(18, 70, 34),
+            );
+            painter.text(
+                a + egui::vec2(2.0, 2.0),
+                egui::Align2::LEFT_TOP,
+                &r.title,
+                egui::FontId::proportional(10.0),
+                egui::Color32::from_rgb(140, 220, 160),
+            );
+        }
+        let (p, yaw) = self.player;
+        let here = to(p.x, p.z);
+        let way = crate::camera::forward_of(yaw, 0.0);
+        painter.circle_filled(here, 4.0, egui::Color32::from_rgb(230, 240, 120));
+        painter.line_segment(
+            [here, here + egui::vec2(way.x, way.z) * 14.0],
+            (2.0, egui::Color32::from_rgb(230, 240, 120)),
+        );
+        if resp.clicked()
+            && let Some(at) = resp.interact_pointer_pos()
+        {
+            self.map_go = Some(from(at));
+        }
+        ui.label(
+            egui::RichText::new("Point and pull the trigger: a teleport there.")
+                .color(egui::Color32::GRAY),
+        );
+    }
+
     fn comfort(&mut self, ui: &mut egui::Ui, app: &mut App, c: &mut Comfort, low: &mut bool) {
         ui.label("Teleport and snap turns are the default; smooth motion is asked for here.");
-        ui.checkbox(&mut c.smooth_turn, "Smooth turning (instead of snap turns)");
-        ui.checkbox(&mut c.smooth_flight, "Smooth flight with the left stick");
+        let calm = app.settings.reduce_motion;
+        ui.add_enabled(
+            !calm,
+            egui::Checkbox::new(&mut c.smooth_turn, "Smooth turning (instead of snap turns)"),
+        );
+        ui.add_enabled(
+            !calm,
+            egui::Checkbox::new(&mut c.smooth_flight, "Smooth flight with the left stick"),
+        );
+        if calm {
+            ui.label(
+                egui::RichText::new("Reduce motion (Settings) is on: no smooth motion.")
+                    .color(egui::Color32::GRAY),
+            );
+        }
         ui.checkbox(
             &mut c.vignette,
             "Vignette in smooth motion (off: no boost - the flight stays slow)",
@@ -258,8 +507,38 @@ impl Desk {
         {
             app.set_anonymous(anon);
         }
-        ui.label("Vivid motion is not offered in VR.");
-        ui.add_space(12.0);
+        if super::run::VIVID_IN_VR {
+            ui.label("Vivid motion: as the window's setting (Settings).");
+        } else {
+            ui.label(
+                egui::RichText::new(
+                    "Vivid motion is not offered in VR: measured in a headset's view, it \
+                     flashes past the rule (docs/FLASH_SAFETY.md). The window's setting \
+                     stays the window's.",
+                )
+                .color(egui::Color32::GRAY),
+            );
+        }
+        ui.separator();
+        let mut ax = app.headset_axross();
+        if ui
+            .checkbox(
+                &mut ax,
+                "axross's remote systems (VR then talks to axross's local server)",
+            )
+            .changed()
+        {
+            app.set_headset_axross(ax);
+        }
+        ui.label(
+            egui::RichText::new(
+                "Off by default. On, this program talks to axross's local MCP server, \
+                 which reaches your remote systems over the network as in the window. \
+                 The headset's runtime still gets only the pictures.",
+            )
+            .color(egui::Color32::GRAY),
+        );
+        ui.add_space(8.0);
         if self.leave_armed {
             ui.horizontal(|ui| {
                 if ui.button("Yes, leave VR").clicked() {

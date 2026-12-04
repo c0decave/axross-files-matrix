@@ -527,7 +527,9 @@ impl PanelUi {
             now_view,
             bind,
             px,
-            ppp: 1.5,
+            // (768 x 576 points: room for the window's own windows - the
+            // Teleport menu, Sources, Settings - in the panel)
+            ppp: 1.25,
             time: 0.0,
             fade_at: -10.0,
             last_change: -10.0,

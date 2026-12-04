@@ -69,6 +69,39 @@ pub enum Act {
     Search,
     /// The panel hidden or shown (the menu button).
     TogglePanel,
+    /// The next way of the buildings' heights (skyline, logarithmic, true
+    /// size; the window's B).
+    Heights,
+    /// The colours by type or by access (P).
+    Colours,
+    /// Each island at its own scale or one for all (Shift+B).
+    OwnScales,
+    /// The colour legend's tab.
+    Legend,
+    /// Spot 1 saved where the player stands (the Teleport menu's save).
+    SaveSpot,
+    /// Spot 1 gone to.
+    JumpSpot,
+    /// Home: the first view.
+    Home,
+    /// The world from above.
+    Overview,
+    /// The biggest island framed (Z).
+    FrameIsland,
+    /// The search's next hit (N).
+    NextHit,
+    /// The map's middle pointed at: a teleport there.
+    MapGo,
+    /// The Teleport menu's tab, its filter typed.
+    Teleport,
+    /// The Sources' tab, a folder added ([`Headset::script_folder`]).
+    AddSource,
+    /// The Settings' tab, bloom turned off and on again.
+    Settings,
+    /// Vivid motion asked for and confirmed (VR: [`super::run::VIVID_IN_VR`]).
+    Vivid,
+    /// The chosen thing shown in the PC's file manager (the desktop's).
+    OpenOnPc,
 }
 
 /// The guard: on a thread of its own in a headset (its fields' counting is
@@ -212,12 +245,18 @@ pub struct Headset {
     /// Frames measured, and the guard's veil reached (frames).
     pub measured: u64,
     pub veiled_frames: u64,
-    /// Until the player moves, the world is kept in sight as it grows
-    /// (the width it was framed at, when).
-    auto_frame: bool,
-    framed: Option<f32>,
-    framed_at: f32,
+    /// The player's eye as last written to the App's camera, and when the
+    /// App's own framing was last followed (as islands grow: at most
+    /// every three seconds).
+    written: Option<(Vec3, f32)>,
+    followed_at: f32,
+    /// The App's moves asked for, as last seen.
+    moves_seen: u64,
     script_teleport: bool,
+    /// A place on the map pointed at (x, z): teleported to next frame.
+    map_go: Option<(f32, f32)>,
+    /// The folder a scripted [`Act::AddSource`] adds (tests, `--script`).
+    pub script_folder: Option<std::path::PathBuf>,
     /// The panel's place eased towards (it follows the head).
     panel_goal: Option<Quad>,
     /// The last frame's parts.
@@ -278,10 +317,12 @@ impl Headset {
             pending_moving: false,
             measured: 0,
             veiled_frames: 0,
-            auto_frame: true,
-            framed: None,
-            framed_at: -10.0,
+            written: None,
+            followed_at: -10.0,
+            moves_seen: 0,
             script_teleport: false,
+            map_go: None,
+            script_folder: None,
             panel_goal: None,
             parts: Parts::default(),
             test_unveiled: false,
@@ -342,7 +383,77 @@ impl Headset {
                     self.panel_wanted = !self.panel_wanted;
                 }
             }
+            Act::Heights => {
+                let m = self.app.size_mode().next();
+                self.app.set_size_mode(m);
+            }
+            Act::Colours => {
+                let m = match self.app.color_mode() {
+                    crate::city::ColorMode::Type => crate::city::ColorMode::Access,
+                    crate::city::ColorMode::Access => crate::city::ColorMode::Type,
+                };
+                self.app.set_color_mode(m);
+            }
+            Act::OwnScales => {
+                let on = !self.app.settings.size_per_island;
+                self.app.set_size_per_island(on);
+            }
+            Act::Legend => self.desk.want_tab = Some(Tab::Legend),
+            Act::SaveSpot => self.app.save_spot(1),
+            Act::JumpSpot => self.app.jump_spot(1),
+            Act::Home => self.app.home(),
+            Act::Overview => self.app.overview(false),
+            Act::FrameIsland => {
+                if let Some(i) = self.biggest() {
+                    self.app.frame_island(i);
+                }
+            }
+            Act::NextHit => self.app.next_hit(true),
+            Act::MapGo => {
+                if let Some(b) = self.app.world_bounds() {
+                    let c = b.center();
+                    self.map_go = Some((c.x, c.z));
+                }
+            }
+            Act::Teleport => {
+                self.desk.want_tab = Some(Tab::Teleport);
+                self.app.teleport_filter = "a".into();
+            }
+            Act::AddSource => {
+                self.desk.want_tab = Some(Tab::Sources);
+                if let Some(p) = self.script_folder.clone() {
+                    let text = p.to_string_lossy().into_owned();
+                    self.app.add_source_text = text.clone();
+                    self.app.request_source(&text);
+                }
+            }
+            Act::Settings => {
+                self.desk.want_tab = Some(Tab::Settings);
+                self.app.settings.bloom = !self.app.settings.bloom;
+            }
+            Act::Vivid => {
+                self.app.ask_vivid(true);
+                self.app.answer_vivid(true);
+            }
+            Act::OpenOnPc => {
+                if self.app.selected.is_some() {
+                    self.app.open_selected(crate::app::OpenHow::FileManager);
+                }
+            }
         }
+    }
+
+    /// Whether the eyes are drawn in vivid motion (VR offers it only where
+    /// [`super::run::VIVID_IN_VR`]; never now).
+    pub fn vivid_drawn(&self) -> bool {
+        super::run::VIVID_IN_VR && self.app.vivid()
+    }
+
+    /// The island with the most entries (with a city).
+    fn biggest(&self) -> Option<usize> {
+        (0..self.app.islands.len())
+            .filter(|&i| self.app.islands[i].city.is_some())
+            .max_by_key(|&i| self.app.islands[i].tree.len())
     }
 
     /// One frame: `dt` seconds, the eyes, the controllers; each eye drawn
@@ -387,8 +498,9 @@ impl Headset {
             height: sizes[0].1 as f32,
             eye: self.loco.rig.point(e.head.position),
         };
-        // the world in sight as it grows, until the player moves
-        self.keep_framed();
+        // the App's moves (the first view as islands grow, Home, a spot, a
+        // system's district, the Teleport menu, the next hit): one cut there
+        self.follow_app(e.head);
         // the menu button: the panel shown or hidden (spaced and faded)
         let menu = hands.hand.iter().any(|h| h.menu);
         if menu && !self.prev.hand.iter().any(|h| h.menu) && self.panel.may_change() {
@@ -518,9 +630,22 @@ impl Headset {
         if let Some(seated) = self.desk.seated.take() {
             self.loco.set_seated(seated);
         }
+        if let Some((x, z)) = self.map_go.take() {
+            // (the map: the roof or floor there, else the sea)
+            let ray = Ray {
+                origin: vec3(x, 20_000.0, z),
+                dir: vec3(0.0, -1.0, 0.0),
+            };
+            wishes.teleport = landing(&self.app, &ray, &raise);
+        }
         if wishes.teleport.is_some() || wishes.turn.abs() > 0.7 || wishes.fly != [0.0; 2] {
-            // (moved by the player: the world is left where it is)
-            self.auto_frame = false;
+            // (moved by the player: the App's first view is left alone)
+            self.app.auto_frame = false;
+        }
+        if self.app.settings.reduce_motion {
+            // (Reduce motion, the window's setting: no smooth motion in VR)
+            self.loco.comfort.smooth_flight = false;
+            self.loco.comfort.smooth_turn = false;
         }
         let app = &self.app;
         let solid = |p: Vec3| app.solid_at(p);
@@ -615,6 +740,8 @@ impl Headset {
                 false
             }
         };
+        self.desk.hover = hover.map(|h| self.app.hit_name(h.island, h.node));
+        self.desk.player = (world_head.position, yaw);
         let mut comfort = self.loco.comfort;
         let mut low = self.low_detail;
         {
@@ -625,6 +752,9 @@ impl Headset {
         }
         // (seated is the locomotion's to change: a cut on its clock)
         comfort.seated = self.loco.comfort.seated;
+        if let Some(p) = self.desk.map_go.take() {
+            self.map_go = Some(p);
+        }
         self.loco.comfort = comfort;
         self.low_detail = low;
         if self.panel_alpha > 0.0
@@ -662,6 +792,7 @@ impl Headset {
             low_detail: self.low_detail,
             rain: s.rain,
             bloom: s.bloom,
+            vivid: self.vivid_drawn(),
         };
         let selected = self.app.chosen_box();
         let m = &mut self.guard.as_mut().expect("made above").1;
@@ -755,7 +886,7 @@ impl Headset {
     /// A move asked from the panel: before a node facing it, or an island
     /// seen whole - one cut, on the cuts' clock.
     fn go(&mut self, go: HeadsetGo, head: Pose) {
-        self.auto_frame = false;
+        self.app.auto_frame = false;
         let from = self.loco.rig.point(head.position);
         match go {
             HeadsetGo::Node(i, n) => {
@@ -772,26 +903,34 @@ impl Headset {
         }
     }
 
-    /// Until the player moves, the world is kept in sight: placed to see it
-    /// whole when its first city stands, and again when it has grown or
-    /// shrunk by a sixth (at most every three seconds - each a cut).
-    fn keep_framed(&mut self) {
-        if !self.auto_frame || self.loco.cut_pending() {
-            return;
+    /// The App's camera moved since the player's eye was written to it (a
+    /// move of the App's: the first view, Home, a spot, a system's
+    /// district, the Teleport menu, the next hit): the player placed where
+    /// it went, facing its way - one cut on the cuts' clock; the App's own
+    /// framing of a growing world at most every three seconds, and none
+    /// once the player has moved. Then the player's eye written again.
+    fn follow_app(&mut self, head: Pose) {
+        if let Some((w, wyaw)) = self.written {
+            let (p, yaw, _) = self.app.camera.destination();
+            let turned = crate::camera::wrap_angle(yaw - wyaw).abs() > 0.02;
+            if (p - w).length() > 0.5 || turned {
+                let asked = self.app.moves_asked != self.moves_seen;
+                self.moves_seen = self.app.moves_asked;
+                if !asked && self.app.auto_frame && self.clock - self.followed_at < 3.0 {
+                    // (its turn not come: the App's move kept for it)
+                    return;
+                }
+                self.followed_at = self.clock;
+                let feet = p - Vec3::Y * head.position.y;
+                let face = p + crate::camera::forward_of(yaw, 0.0) * 50.0;
+                self.loco.request_place(feet, face);
+            }
         }
-        let Some(b) = self.app.world_bounds() else {
-            return;
-        };
-        let width = (b.max.x - b.min.x).max(b.max.z - b.min.z).max(1.0);
-        let off = self
-            .framed
-            .is_none_or(|w| (width / w - 1.0).abs() > 1.0 / 6.0);
-        if off && self.clock - self.framed_at >= 3.0 {
-            self.framed = Some(width);
-            self.framed_at = self.clock;
-            let (feet, face) = overlook(b);
-            self.loco.request_place(feet, face);
-        }
+        let eye = self.loco.rig.mul(head);
+        let fwd = eye.dir(vec3(0.0, 0.0, -1.0));
+        let (yaw, pitch) = look_angles(eye.position, eye.position + fwd);
+        self.app.headset_view(eye.position, yaw, pitch);
+        self.written = Some((eye.position, yaw));
     }
 
     /// The panel eased towards its goal (asked for, or - when it follows -

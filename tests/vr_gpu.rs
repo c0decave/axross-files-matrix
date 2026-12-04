@@ -201,6 +201,8 @@ struct Scene<'a> {
     fly: f32,
     /// The comfort vignette (0: none; the comfort tab's follows the speed).
     vignette: f32,
+    /// Vivid motion (the shader's calming of fine detail in motion off).
+    vivid: bool,
 }
 
 impl Scene<'_> {
@@ -215,6 +217,7 @@ impl Scene<'_> {
             low_detail: false,
             fly: 0.0,
             vignette: 0.0,
+            vivid: false,
         }
     }
 }
@@ -231,6 +234,7 @@ fn run_city(sc: Scene<'_>) -> Option<Run> {
         low_detail,
         fly,
         vignette,
+        vivid,
     } = sc;
     let (device, queue) = gpu()?;
     let mut city = City::synthetic(3000);
@@ -410,6 +414,7 @@ fn run_city(sc: Scene<'_>) -> Option<Run> {
                 selected: None,
                 design: Design {
                     low_detail,
+                    vivid,
                     ..Design::alone(design)
                 },
             });
@@ -769,6 +774,18 @@ fn whole_program_at(
     sync: bool,
 ) {
     let unveiled = std::env::var("AFM_VR_UNVEILED").is_ok_and(|v| v == "1");
+    // (bisecting: AFM_VR_PITCH, AFM_VR_STILL=1 the head held, AFM_VR_ACTS=0
+    // no script, AFM_VR_NOPANEL=1 the panel hidden)
+    let pitch_down: f32 = std::env::var("AFM_VR_PITCH")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.2);
+    let still_head = std::env::var("AFM_VR_STILL").is_ok_and(|v| v == "1");
+    let acts = std::env::var("AFM_VR_ACTS").map_or(true, |v| v != "0");
+    let no_panel = std::env::var("AFM_VR_NOPANEL").is_ok_and(|v| v == "1");
+    let skip: Vec<String> = std::env::var("AFM_VR_SKIP")
+        .map(|v| v.split(',').map(String::from).collect())
+        .unwrap_or_default();
     let head_y: f32 = std::env::var("AFM_VR_HEAD_Y")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -824,16 +841,22 @@ fn whole_program_at(
         )
     });
     let eyes_at = |t: f32| {
-        let pitch = Quat::from_axis_angle(vec3(1.0, 0.0, 0.0), -0.2);
+        let pitch = Quat::from_axis_angle(vec3(1.0, 0.0, 0.0), -pitch_down);
+        let turn = if still_head {
+            Quat::IDENTITY
+        } else {
+            head_turn(t)
+        };
+        let bob = if still_head { 0.0 } else { 1.0 };
         // (the head's height over the floor: 1.6 m; a runtime may put it
         // elsewhere - AFM_VR_HEAD_Y - and Monado's simulated headset bobs
         // it by 5 cm every 4 s and sways it 10 cm every 8 s)
         let pi = std::f32::consts::PI;
         let head = Pose {
-            orientation: head_turn(t).mul(pitch),
+            orientation: turn.mul(pitch),
             position: vec3(
-                (t / 4.0 * pi).sin() * 0.1 - 0.05,
-                head_y + (t / 2.0 * pi).sin() * 0.05,
+                ((t / 4.0 * pi).sin() * 0.1 - 0.05) * bob,
+                head_y + (t / 2.0 * pi).sin() * 0.05 * bob,
                 0.0,
             ),
         };
@@ -893,6 +916,34 @@ fn whole_program_at(
                             })
                         })
                         .collect();
+                    if k == 0
+                        && let Ok(dir) = std::env::var("AFM_VR_DUMP")
+                        && {
+                            let from: usize = std::env::var("AFM_VR_DUMP_FROM")
+                                .ok()
+                                .and_then(|v| v.parse().ok())
+                                .unwrap_or(200);
+                            let all = std::env::var_os("AFM_VR_DUMP_ALL").is_some();
+                            all || (from..from + 16).contains(&n)
+                        }
+                    {
+                        let mut img = image::RgbImage::new(size.0, size.1);
+                        for (j, p) in px.iter().enumerate() {
+                            img.put_pixel(j as u32 % size.0, j as u32 / size.0, image::Rgb(*p));
+                        }
+                        let k = if std::env::var_os("AFM_VR_DUMP_ALL").is_some() {
+                            1
+                        } else {
+                            4
+                        };
+                        let big = image::imageops::resize(
+                            &img,
+                            size.0 * k,
+                            size.1 * k,
+                            image::imageops::FilterType::Nearest,
+                        );
+                        let _ = big.save(format!("{dir}/f{n:03}.png"));
+                    }
                     meter.push(&px);
                 }
             }
@@ -916,6 +967,8 @@ fn whole_program_at(
     let from = n;
     let mut step = 0;
     let mut cuts = 0;
+    let mut last_act = None;
+    let mut engaged_said = 0;
     let tail: u64 = std::env::var("AFM_VR_TAIL")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -925,15 +978,78 @@ fn whole_program_at(
         while let Some(&(at, act)) = SCRIPT.get(step)
             && i as u64 >= at
         {
-            w.act(act);
+            if acts && !skip.contains(&format!("{act:?}")) {
+                w.act(act);
+                last_act = Some((i, act));
+            }
             step += 1;
         }
+        if no_panel {
+            w.panel_wanted = false;
+        }
+        let before = w.engaged();
+        let drawn_before = w.panel.drawn;
         let d = frame(&mut w, from + i, Some(&mut meters));
+        if std::env::var_os("AFM_VR_STATE").is_some() && (320..372).contains(&i) {
+            eprintln!(
+                "state {i}: tab {:?} colours {:?} heights {:?} hw {} panel drawn {} legend_open {} scale {:?}",
+                w.desk.tab,
+                w.app.color_mode(),
+                w.app.size_mode(),
+                w.app.hardware_in_view(),
+                w.panel.drawn - drawn_before,
+                w.app.legend_open,
+                w.app.scale_words()
+            );
+        }
+        if d.moved.cut {
+            eprintln!("cut at frame {i}, last act {last_act:?}");
+        }
+        if w.engaged() > before && engaged_said < 40 {
+            engaged_said += 1;
+            eprintln!(
+                "engaged at frame {i} (+{}), last act {last_act:?}, cut {}",
+                w.engaged() - before,
+                d.moved.cut
+            );
+        }
         if d.moved.cut {
             cuts += 1;
         }
+        if std::env::var_os("AFM_VR_WHERE").is_some() && (d.moved.cut || i % 40 == 0) {
+            // (where the eye is, and the nearest search hit's pillar)
+            let eye = w
+                .loco
+                .rig
+                .point(eyes_at((from + i) as f32 / fps).head.position);
+            let near = w.app.search.as_ref().and_then(|s| {
+                s.hits
+                    .iter()
+                    .take(400)
+                    .filter_map(|&(k, n)| w.app.node_box(k, n))
+                    .map(|b| {
+                        let c = b.center();
+                        let half = ((b.max.x - b.min.x).min(b.max.z - b.min.z) * 0.6)
+                            .clamp(1.5, 14.0)
+                            * 0.5;
+                        let dx = (eye.x - c.x).abs() - half;
+                        let dz = (eye.z - c.z).abs() - half;
+                        (dx.max(dz), b.max.y)
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+            });
+            eprintln!(
+                "frame {i}: cut {}, eye {eye:?}, nearest pillar edge {near:?}",
+                d.moved.cut
+            );
+        }
     }
     let c = [meters[0].reading().c[0], meters[1].reading().c[0]];
+    eprintln!(
+        "readings: left {:?}, right {:?} (frames from {from})",
+        meters[0].reading(),
+        meters[1].reading()
+    );
     eprintln!(
         "whole program at {fps} Hz, {} x {} an eye{}: {} frames, measured {}, cuts {cuts}, veiled frames {}, engaged {}, display C {c:?}, selected {:?}, tab {:?}, search hits {}",
         size.0,
@@ -951,9 +1067,20 @@ fn whole_program_at(
     if sync {
         assert!(w.measured as usize >= n + total - 2);
     }
-    assert!(cuts >= 2, "the island's place and the teleports: {cuts}");
-    assert!(w.app.selected.is_some(), "the inspector's choice");
-    assert!(w.app.search.is_some());
+    if acts && skip.is_empty() {
+        use axross_files_matrix::city::ColorMode;
+        use axross_files_matrix::layout::SizeMode;
+        // (each move a cut: the island, two teleports, the next hit, Home,
+        // the spot, the map, the world from above, the framing)
+        assert!(cuts >= 8, "every move a cut: {cuts}");
+        assert!(w.app.selected.is_some(), "the inspector's choice");
+        assert!(w.app.search.is_some());
+        assert_ne!(w.app.size_mode(), SizeMode::Skyline, "the heights changed");
+        assert_eq!(w.app.color_mode(), ColorMode::Access, "the colours changed");
+        assert!(w.app.settings.bookmarks[0].is_some(), "spot 1 saved");
+        assert_eq!(w.app.teleport_filter, "a", "the Teleport menu's filter");
+        assert!(w.app.settings.bloom, "bloom off and on again");
+    }
     assert_eq!(w.engaged(), 0, "never veiled");
     if hold_display {
         assert!(c[0] <= 6 && c[1] <= 6, "{c:?}");
@@ -1115,4 +1242,233 @@ fn vr_flight_speeds() {
             );
         }
     }
+}
+
+/// Vivid motion in VR, measured as the designs are (ignored: a measure;
+/// VR does not offer it - docs/FLASH_SAFETY.md, "In VR"): each design at
+/// 72, 90 and 120 Hz, the head looking about and turning, the flights.
+#[test]
+#[ignore]
+fn vivid_motion_in_vr() {
+    for design in [&theme::MATRIX, &theme::DATASTREAM, &theme::LIGHTGRID] {
+        for fps in [72.0f32, 90.0, 120.0] {
+            for (how, head, fly, vignette) in [
+                ("still", &still as &dyn Fn(f32) -> Quat, 0.0, 0.0),
+                ("looking about", &looking, 0.0, 0.0),
+                ("turning 45 deg/s", &turning, 0.0, 0.0),
+                ("flying through", &still, FLY, 0.0),
+                ("flying fast, vignette", &still, FLY_FAST, 1.0),
+            ] {
+                let Some(r) = run_city(Scene {
+                    guard: false,
+                    design,
+                    fly,
+                    vignette,
+                    vivid: true,
+                    ..Scene::matrix(fps, 1.0, head)
+                }) else {
+                    return;
+                };
+                eprintln!(
+                    "vivid {} at {fps} Hz, {how}: display C {:?}, world C {:?}",
+                    design.key, r.c, r.world
+                );
+            }
+        }
+    }
+}
+
+/// The window's tools in VR that act beyond the city: a folder added in
+/// the Sources, something shown in the PC's file manager (the desktop's,
+/// logged here instead of started), vivid motion confirmed - the window's
+/// setting kept, VR still drawing the calm look - and the Teleport,
+/// Sources and Settings tabs with the window's windows in the panel; the
+/// network untouched; held to the meter and the guard.
+#[test]
+fn the_window_s_tools_in_vr() {
+    use axross_files_matrix::vr::input::Hands;
+    use axross_files_matrix::vr::run::{CitySource, start_options};
+    use axross_files_matrix::vr::world::{Act, Eyes, Headset};
+    let Some((device, queue)) = gpu() else { return };
+    let scratch = axross_files_matrix::testdir::Scratch::new("vr-tools");
+    let a = scratch.path().join("first");
+    let b = scratch.path().join("second");
+    for (d, n) in [(&a, 40), (&b, 25)] {
+        std::fs::create_dir_all(d.join("sub")).unwrap();
+        for k in 0..n {
+            std::fs::write(
+                d.join("sub").join(format!("f{k}.txt")),
+                vec![b'x'; 100 * k + 1],
+            )
+            .unwrap();
+        }
+    }
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let fps = 90.0f32;
+    let dt = 1.0 / fps;
+    let mut opts = start_options(&CitySource::Folders(vec![a.clone()]));
+    opts.config_dir = Some(scratch.path().join("config"));
+    opts.cache_dir = Some(scratch.path().join("cache"));
+    opts.use_cache = false;
+    opts.step = Some(dt);
+    opts.hardware = false;
+    opts.launch_log = Some(log.clone());
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut w = Headset::new(&device, &queue, format, false, opts, true);
+    w.script_folder = Some(b.clone());
+    let eyes_v: [EyeView; 2] = typical_eyes(0.0);
+    let head = Pose {
+        orientation: Quat::from_axis_angle(vec3(1.0, 0.0, 0.0), -0.2),
+        position: vec3(0.0, 1.6, 0.0),
+    };
+    let eyes = Eyes {
+        head,
+        stage: [0, 1].map(|k| Pose {
+            orientation: head.orientation.mul(eyes_v[k].in_head),
+            position: head.point(vec3(if k == 0 { -0.032 } else { 0.032 }, 0.0, 0.0)),
+        }),
+        fov: [eyes_v[0].fov, eyes_v[1].fov],
+    };
+    let targets: Vec<wgpu::Texture> = (0..2)
+        .map(|_| {
+            texture(
+                &device,
+                SIZE,
+                format,
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            )
+        })
+        .collect();
+    let views: Vec<wgpu::TextureView> = targets
+        .iter()
+        .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()))
+        .collect();
+    let row = (SIZE.0 * 4).div_ceil(256) * 256;
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("afm vr tools read"),
+        size: (row * SIZE.1 * 2) as u64,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let [l, rr, _, _] = eyes_v[0].fov.tangents();
+    let px_per_deg = SIZE.0 as f32 / (rr - l) * std::f32::consts::PI / 180.0;
+    let field = (10.0 * px_per_deg).round() as usize;
+    let mut meters = [0, 1].map(|_| {
+        m11::M11::with_field_stride(
+            SIZE.0 as usize,
+            SIZE.1 as usize,
+            fps,
+            false,
+            field,
+            field,
+            (field / 4).max(1),
+            (field / 4).max(1),
+        )
+    });
+    let hands = Hands::default();
+    let run = |w: &mut Headset, metered: bool, meters: &mut [m11::M11; 2]| {
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        w.frame(
+            &device,
+            &queue,
+            &mut enc,
+            dt,
+            &eyes,
+            &hands,
+            [&views[0], &views[1]],
+            [SIZE, SIZE],
+        );
+        if metered {
+            for (k, t) in targets.iter().enumerate() {
+                enc.copy_texture_to_buffer(
+                    t.as_image_copy(),
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &readback,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: (k as u32 * row * SIZE.1) as u64,
+                            bytes_per_row: Some(row),
+                            rows_per_image: Some(SIZE.1),
+                        },
+                    },
+                    t.size(),
+                );
+            }
+        }
+        queue.submit([enc.finish()]);
+        if metered {
+            readback.map_async(wgpu::MapMode::Read, .., |_| {});
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            {
+                let data = readback.get_mapped_range(..).expect("mapped");
+                for (k, m) in meters.iter_mut().enumerate() {
+                    let px: Vec<[u8; 3]> = (0..SIZE.1)
+                        .flat_map(|y| {
+                            let data = &data;
+                            (0..SIZE.0).map(move |x| {
+                                let o = (k as u32 * row * SIZE.1 + y * row + x * 4) as usize;
+                                [data[o], data[o + 1], data[o + 2]]
+                            })
+                        })
+                        .collect();
+                    m.push(&px);
+                }
+            }
+            readback.unmap();
+        }
+    };
+    let t0 = std::time::Instant::now();
+    while w.standing() == 0 {
+        assert!(t0.elapsed().as_secs() < 120, "no island stood");
+        run(&mut w, false, &mut meters);
+    }
+    for _ in 0..60 {
+        run(&mut w, false, &mut meters);
+    }
+    let islands_before = w.app.islands.len();
+    let script = [
+        (5u64, Act::OpenIsland),
+        (55, Act::Inspect),
+        (105, Act::OpenOnPc),
+        (155, Act::AddSource),
+        (205, Act::Vivid),
+        (255, Act::Teleport),
+        (305, Act::Settings),
+        (355, Act::Settings),
+        (405, Act::TogglePanel),
+        (455, Act::TogglePanel),
+    ];
+    let mut step = 0;
+    for i in 0..540u64 {
+        while let Some(&(at, act)) = script.get(step)
+            && i >= at
+        {
+            w.act(act);
+            step += 1;
+        }
+        run(&mut w, true, &mut meters);
+    }
+    let c = [meters[0].reading().c[0], meters[1].reading().c[0]];
+    eprintln!(
+        "the window's tools in VR: launched {}, islands {} -> {}, vivid setting {}, engaged {}, display C {c:?}, readings {:?}",
+        log.lock().unwrap().len(),
+        islands_before,
+        w.app.islands.len(),
+        w.app.settings.vivid_motion,
+        w.engaged(),
+        meters[0].reading()
+    );
+    assert_eq!(
+        log.lock().unwrap().len(),
+        1,
+        "shown in the PC's file manager"
+    );
+    assert!(w.app.islands.len() > islands_before, "the folder added");
+    assert!(
+        w.app.settings.vivid_motion,
+        "the window's setting confirmed"
+    );
+    assert!(!w.vivid_drawn(), "VR draws the calm look");
+    assert!(matches!(w.app.mcp, axross_files_matrix::app::McpState::Off));
+    assert_eq!(w.engaged(), 0, "never veiled");
+    assert!(c[0] <= 6 && c[1] <= 6, "{c:?}");
 }

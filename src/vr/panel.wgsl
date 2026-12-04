@@ -54,13 +54,37 @@ fn to_head(v: vec3<f32>) -> vec3<f32> {
     return v + d.q.w * t + cross(q, t);
 }
 
+// The panel's texture over a pixel's footprint: where the panel is drawn
+// smaller than its texture (a low-resolution eye, the low detail, a panel
+// far off), one tap would pick a texel of a letter or a swatch here and
+// another there as the head moves by a millimetre - text shimmering pixel
+// by pixel, finer than the guard's degree cells (the meter found it:
+// tests/vr_gpu.rs). So as many taps as texels the pixel covers each way
+// (at most 16), averaged; one where the panel is at its own size or larger.
+fn footprint(t: texture_2d<f32>, uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> vec4<f32> {
+    let size = vec2<f32>(textureDimensions(t));
+    let n = clamp(ceil(max(length(ddx * size), length(ddy * size))), 1.0, 16.0);
+    let k = i32(n);
+    var acc = vec4<f32>(0.0);
+    for (var j = 0; j < k; j++) {
+        for (var i = 0; i < k; i++) {
+            let o = (vec2<f32>(f32(i), f32(j)) + 0.5) / n - 0.5;
+            acc += textureSampleLevel(t, samp, uv + o.x * ddx + o.y * ddy, 0.0);
+        }
+    }
+    return acc / (n * n);
+}
+
 @fragment
 fn fs(in: Out) -> @location(0) vec4<f32> {
     let mode = i32(d.mode.x + 0.5);
     let a = d.tint.a;
+    // (the footprint's derivatives where control flow is uniform)
+    let ddx = dpdx(in.uv);
+    let ddy = dpdy(in.uv);
     if (mode == 0) {
-        let now = textureSample(now_tex, samp, in.uv);
-        let old = textureSample(old_tex, samp, in.uv);
+        let now = footprint(now_tex, in.uv, ddx, ddy);
+        let old = footprint(old_tex, in.uv, ddx, ddy);
         let c = mix(old, now, clamp(d.mode.y, 0.0, 1.0));
         return c * a;
     } else if (mode == 1) {
