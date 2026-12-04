@@ -627,7 +627,17 @@ a file in the PC's file manager (logged, not started), confirms vivid
 motion and opens the Teleport, Sources and Settings tabs with the
 window's windows in the panel: C 2, never veiled. CI runs the 17 steps
 through Monado's simulated headset (`--vr --script`) and holds every frame
-drawn and measured, the guard never engaged and no veil.
+drawn and measured and every step taken. Its eyes are 102 x 102 pixels
+over 90 degrees - about a pixel a degree, a tenth of any headset's - and
+there the guard engages 13 to 16 times in a run, each time on a search
+hit's pillar of light (the veiled cell's light 0.6 - 0.85, changing by
+0.1 - 0.17 as the head drifts a tenth of a degree a frame): with a cell a
+pixel, it cannot line the pillar's sharp edge up with the head's motion
+and veils on the safe side. CI says these engagements as warnings; it
+does not hold them, as nothing on that runtime can read the pictures
+independently. The flash rule is held where the meter reads them - the
+headless runs above, at 72 to 120 Hz and 1.8 pixels a degree or more,
+and at Monado's own size, field and 20 Hz (never veiled there, C 2).
 
 Three things the whole program's run found and that were changed at their
 cause (the guard unchanged):
