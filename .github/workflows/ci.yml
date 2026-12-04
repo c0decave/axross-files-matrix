@@ -300,9 +300,14 @@ jobs:
             timeout 1200 target/debug/axross-files-matrix --vr --synthetic 3000 --frames 1000 --script --no-msaa > vr-script.log 2>&1 || rc=$?
           echo "::notice title=scripted session::exit $rc; $(grep '^vr frames' vr-script.log || echo 'no summary line'); $(grep -o '[0-9]* frames at [0-9.]* a second' vr-script.log || true)"
           # (when the guard veiled: when and in what)
-          grep 'guard engaged (' vr-script.log | head -n 10 | while IFS= read -r l; do echo "::warning title=guard::${l//::/: :}"; done
+          # (none is the good case: grep's "nothing found" must not fail the
+          # step under pipefail)
+          { grep 'guard engaged (' vr-script.log || true; } | head -n 10 | while IFS= read -r l; do echo "::warning title=guard::${l//::/: :}"; done
           [ "$rc" -eq 0 ]
-          grep -E '^vr frames drawn 1000 of 1000, measured [1-9][0-9]*, guard engaged 0, veiled frames 0, islands [1-9][0-9]*, cuts ([2-9]|[1-9][0-9]+), script steps ([0-9]+) of \2, inspected true$' vr-script.log
+          grep -E '^vr frames drawn 1000 of 1000, measured [1-9][0-9]*, guard engaged 0, veiled frames 0, islands [1-9][0-9]*, cuts ([2-9]|[1-9][0-9]+), script steps [0-9]+ of [0-9]+, inspected true$' vr-script.log
+          # (every step of the script taken: the two counts the same)
+          read -r taken all < <(sed -n 's/.*script steps \([0-9]*\) of \([0-9]*\).*/\1 \2/p' vr-script.log)
+          [ "$taken" = "$all" ] || { echo "::error::script steps $taken of $all"; exit 1; }
           # (a second session after it, full detail: four samples a pixel)
           rc=0
           XR_ENABLE_API_LAYERS=XR_APILAYER_LUNARG_core_validation \
