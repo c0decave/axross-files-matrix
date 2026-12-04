@@ -803,7 +803,26 @@ fn whole_program_at(
     opts.step = Some(dt);
     let mut w = Headset::new(&device, &queue, format, false, opts, sync);
     w.test_unveiled = unveiled;
-    let eyes_v: [EyeView; 2] = typical_eyes(0.0);
+    // (AFM_VR_FOV=45: Monado's simulated headset - 45 degrees each way)
+    let eyes_v: [EyeView; 2] = match std::env::var("AFM_VR_FOV")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+    {
+        Some(deg) => {
+            let r = deg.to_radians();
+            let f = Fov {
+                left: -r,
+                right: r,
+                up: r,
+                down: -r,
+            };
+            [0, 1].map(|_| EyeView {
+                fov: f,
+                in_head: Quat::IDENTITY,
+            })
+        }
+        None => typical_eyes(0.0),
+    };
     let targets: Vec<wgpu::Texture> = (0..2)
         .map(|_| {
             texture(

@@ -512,9 +512,11 @@ second) runs on another grid, `src/vr/guard.rs`:
   at the head's angles, eased in over 0.15 s and out over 0.4 s. The
   panel's changes as a whole (a tab, shown or hidden) cross-fade over
   0.3 s, at most twice a second; the stick scrolls it at most about eight
-  lines a second; what the program changes in it (a walk's counts, a
-  line said) shows when it is next drawn, at most every quarter of a
-  second. Vivid motion is not offered in VR.
+  lines a second; while nothing is asked of it (no pointer on it), its
+  content changes at most twice a second - the window's own clock - what
+  the program changes in it (a walk's counts, a line said) included, and
+  whatever would come and go faster (a layout flipping between two
+  sizes). Vivid motion is not offered in VR.
 - **Smooth flight's boost only with the vignette.** Measured in VR (Matrix,
   the head still, no vignette): the stick's 12 m/s reads C 0 on the
   display, 25 m/s C 6 - 7, the boosted 48 m/s C 10 - 13 - the city's edges
@@ -658,6 +660,17 @@ cause (the guard unchanged):
   its sideways motion. CI's sessions are built optimised and keep the
   runtime's rate; a headset runs at 72 - 120 Hz, where the same bob in the
   whole program's run reads C 2, cuts included, never veiled.
+
+- **The rain's glyphs give way to their mean light when tiny.** On
+  Monado's simulated headset in CI (102 x 102 pixels an eye over 90
+  degrees: about one pixel a degree) the guard engaged 4 to 16 times in a
+  run while the meter read C 1 - 2: a rain glyph's cell is 1.4 degrees, so
+  its 5 x 7 dots lay far below a pixel, and each pixel picked a point of
+  them - on a dot or not as the head bobbed by a hundredth of a degree.
+  Now a cell under seven pixels gives way to its mean light (wholly below
+  three): never veiled, the meter's per-pixel strict share 0.11 -> 0.02.
+  From seven pixels a cell on - a city view 327 pixels tall or more, every
+  window size the window is measured at - the rain is exactly as before.
 
 **Vivid motion is not offered in VR.** Measured as the designs
 (`vivid_motion_in_vr`, the three designs at 72, 90 and 120 Hz, unguarded):

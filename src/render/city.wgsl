@@ -64,7 +64,7 @@ fn glyph(p: vec2<f32>, id: f32) -> f32 {
 
 // One column's drops: three falling at their own speeds, each a bright
 // head and a fading trail; the glyphs change slowly, one cell at a time.
-fn rain_column(col: f32, row: f32, x: f32, y: f32, t: f32) -> f32 {
+fn rain_column(col: f32, row: f32, x: f32, y: f32, t: f32, fine: f32) -> f32 {
     var best = 0.0;
     for (var k = 0; k < 3; k++) {
         let kk = f32(k);
@@ -84,8 +84,19 @@ fn rain_column(col: f32, row: f32, x: f32, y: f32, t: f32) -> f32 {
     }
     let tick = floor(t * (0.4 + hash11(col + row) * 0.6) * g.grid.w + hash11(row * 3.0 + col));
     let glyph_on = glyph(vec2<f32>(x * 1.3 - 0.15, y * 1.12 - 0.06), hash21(vec2<f32>(col, row + tick * 31.0)) * 977.0);
-    return glyph_on * best;
+    // (a glyph a few pixels high or less: its dots far below a pixel, each
+    // pixel would pick a point of them - on a dot or not as the view moves
+    // by a hundredth of a degree, a shimmer the size of a pixel. There it
+    // gives way to its mean light, wholly below three pixels a cell; from
+    // seven pixels on - every size the window is measured at - it is the
+    // glyph exactly)
+    let shown = select(mix(RAIN_MEAN, glyph_on, fine), glyph_on, fine >= 1.0);
+    return shown * best;
 }
+
+// A rain glyph's mean light over its cell (the dots lit about half the
+// time, a dot about half its square, the glyph about 0.7 of the cell).
+const RAIN_MEAN: f32 = 0.15;
 
 // The rain at angles (around 0..1, up in radians).
 fn rain_at(around: f32, up: f32, t: f32) -> f32 {
@@ -94,7 +105,10 @@ fn rain_at(around: f32, up: f32, t: f32) -> f32 {
     let x = fract(around * cols);
     let cell_h = 1.3 / cols * 6.2831;
     let row_f = up / cell_h;
-    return rain_column(col, floor(row_f), x, fract(row_f), t);
+    // (a cell's height in pixels: the view's pixels a radian times it)
+    let cell_px = cell_h * g.viewport.y / max(g.lens.x, 1e-3);
+    let fine = smoothstep(3.0, 7.0, cell_px);
+    return rain_column(col, floor(row_f), x, fract(row_f), t, fine);
 }
 
 struct FullOut {
