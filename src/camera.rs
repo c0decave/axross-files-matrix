@@ -623,6 +623,16 @@ impl Camera {
     pub fn flying(&self) -> bool {
         self.flight.is_some()
     }
+
+    /// Where the camera is going: the flight's end (its place, yaw and
+    /// pitch), or where it is (a headset places the player there at once:
+    /// src/app/headset.rs).
+    pub fn destination(&self) -> (Vec3, f32, f32) {
+        match &self.flight {
+            Some(f) => (f.path.b, f.to.0, f.to.1),
+            None => (self.pos, self.yaw, self.pitch),
+        }
+    }
 }
 
 /// The low view's angle: 15 degrees below the horizon (the horizon in the

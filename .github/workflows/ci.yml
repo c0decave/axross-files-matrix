@@ -294,6 +294,8 @@ jobs:
             XR_ENABLE_API_LAYERS=XR_APILAYER_LUNARG_core_validation \
             timeout 1200 target/debug/axross-files-matrix --vr --synthetic 3000 --frames 400 --script --no-msaa > vr-script.log 2>&1 || rc=$?
           echo "::notice title=scripted session::exit $rc; $(grep '^vr frames' vr-script.log || echo 'no summary line')"
+          # (when the guard veiled: when and in what)
+          grep 'guard engaged (' vr-script.log | head -n 10 | while IFS= read -r l; do echo "::warning title=guard::${l//::/: :}"; done
           [ "$rc" -eq 0 ]
           grep -E '^vr frames drawn 400 of 400, measured [1-9][0-9]*, guard engaged 0, veiled frames 0, islands [1-9][0-9]*, cuts ([2-9]|[1-9][0-9]+), script steps 5 of 5, inspected true$' vr-script.log
           # (a second session after it, full detail: four samples a pixel)

@@ -474,6 +474,8 @@ fn run(opts: &Options) -> Result<(), String> {
     let mut script_from: Option<u64> = None;
     let mut script_done = 0usize;
     let mut cuts = 0u64;
+    let mut last_cut: Option<u64> = None;
+    let mut engaged_said = 0u64;
     loop {
         let enough = opts.frames.is_some_and(|n| drawn >= n);
         match xr.poll(QUIT.load(Ordering::SeqCst) || world.desk.leave || enough) {
@@ -553,6 +555,21 @@ fn run(opts: &Options) -> Result<(), String> {
         );
         if d.moved.cut {
             cuts += 1;
+            last_cut = Some(drawn);
+        }
+        if opts.frames.is_some() {
+            // (the tests' and CI's: when the guard veils, what was going on)
+            let e = world.engaged();
+            if e > engaged_said {
+                engaged_said = e;
+                eprintln!(
+                    "axross-files-matrix --vr: guard engaged ({e}) at frame {drawn}: dt {dt:.3}, last cut {}, script step {script_done}, tab {:?}, {} x {} an eye",
+                    last_cut.map_or("none".into(), |c| format!("{} frames before", drawn - c)),
+                    world.desk.tab,
+                    sizes[0].0,
+                    sizes[0].1
+                );
+            }
         }
         xr.queue.submit([enc.finish()]);
         for c in &mut xr.chains {

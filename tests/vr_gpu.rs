@@ -715,10 +715,64 @@ fn the_whole_program_in_vr_scripted_is_calm() {
 #[test]
 #[ignore]
 fn the_whole_program_in_vr_as_on_monado() {
-    whole_program(20.0, &|t: f32| Quat::yaw((t * 0.8).sin() * 0.3), false);
+    // (Monado 21's simulated headset: 102 x 102 an eye in the low detail,
+    // an sRGB swapchain, 20 frames a second, its slow wobble - a few
+    // degrees of yaw over half a minute, less of pitch; the guard on its
+    // thread as in a headset. AFM_VR_SIZE: another size each way.)
+    let side: u32 = std::env::var("AFM_VR_SIZE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(102);
+    let wobble = |t: f32| {
+        let pi = std::f32::consts::PI;
+        Quat {
+            x: (t / 8.0 * pi).sin() / 64.0,
+            y: (t / 16.0 * pi).sin() / 16.0,
+            z: 0.0,
+            w: 1.0,
+        }
+        .normalized()
+    };
+    let fps: f32 = std::env::var("AFM_VR_FPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(20.0);
+    whole_program_at(
+        fps,
+        &wobble,
+        false,
+        (side, side),
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        false,
+    );
 }
 
 fn whole_program(fps: f32, head_turn: &dyn Fn(f32) -> Quat, hold_display: bool) {
+    whole_program_at(
+        fps,
+        head_turn,
+        hold_display,
+        SIZE,
+        wgpu::TextureFormat::Rgba8Unorm,
+        true,
+    );
+}
+
+/// The whole program's script at `fps`, each eye `size` in `format`, the
+/// guard in line (`sync`) or on its thread as in a headset.
+fn whole_program_at(
+    fps: f32,
+    head_turn: &dyn Fn(f32) -> Quat,
+    hold_display: bool,
+    size: (u32, u32),
+    format: wgpu::TextureFormat,
+    sync: bool,
+) {
+    let unveiled = std::env::var("AFM_VR_UNVEILED").is_ok_and(|v| v == "1");
+    let head_y: f32 = std::env::var("AFM_VR_HEAD_Y")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1.6);
     use axross_files_matrix::vr::input::Hands;
     use axross_files_matrix::vr::run::{SCRIPT, start_options};
     use axross_files_matrix::vr::world::{Eyes, Headset};
@@ -730,14 +784,14 @@ fn whole_program(fps: f32, head_turn: &dyn Fn(f32) -> Quat, hold_display: bool) 
     opts.cache_dir = Some(scratch.path().join("cache"));
     opts.use_cache = false;
     opts.step = Some(dt);
-    let format = wgpu::TextureFormat::Rgba8Unorm;
-    let mut w = Headset::new(&device, &queue, format, false, opts, true);
+    let mut w = Headset::new(&device, &queue, format, false, opts, sync);
+    w.test_unveiled = unveiled;
     let eyes_v: [EyeView; 2] = typical_eyes(0.0);
     let targets: Vec<wgpu::Texture> = (0..2)
         .map(|_| {
             texture(
                 &device,
-                SIZE,
+                size,
                 format,
                 wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             )
@@ -747,20 +801,20 @@ fn whole_program(fps: f32, head_turn: &dyn Fn(f32) -> Quat, hold_display: bool) 
         .iter()
         .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()))
         .collect();
-    let row = (SIZE.0 * 4).div_ceil(256) * 256;
+    let row = (size.0 * 4).div_ceil(256) * 256;
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("afm vr whole read"),
-        size: (row * SIZE.1 * 2) as u64,
+        size: (row * size.1 * 2) as u64,
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
     let [l, rr, _, _] = eyes_v[0].fov.tangents();
-    let px_per_deg = SIZE.0 as f32 / (rr - l) * std::f32::consts::PI / 180.0;
+    let px_per_deg = size.0 as f32 / (rr - l) * std::f32::consts::PI / 180.0;
     let field = (10.0 * px_per_deg).round() as usize;
     let mut meters = [0, 1].map(|_| {
         m11::M11::with_field_stride(
-            SIZE.0 as usize,
-            SIZE.1 as usize,
+            size.0 as usize,
+            size.1 as usize,
             fps,
             false,
             field,
@@ -771,9 +825,17 @@ fn whole_program(fps: f32, head_turn: &dyn Fn(f32) -> Quat, hold_display: bool) 
     });
     let eyes_at = |t: f32| {
         let pitch = Quat::from_axis_angle(vec3(1.0, 0.0, 0.0), -0.2);
+        // (the head's height over the floor: 1.6 m; a runtime may put it
+        // elsewhere - AFM_VR_HEAD_Y - and Monado's simulated headset bobs
+        // it by 5 cm every 4 s and sways it 10 cm every 8 s)
+        let pi = std::f32::consts::PI;
         let head = Pose {
             orientation: head_turn(t).mul(pitch),
-            position: vec3(0.0, 1.6, 0.0),
+            position: vec3(
+                (t / 4.0 * pi).sin() * 0.1 - 0.05,
+                head_y + (t / 2.0 * pi).sin() * 0.05,
+                0.0,
+            ),
         };
         let stage = [0, 1].map(|k| Pose {
             orientation: head.orientation.mul(eyes_v[k].in_head),
@@ -799,7 +861,7 @@ fn whole_program(fps: f32, head_turn: &dyn Fn(f32) -> Quat, hold_display: bool) 
             &eyes_at(t),
             &hands,
             [&views[0], &views[1]],
-            [SIZE, SIZE],
+            [size, size],
         );
         if let Some(meters) = metered {
             for (k, target) in targets.iter().enumerate() {
@@ -808,9 +870,9 @@ fn whole_program(fps: f32, head_turn: &dyn Fn(f32) -> Quat, hold_display: bool) 
                     wgpu::TexelCopyBufferInfo {
                         buffer: &readback,
                         layout: wgpu::TexelCopyBufferLayout {
-                            offset: (k as u32 * row * SIZE.1) as u64,
+                            offset: (k as u32 * row * size.1) as u64,
                             bytes_per_row: Some(row),
-                            rows_per_image: Some(SIZE.1),
+                            rows_per_image: Some(size.1),
                         },
                     },
                     target.size(),
@@ -822,11 +884,11 @@ fn whole_program(fps: f32, head_turn: &dyn Fn(f32) -> Quat, hold_display: bool) 
             {
                 let data = readback.get_mapped_range(..).expect("mapped");
                 for (k, meter) in meters.iter_mut().enumerate() {
-                    let px: Vec<[u8; 3]> = (0..SIZE.1)
+                    let px: Vec<[u8; 3]> = (0..size.1)
                         .flat_map(|y| {
                             let data = &data;
-                            (0..SIZE.0).map(move |x| {
-                                let o = (k as u32 * row * SIZE.1 + y * row + x * 4) as usize;
+                            (0..size.0).map(move |x| {
+                                let o = (k as u32 * row * size.1 + y * row + x * 4) as usize;
                                 [data[o], data[o + 1], data[o + 2]]
                             })
                         })
@@ -854,7 +916,11 @@ fn whole_program(fps: f32, head_turn: &dyn Fn(f32) -> Quat, hold_display: bool) 
     let from = n;
     let mut step = 0;
     let mut cuts = 0;
-    let total = (SCRIPT.last().unwrap().0 + 90) as usize;
+    let tail: u64 = std::env::var("AFM_VR_TAIL")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(90);
+    let total = (SCRIPT.last().unwrap().0 + tail) as usize;
     for i in 0..total {
         while let Some(&(at, act)) = SCRIPT.get(step)
             && i as u64 >= at
@@ -869,16 +935,22 @@ fn whole_program(fps: f32, head_turn: &dyn Fn(f32) -> Quat, hold_display: bool) 
     }
     let c = [meters[0].reading().c[0], meters[1].reading().c[0]];
     eprintln!(
-        "whole program: {} frames, measured {}, cuts {cuts}, engaged {}, display C {c:?}, selected {:?}, tab {:?}, search hits {}",
+        "whole program at {fps} Hz, {} x {} an eye{}: {} frames, measured {}, cuts {cuts}, veiled frames {}, engaged {}, display C {c:?}, selected {:?}, tab {:?}, search hits {}",
+        size.0,
+        size.1,
+        if unveiled { ", unveiled" } else { "" },
         total,
         w.measured,
+        w.veiled_frames,
         w.engaged(),
         w.app.selected,
         w.desk.tab,
         w.app.search.as_ref().map_or(0, |s| s.hits.len())
     );
     assert_eq!(step, SCRIPT.len());
-    assert!(w.measured as usize >= n + total - 2);
+    if sync {
+        assert!(w.measured as usize >= n + total - 2);
+    }
     assert!(cuts >= 2, "the island's place and the teleports: {cuts}");
     assert!(w.app.selected.is_some(), "the inspector's choice");
     assert!(w.app.search.is_some());

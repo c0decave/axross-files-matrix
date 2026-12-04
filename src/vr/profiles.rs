@@ -69,6 +69,9 @@ pub enum Ext {
     FbTouchPro,
     /// XR_META_touch_controller_plus.
     MetaTouchPlus,
+    /// Not an extension: an OpenXR 1.1 instance (a profile 1.1 named; a 1.0
+    /// runtime refuses its name - and the API's validation layer says so).
+    OpenXr11,
 }
 
 /// A controller's profile and its bindings (action, path).
@@ -203,7 +206,7 @@ pub const PROFILES: &[Profile] = &[
     // 1.1's and the extension's; both, where known)
     Profile {
         path: "/interaction_profiles/meta/touch_plus_controller",
-        ext: None,
+        ext: Some(Ext::OpenXr11),
         bindings: TOUCH,
     },
     Profile {

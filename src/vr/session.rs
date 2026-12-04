@@ -47,6 +47,8 @@ pub struct Enabled {
     pub bd_controller: bool,
     pub fb_touch_pro: bool,
     pub meta_touch_plus: bool,
+    /// The instance is OpenXR 1.1 (not 1.0).
+    pub openxr_1_1: bool,
 }
 
 impl Enabled {
@@ -56,6 +58,7 @@ impl Enabled {
             Ext::BdController => self.bd_controller,
             Ext::FbTouchPro => self.fb_touch_pro,
             Ext::MetaTouchPlus => self.meta_touch_plus,
+            Ext::OpenXr11 => self.openxr_1_1,
         }
     }
 }
@@ -145,11 +148,12 @@ impl Xr {
         let mut exts = xr::ExtensionSet::default();
         exts.khr_vulkan_enable2 = true;
         // (vendor controllers: only where the runtime has them)
-        let enabled = Enabled {
+        let mut enabled = Enabled {
             hp_controller: available.ext_hp_mixed_reality_controller,
             bd_controller: available.bd_controller_interaction,
             fb_touch_pro: available.fb_touch_controller_pro,
             meta_touch_plus: available.meta_touch_controller_plus,
+            openxr_1_1: true,
         };
         exts.ext_hp_mixed_reality_controller = enabled.hp_controller;
         exts.bd_controller_interaction = enabled.bd_controller;
@@ -167,9 +171,12 @@ impl Xr {
         let instance =
             match entry.create_instance(&info(xr::Version::new(1, 1, 0)), &exts, &[], &()) {
                 Ok(i) => i,
-                Err(xr::sys::Result::ERROR_API_VERSION_UNSUPPORTED) => entry
-                    .create_instance(&info(xr::Version::new(1, 0, 0)), &exts, &[], &())
-                    .map_err(err("the OpenXR instance"))?,
+                Err(xr::sys::Result::ERROR_API_VERSION_UNSUPPORTED) => {
+                    enabled.openxr_1_1 = false;
+                    entry
+                        .create_instance(&info(xr::Version::new(1, 0, 0)), &exts, &[], &())
+                        .map_err(err("the OpenXR instance"))?
+                }
                 Err(e) => return Err(err("the OpenXR instance")(e)),
             };
         let props = instance.properties().map_err(err("the runtime"))?;

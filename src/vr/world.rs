@@ -222,6 +222,11 @@ pub struct Headset {
     panel_goal: Option<Quad>,
     /// The last frame's parts.
     pub parts: Parts,
+    /// Tests only (as the window's `StartOptions::flash_guard`): the guard
+    /// measures and counts as ever, but its veil is not laid - to read
+    /// what it would have veiled. Never set by `--vr`.
+    #[doc(hidden)]
+    pub test_unveiled: bool,
 }
 
 impl Headset {
@@ -279,6 +284,7 @@ impl Headset {
             script_teleport: false,
             panel_goal: None,
             parts: Parts::default(),
+            test_unveiled: false,
         }
     }
 
@@ -666,7 +672,7 @@ impl Headset {
             let r = &mut self.eyes_r[k];
             r.xr_targets(device, size, msaa);
             // the veil, the same at the same angles in both eyes
-            if let Some(v) = &veil {
+            if let Some(v) = veil.as_ref().filter(|_| !self.test_unveiled) {
                 let bytes =
                     self.raster
                         .for_eye(v, &view[k], world_head.orientation, r.xr_veil_grid());
