@@ -103,6 +103,21 @@ fn veil_at(v: &[u8], gw: usize, gh: usize, uv: [f32; 2]) -> f32 {
 }
 
 fn run(fps: f32, seconds: f32, head: &dyn Fn(f32) -> Quat, world: &World) -> Report {
+    run_ex(fps, seconds, head, world, false, 1)
+}
+
+/// [`run`] with the view travelling (`moving`: a flight - what the head's
+/// turn does not tell) and only every `skip`-th frame measured (the ring
+/// full: the next measure takes the dropped one's time, as the guard's
+/// thread merges them).
+fn run_ex(
+    fps: f32,
+    seconds: f32,
+    head: &dyn Fn(f32) -> Quat,
+    world: &World,
+    moving: bool,
+    skip: usize,
+) -> Report {
     let eyes = eyes();
     let hg = HeadGrid::for_eyes(&eyes);
     let mut guard = StereoGuard::new(hg);
@@ -145,6 +160,7 @@ fn run(fps: f32, seconds: f32, head: &dyn Fn(f32) -> Quat, world: &World) -> Rep
     let mut queue: VecDeque<(Quat, [axross_files_matrix::vr::guard::EyeCells; 2])> =
         VecDeque::new();
     let mut rivalry = 0.0f32;
+    let mut pend_dt = 0.0f32;
     let dt = 1.0 / fps;
     let frames = (seconds * fps) as usize;
     for n in 0..frames {
@@ -176,7 +192,11 @@ fn run(fps: f32, seconds: f32, head: &dyn Fn(f32) -> Quat, world: &World) -> Rep
         queue.push_back((q, cells));
         if queue.len() > LATENCY {
             let (mq, c) = queue.pop_front().unwrap();
-            guard.update([&c[0], &c[1]], mq, false, dt);
+            pend_dt += dt;
+            if n % skip == 0 {
+                guard.update([&c[0], &c[1]], mq, moving, pend_dt);
+                pend_dt = 0.0;
+            }
         }
         // the veil laid on each eye, the picture as shown, metered
         let veils = [0, 1].map(|k| guard.veil_for_eye(&eyes[k], q, vgrid));
@@ -441,4 +461,175 @@ fn a_head_turning_over_a_still_world_is_never_veiled() {
             "{fps}: {r:?}"
         );
     }
+}
+
+/// Every rate a headset runs at: the Quest's 72, 80, 90 and 120, the
+/// Index's 144 too.
+const ALL_RATES: [f32; 5] = [72.0, 80.0, 90.0, 120.0, 144.0];
+
+/// A level in the world at time `t` (0..1 between `lo` and `hi`, as
+/// linear light): a sine, a triangle, or a square whose edges are linear
+/// ramps `frames` frames long at `fps` - flashes that rise over several
+/// frames.
+fn level(kind: &str, hz: f32, frames: f32, fps: f32, lo: f32, hi: f32, t: f32) -> f32 {
+    let ph = (t * hz).fract();
+    let x = match kind {
+        "sine" => 0.5 - 0.5 * (ph * std::f32::consts::TAU).cos(),
+        "tri" => {
+            if ph < 0.5 {
+                ph * 2.0
+            } else {
+                2.0 - ph * 2.0
+            }
+        }
+        "ramp" => {
+            let r = frames / fps * hz;
+            if ph < 0.5 - r {
+                0.0
+            } else if ph < 0.5 {
+                1.0 - (0.5 - ph) / r
+            } else if ph < 1.0 - r {
+                1.0
+            } else {
+                (1.0 - ph) / r
+            }
+        }
+        _ => unreachable!(),
+    };
+    lo + (hi - lo) * x
+}
+
+/// The head turning steadily at `deg_s` degrees a second.
+fn yawing(deg_s: f32) -> impl Fn(f32) -> Quat {
+    move |t: f32| Quat::yaw((t - 1.0) * deg_s.to_radians())
+}
+
+/// A slow-rising flash - a 4 Hz sine, a 4 Hz triangle, a 5 Hz square with
+/// edges 9 frames long, C 8 to 10 - over the whole view (or a patch 16
+/// degrees wide ahead), the head looking about or turning at `deg_s`:
+/// caught at every rate, within the rule in the world (review 12, H-1:
+/// told only against the last frame, at 80 to 144 Hz such a flash changed
+/// each cell too little a frame to count as "in place" while the head
+/// moved, and was never veiled; against a fixed time back, a swing that
+/// turned at about half that time slipped through at some rates).
+fn slow_rising(
+    kind: &'static str,
+    head: &dyn Fn(f32) -> Quat,
+    how: &str,
+    patch: f32,
+    moving: bool,
+) {
+    let frames = if kind == "ramp" { 9.0 } else { 0.0 };
+    let hz = if kind == "ramp" { 5.0 } else { 4.0 };
+    for fps in ALL_RATES {
+        let world = move |d: Vec3, t: f32| {
+            let (ax, ay) = angles_of(d);
+            let inside =
+                patch <= 0.0 || (ax.to_degrees().abs() < patch && ay.to_degrees().abs() < patch);
+            grey(if inside {
+                level(kind, hz, frames, fps, 0.03, 0.7, t)
+            } else {
+                bars(d)
+            })
+        };
+        let r = run_ex(fps, 2.0, head, &world, moving, 1);
+        assert!(r.raw_world[0][0] > 6, "the test flashes: {r:?}");
+        check(&format!("{kind}, {how}"), &r, fps, true);
+    }
+}
+
+#[test]
+fn a_slow_rising_sine_is_held_while_the_head_looks_about() {
+    slow_rising("sine", &turning, "looking about", 0.0, false);
+}
+
+#[test]
+fn a_slow_rising_triangle_is_held_while_the_head_looks_about() {
+    slow_rising("tri", &turning, "looking about", 0.0, false);
+}
+
+#[test]
+fn a_square_with_ramped_edges_is_held_while_the_head_looks_about() {
+    slow_rising("ramp", &turning, "looking about", 0.0, false);
+}
+
+#[test]
+fn slow_rising_flashes_are_held_while_the_head_turns_slowly_or_fast() {
+    for kind in ["sine", "tri", "ramp"] {
+        for deg_s in [6.0, 30.0] {
+            slow_rising(kind, &yawing(deg_s), &format!("{deg_s} deg/s"), 0.0, false);
+        }
+    }
+}
+
+#[test]
+fn slow_rising_flashes_are_held_in_flight() {
+    for kind in ["sine", "tri", "ramp"] {
+        slow_rising(kind, &still, "in flight", 0.0, true);
+    }
+    slow_rising("tri", &turning, "in flight, looking about", 0.0, true);
+}
+
+#[test]
+fn a_slow_rising_patch_ahead_is_held_while_the_head_looks_about() {
+    for kind in ["sine", "tri", "ramp"] {
+        slow_rising(kind, &turning, "a patch, looking about", 8.0, false);
+    }
+}
+
+/// The guard's thread behind: every second frame's measure dropped, its
+/// time going to the next (the thread merges what it cannot keep up
+/// with) - a slow-rising flash still caught at every rate.
+#[test]
+fn a_slow_rising_flash_is_held_with_every_other_measure_dropped() {
+    for kind in ["sine", "tri"] {
+        for fps in ALL_RATES {
+            let world = move |d: Vec3, t: f32| {
+                let _ = d;
+                grey(level(kind, 4.0, 0.0, fps, 0.03, 0.7, t))
+            };
+            let r = run_ex(fps, 2.0, &turning, &world, false, 2);
+            assert!(r.raw_world[0][0] > 6, "the test flashes: {r:?}");
+            check(&format!("{kind}, every other measure"), &r, fps, true);
+        }
+    }
+}
+
+/// The guard's cost a frame at a headset's real field of view (typical
+/// eyes, about 100 degrees each), the head turning and a fifth of the
+/// cells swinging every frame - what its thread must keep up with at 72 to
+/// 144 Hz (review 12, H-4). A measure, said: `--ignored --nocapture`.
+#[test]
+#[ignore]
+fn the_guard_s_cost_a_frame_at_a_headset_s_field_of_view() {
+    let eyes = typical_eyes(0.0);
+    let hg = HeadGrid::for_eyes(&eyes);
+    let mut g = StereoGuard::new(hg);
+    let n = hg.n();
+    let mut cells = [0, 1].map(|_| axross_files_matrix::vr::guard::EyeCells::blank(n));
+    for c in &mut cells {
+        for i in 0..n {
+            let v = ((i * 7919) % 97) as f32 / 97.0 * 0.4;
+            c.lum[i] = v;
+            c.top[i] = v;
+            c.bottom[i] = v;
+            c.seen[i] = 1.0;
+        }
+    }
+    let frames = 300;
+    let t0 = std::time::Instant::now();
+    for k in 0..frames {
+        let q = Quat::yaw((k as f32 / 90.0 * 3.0).sin() * 0.3);
+        for c in &mut cells {
+            for i in (k % 5..n).step_by(5) {
+                c.lum[i] = (c.lum[i] + 0.13).fract() * 0.5;
+            }
+        }
+        g.update([&cells[0], &cells[1]], q, k % 2 == 0, 1.0 / 90.0);
+    }
+    let ms = t0.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+    eprintln!(
+        "the guard's cost: grid {} x {} ({} cells), {:.2} ms a frame (a frame at 90 Hz: 11.1 ms, at 144 Hz: 6.9 ms)",
+        hg.w, hg.h, n, ms
+    );
 }

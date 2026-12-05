@@ -79,6 +79,9 @@ const SEEN: f32 = 0.5;
 /// scaled so its first is 95 %, its soft edges with them.
 const VEIL_SCALE: f32 = 0.95 / 0.85;
 const VEIL_MOST: f32 = 0.95;
+/// How fast a veil carried with the world goes (a second's share: as the
+/// guard's own veil goes, over about two seconds).
+const VEIL_FADE: f32 = 0.5;
 
 /// The guard of both eyes.
 #[derive(Clone, Debug)]
@@ -93,11 +96,21 @@ pub struct StereoGuard {
     /// How many times a field reached the veil in either eye.
     pub engaged: u64,
     /// The cells' directions (made once).
-    cell_dirs: Vec<Vec3>,
+    cell_dirs: std::sync::Arc<Vec<Vec3>>,
     /// How long the head's turn still counts as moving (s).
     turn_hold: f32,
     raster: VeilRaster,
+    /// The frames before: the head's turn then and how long before this
+    /// one each was (s), newest last - a change "in place" is told
+    /// against the one about [`BACK`] before (review 12, H-1).
+    past: std::collections::VecDeque<(Quat, f32)>,
 }
+
+/// How far back a change "in place" is told (s): the 40 ms in which a
+/// field's cells changing count as at the same time. A flash that rises
+/// over several frames - a sine, a ramp of 100 ms - changes a cell little
+/// from one frame to the next at 90 or 120 Hz, and much over 40 ms.
+pub const BACK: f32 = 0.04;
 
 /// The veil as the guard made it last: what the eyes' veil textures are
 /// made from (the guard can run on a thread of its own: this is what it
@@ -183,13 +196,18 @@ impl StereoGuard {
         let grid = head.grid();
         StereoGuard {
             head,
-            eyes: [FlashGuard::per_frame(grid), FlashGuard::per_frame(grid)],
+            eyes: [0, 1].map(|_| {
+                let mut g = FlashGuard::per_frame(grid);
+                g.keeps_history = true;
+                g
+            }),
             veil: vec![0.0; head.n()],
             measured: None,
             engaged: 0,
-            cell_dirs: head.cell_dirs(),
+            cell_dirs: std::sync::Arc::new(head.cell_dirs()),
             turn_hold: 0.0,
             raster: VeilRaster::default(),
+            past: std::collections::VecDeque::new(),
         }
     }
 
@@ -218,9 +236,31 @@ impl StereoGuard {
             return &self.veil;
         }
         let head = head.normalized();
-        let known = self
-            .measured
-            .map(|then| self.head.known_motion_of(&self.cell_dirs, then, head));
+        // (the frames before aged by this one's dt; the one about 40 ms back
+        // - or the oldest kept - is what a change is told against)
+        for p in self.past.iter_mut() {
+            p.1 += dt.max(0.0);
+        }
+        let back = self
+            .past
+            .iter()
+            .rev()
+            .position(|p| p.1 >= BACK * 0.9)
+            .map_or(self.past.len(), |k| k + 1);
+        let then = (back >= 1)
+            .then(|| self.past.len().checked_sub(back))
+            .flatten()
+            .map(|k| self.past[k].0);
+        let known = then.map(|then| self.head.known_motion_of(&self.cell_dirs, then, head));
+        // (every frame kept: where each cell's picture lay then - a swing
+        // is told against the frame of its extreme, H-1)
+        let past_of: std::sync::Arc<dyn crate::flash::KnownPast> =
+            std::sync::Arc::new(HeadPast::new(
+                self.head,
+                self.cell_dirs.clone(),
+                head,
+                self.past.iter().map(|p| p.0),
+            ));
         let fast = self
             .measured
             .is_some_and(|then| dt > 0.0 && then.angle_to(head).to_degrees() / dt > MOVING_DEG_S);
@@ -259,6 +299,8 @@ impl StereoGuard {
             let [lum, red, top, bottom] = fill(k);
             let g = &mut self.eyes[k];
             g.known = known.clone();
+            g.known_back = back.max(1);
+            g.known_past = Some(past_of.clone());
             g.moving = moving || turning;
             let before = g.engaged;
             g.update_over(
@@ -273,11 +315,36 @@ impl StereoGuard {
             );
             self.engaged += g.engaged - before;
         }
+        // (the veil made before, carried with the world as the head turns:
+        // read where that part of the world lay in the last frame, between
+        // its cells - going as a veil goes, over two seconds. The eyes'
+        // guards keep their veil on the head's cells; with the head looking
+        // about, a veil fixed to the head swung off a patch flashing in the
+        // world and showed its edges - C 6 - 7 in the world with the veil
+        // on. Only more veil, never less)
+        let carried: Option<Vec<f32>> = self.measured.filter(|_| self.active()).map(|then| {
+            let fade = dt.max(0.0) * VEIL_FADE;
+            self.head
+                .known_motion_of(&self.cell_dirs, then, head)
+                .iter()
+                .map(|p| {
+                    p.and_then(|p| self.head.sample(&self.veil, p))
+                        .map_or(0.0, |v| (v - fade).max(0.0))
+                })
+                .collect()
+        });
         for i in 0..n {
             let v = self.eyes[0].veil[i].max(self.eyes[1].veil[i]);
             self.veil[i] = (v * VEIL_SCALE).min(VEIL_MOST);
+            if let Some(c) = &carried {
+                self.veil[i] = self.veil[i].max(c[i]);
+            }
         }
         self.measured = Some(head);
+        self.past.push_back((head, 0.0));
+        while self.past.len() > crate::flash::HISTORY {
+            self.past.pop_front();
+        }
         &self.veil
     }
 
@@ -392,6 +459,43 @@ pub fn measure_with(
     out
 }
 
+/// Where each cell's picture lay in the frames the eyes' guards keep: the
+/// head's turn from each frame's to this one's (`turns` oldest first, as
+/// the guards keep their frames).
+#[derive(Debug)]
+struct HeadPast {
+    head: HeadGrid,
+    dirs: std::sync::Arc<Vec<Vec3>>,
+    turns: Vec<Quat>,
+}
+
+impl HeadPast {
+    fn new(
+        head: HeadGrid,
+        dirs: std::sync::Arc<Vec<Vec3>>,
+        now: Quat,
+        then: impl Iterator<Item = Quat>,
+    ) -> HeadPast {
+        // (a direction d of the head now is the world's now * d; in the
+        // head as it was: then^-1 * now * d)
+        let turns = then.map(|t| t.conj().mul(now).normalized()).collect();
+        HeadPast { head, dirs, turns }
+    }
+}
+
+impl crate::flash::KnownPast for HeadPast {
+    fn place(&self, back: usize, cell: usize) -> Option<[f32; 2]> {
+        let turn = *self.turns.get(self.turns.len().checked_sub(back)?)?;
+        let d = *self.dirs.get(cell)?;
+        let p = self.head.place_of(turn.rotate(d));
+        self.head.on_grid(p).then_some(p)
+    }
+
+    fn frames(&self) -> usize {
+        self.turns.len()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::angular::{dir_of, typical_eyes};
@@ -400,6 +504,31 @@ mod tests {
 
     /// A world of light by direction (linear grey).
     type World = dyn Fn(Vec3, f32) -> f32;
+
+    /// The frames kept are read where each cell's picture lay in each - the
+    /// same places as the known motion from that frame (H-1).
+    #[test]
+    fn the_frames_kept_are_read_where_the_picture_lay() {
+        use crate::flash::KnownPast;
+        let hg = HeadGrid::for_eyes(&typical_eyes(0.0));
+        let dirs = std::sync::Arc::new(hg.cell_dirs());
+        let now = Quat::yaw(0.2);
+        let then = [Quat::yaw(0.05), Quat::yaw(0.1), Quat::yaw(0.18)];
+        let p = HeadPast::new(hg, dirs, now, then.into_iter());
+        assert_eq!(p.frames(), 3);
+        for (back, t) in [(3, then[0]), (2, then[1]), (1, then[2])] {
+            let m = hg.known_motion(t, now);
+            for i in (0..hg.n()).step_by(97) {
+                match (p.place(back, i), m[i]) {
+                    (Some(a), Some(b)) => {
+                        assert!((a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4)
+                    }
+                    (a, b) => assert_eq!(a.is_some(), b.is_some()),
+                }
+            }
+        }
+        assert!(p.place(4, 0).is_none() && p.place(0, 0).is_none());
+    }
 
     /// Runs the guard over `seconds` at `fps`, the head turned by
     /// `head(t)`; the world's light `world(dir, t)`. Returns the guard.

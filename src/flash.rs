@@ -152,6 +152,9 @@ struct Track {
     run: f32,
     /// +1 rising, -1 falling, 0 not yet known.
     dir: i8,
+    /// The frame the running extreme was reached in (a transition is a
+    /// swing from it: told "in place" against that frame - review 12, H-1).
+    run_frame: u64,
     /// When it last transited (seconds, and the frame), and which way.
     when: f32,
     frame: u64,
@@ -167,6 +170,7 @@ impl Track {
             last: v,
             run: v,
             dir: 0,
+            run_frame: 0,
             when: -10.0,
             frame: 0,
             which: 0,
@@ -174,17 +178,20 @@ impl Track {
         }
     }
 
-    /// Feeds a value; Some(direction) when a transition completes.
-    fn push(&mut self, v: f32, step: f32, dark_rule: bool) -> Option<i8> {
+    /// Feeds a value of frame `frame`; Some(direction, the frame of the
+    /// extreme it swung from) when a transition completes.
+    fn push(&mut self, v: f32, step: f32, dark_rule: bool, frame: u64) -> Option<(i8, u64)> {
         let counts = |a: f32, b: f32| (a - b).abs() >= step && (!dark_rule || a.min(b) < DARK);
         match self.dir {
             0 => {
                 if counts(v, self.last) {
+                    let from = self.run_frame;
                     self.dir = if v > self.last { 1 } else { -1 };
                     self.run = v;
+                    self.run_frame = frame;
                     let d = self.dir;
                     self.last = v;
-                    return Some(d);
+                    return Some((d, from));
                 }
                 None
             }
@@ -192,14 +199,17 @@ impl Track {
                 // still going the same way: a further extreme
                 if (d > 0 && v > self.run) || (d < 0 && v < self.run) {
                     self.run = v;
+                    self.run_frame = frame;
                     return None;
                 }
                 // turned back far enough: the swing to the new side counts
                 if counts(v, self.run) {
+                    let from = self.run_frame;
                     self.last = self.run;
                     self.run = v;
+                    self.run_frame = frame;
                     self.dir = -d;
-                    return Some(-d);
+                    return Some((-d, from));
                 }
                 None
             }
@@ -327,7 +337,41 @@ pub struct FlashGuard {
     /// counts as in place (stricter; `moving` still turns the still view's
     /// rule off).
     pub known: Option<Vec<Option<[f32; 2]>>>,
+    /// How many frames back [`FlashGuard::known`] refers to (1: the last
+    /// frame). VR tells a change "in place" against the frame about 40 ms
+    /// back (review 12, H-1 - review 10's M-1 for VR): a flash that rises
+    /// over several frames changes a cell little from one frame to the
+    /// next at 90 or 120 Hz, and much over 40 ms, at any rate.
+    pub known_back: usize,
+    /// The last frames' cells, newest last (kept when `keeps_history`:
+    /// VR's guard, which tells changes against the frame 40 ms back).
+    history: std::collections::VecDeque<Past>,
+    pub keeps_history: bool,
+    /// Where each cell's picture lay in each frame kept, when known
+    /// exactly (VR: the head's turn since that frame - set before each
+    /// frame, as [`FlashGuard::known`] is). A transition is then told "in
+    /// place" against the frame of the extreme it swung from, read where
+    /// the cell's picture was then (review 12, H-1: against a frame a fixed
+    /// time back, a swing that turned at about half that time looked the
+    /// same then as now - a triangle or a ramped square at 4-5 Hz slipped
+    /// through at some rates, with the head moving).
+    pub known_past: Option<std::sync::Arc<dyn KnownPast>>,
 }
+
+/// Where a cell's picture lay `back` frames before the one being measured
+/// (1: the last frame), on the grid in cells (its middle at `i + 0.5`;
+/// None where it was not in sight then) - kept as many frames back as
+/// [`KnownPast::frames`] says (a guard keeping its history in step).
+pub trait KnownPast: std::fmt::Debug + Send + Sync {
+    fn place(&self, back: usize, cell: usize) -> Option<[f32; 2]>;
+    fn frames(&self) -> usize;
+}
+
+/// The most frames kept to tell a change against ([`FlashGuard::known_back`],
+/// [`FlashGuard::known_past`]): 40 ms at 240 Hz and some, and a quarter
+/// of a second at 144 Hz - a swing slower than that from its extreme on
+/// is told against the oldest frame kept.
+pub const HISTORY: usize = 40;
 
 impl Default for FlashGuard {
     fn default() -> FlashGuard {
@@ -366,6 +410,10 @@ impl FlashGuard {
             since: 0.0,
             phase: 0.0,
             known: None,
+            known_back: 1,
+            history: std::collections::VecDeque::new(),
+            keeps_history: false,
+            known_past: None,
         }
     }
 
@@ -594,14 +642,22 @@ impl FlashGuard {
                     dt.clamp(0.001, 0.5)
                 };
             }
-            self.lum = lum[..n].iter().map(|&v| Track::new(v)).collect();
-            self.red = red[..n].iter().map(|&v| Track::new(v)).collect();
-            self.halves = halves.map(|h| h.iter().map(|&v| Track::new(v)).collect());
+            let new = |v: f32| Track {
+                run_frame: frame,
+                ..Track::new(v)
+            };
+            self.lum = lum[..n].iter().map(|&v| new(v)).collect();
+            self.red = red[..n].iter().map(|&v| new(v)).collect();
+            self.halves = halves.map(|h| h.iter().map(|&v| new(v)).collect());
             self.prev = Past {
                 lum: lum[..n].to_vec(),
                 red: red[..n].to_vec(),
                 halves: halves.map(|h| h.to_vec()),
             };
+            if self.keeps_history {
+                self.history.clear();
+                self.history.push_back(self.prev.clone());
+            }
             self.started = true;
             return;
         }
@@ -614,14 +670,15 @@ impl FlashGuard {
         // where it was not in sight - newly seen, no change in place)
         // (with what reading between cells may miss: a cell's mean over an
         // edge moving across it is no straight line from cell to cell)
+        // (VR: against the frame `known_back` frames back, about 40 ms -
+        // the known motion is the head's turn since that frame)
+        let then = match self.known_back {
+            k if k >= 2 && self.history.len() >= k => &self.history[self.history.len() - k],
+            _ => &self.prev,
+        };
         let warped = self.known.as_ref().filter(|k| k.len() == n).map(|k| {
-            let [l, r, h0, h1] = [
-                &self.prev.lum,
-                &self.prev.red,
-                &self.prev.halves[0],
-                &self.prev.halves[1],
-            ]
-            .map(|v| warp(v, grid, k));
+            let [l, r, h0, h1] =
+                [&then.lum, &then.red, &then.halves[0], &then.halves[1]].map(|v| warp(v, grid, k));
             (
                 Past {
                     lum: l.0,
@@ -666,28 +723,64 @@ impl FlashGuard {
             };
             (now[i] - prev[j]).abs() - slack[j]
         };
+        // (known exactly: a swing told against the frame of its extreme
+        // too, read where the cell's picture was then)
+        let swung = SwingRef {
+            history: &self.history,
+            known: self
+                .known_past
+                .as_deref()
+                .filter(|k| k.frames() == self.history.len()),
+            grid,
+            frame,
+        };
         for i in 0..n {
-            if let Some(d) = self.lum[i].push(lum[i], STEP, true) {
+            if let Some((d, from)) = self.lum[i].push(lum[i], STEP, true, frame) {
                 self.lum[i].when = now;
                 self.lum[i].frame = frame;
                 self.lum[i].which = d;
-                self.lum[i].in_place = moved(&back.lum, slack[0], lum, i) >= STEP * 0.75;
+                self.lum[i].in_place = moved(&back.lum, slack[0], lum, i) >= STEP * 0.75
+                    || swung.in_place(|p| &p.lum, from, lum[i], i, STEP * 0.75);
             }
-            if let Some(d) = self.red[i].push(red[i], RED_STEP, false) {
+            if let Some((d, from)) = self.red[i].push(red[i], RED_STEP, false, frame) {
                 self.red[i].when = now;
                 self.red[i].frame = frame;
                 self.red[i].which = d;
-                self.red[i].in_place = moved(&back.red, slack[1], red, i) >= RED_STEP * 0.75;
+                self.red[i].in_place = moved(&back.red, slack[1], red, i) >= RED_STEP * 0.75
+                    || swung.in_place(|p| &p.red, from, red[i], i, RED_STEP * 0.75);
             }
             for h in 0..2 {
                 let t = &mut self.halves[h][i];
-                if let Some(d) = t.push(halves[h][i], STEP, true) {
+                if let Some((d, from)) = t.push(halves[h][i], STEP, true, frame) {
                     t.when = now;
                     t.frame = frame;
                     t.which = d;
-                    t.in_place = moved(&back.halves[h], slack[2 + h], halves[h], i) >= STEP * 0.75;
+                    t.in_place = moved(&back.halves[h], slack[2 + h], halves[h], i) >= STEP * 0.75
+                        || swung.in_place(|p| &p.halves[h], from, halves[h][i], i, STEP * 0.75);
                 }
             }
+        }
+        // (the frames before kept: VR)
+        if self.keeps_history {
+            // (the oldest frame's buffers taken for the newest)
+            let mut kept = if self.history.len() >= HISTORY {
+                self.history.pop_front().unwrap_or_default()
+            } else {
+                Past::default()
+            };
+            let [h0, h1] = &mut kept.halves;
+            for (to, from) in [
+                (&mut kept.lum, &lum[..n]),
+                (&mut kept.red, &red[..n]),
+                (h0, halves[0]),
+                (h1, halves[1]),
+            ] {
+                to.clear();
+                to.extend_from_slice(from);
+            }
+            self.history.push_back(kept);
+        } else {
+            self.history.clear();
         }
         // (this frame the last one taken now)
         self.prev.lum.copy_from_slice(&lum[..n]);
@@ -695,50 +788,74 @@ impl FlashGuard {
         for h in 0..2 {
             self.prev.halves[h].copy_from_slice(halves[h]);
         }
-        let mut target = vec![0.0f32; n];
-        for (k, &(x0, y0)) in self.origins.iter().enumerate() {
-            let mut up = [0usize; 2];
-            let mut down = [0usize; 2];
-            let mut up_now = [0usize; 2];
-            let mut down_now = [0usize; 2];
-            let mut sum = 0.0f32;
-            for y in y0..y0 + fh {
-                for x in x0..x0 + fw {
-                    sum += lum[y * gw + x];
-                    for (j, tracks) in [&self.lum, &self.red].into_iter().enumerate() {
-                        let t = &tracks[y * gw + x];
-                        if now - t.when <= AT_ONCE {
-                            if t.which > 0 {
-                                up[j] += 1;
-                            } else if t.which < 0 {
-                                down[j] += 1;
-                            }
+        // (each cell's counts once - what transited lately each way, what
+        // in place at the same moment, its light - summed over the grid
+        // from its corner: a field's counts are then four lookups, not a
+        // walk over its hundred cells; the guard's cost a frame in VR was
+        // 3.7 ms at a headset's field of view - review 12, H-4)
+        let w1 = gw + 1;
+        let mut counts = vec![[0u32; 8]; w1 * (gh + 1)];
+        let mut sums = vec![0.0f64; w1 * (gh + 1)];
+        for y in 0..gh {
+            for x in 0..gw {
+                let i = y * gw + x;
+                // ([up, down] lately, by channel; then at the same moment)
+                let mut c = [0u32; 8];
+                for (j, tracks) in [&self.lum, &self.red].into_iter().enumerate() {
+                    let t = &tracks[i];
+                    if now - t.when <= AT_ONCE {
+                        if t.which > 0 {
+                            c[2 * j] += 1;
+                        } else if t.which < 0 {
+                            c[2 * j + 1] += 1;
                         }
-                        // (at the same moment: the luminance by the cell's
-                        // halves - two to a cell)
-                        let now_tracks: &[&Track] = if j == 0 {
-                            &[&self.halves[0][y * gw + x], &self.halves[1][y * gw + x]]
-                        } else {
-                            &[t, t]
-                        };
-                        for t in now_tracks {
-                            if frame - t.frame < conc && t.in_place {
-                                if t.which > 0 {
-                                    up_now[j] += 1;
-                                } else if t.which < 0 {
-                                    down_now[j] += 1;
-                                }
+                    }
+                    // (at the same moment: the luminance by the cell's
+                    // halves - two to a cell)
+                    let now_tracks: [&Track; 2] = if j == 0 {
+                        [&self.halves[0][i], &self.halves[1][i]]
+                    } else {
+                        [t, t]
+                    };
+                    for t in now_tracks {
+                        if frame - t.frame < conc && t.in_place {
+                            if t.which > 0 {
+                                c[4 + 2 * j] += 1;
+                            } else if t.which < 0 {
+                                c[5 + 2 * j] += 1;
                             }
                         }
                     }
                 }
+                let a = (y + 1) * w1 + x + 1;
+                for q in 0..8 {
+                    counts[a][q] =
+                        c[q] + counts[a - 1][q] + counts[a - w1][q] - counts[a - w1 - 1][q];
+                }
+                sums[a] = lum[i] as f64 + sums[a - 1] + sums[a - w1] - sums[a - w1 - 1];
             }
+        }
+        let mut target = vec![0.0f32; n];
+        for (k, &(x0, y0)) in self.origins.iter().enumerate() {
+            let (a, b, c, d) = (
+                y0 * w1 + x0,
+                y0 * w1 + x0 + fw,
+                (y0 + fh) * w1 + x0,
+                (y0 + fh) * w1 + x0 + fw,
+            );
+            let field =
+                |q: usize| (counts[d][q] + counts[a][q] - counts[b][q] - counts[c][q]) as usize;
+            let up = [field(0), field(2)];
+            let down = [field(1), field(3)];
+            let up_now = [field(4), field(6)];
+            let down_now = [field(5), field(7)];
+            let sum = (sums[d] + sums[a] - sums[b] - sums[c]) as f32;
             let cells = (fw * fh) as f32;
             let f = &mut self.fields[k];
             f.times.retain(|t| now - t <= 1.0);
             let mean = sum / cells;
             let track = f.mean.get_or_insert_with(|| Track::new(mean));
-            if let Some(d) = track.push(mean, STEP * AREA, true) {
+            if let Some((d, _)) = track.push(mean, STEP * AREA, true, frame) {
                 track.when = now;
                 track.which = d;
             }
@@ -849,40 +966,80 @@ impl FlashGuard {
 /// where it was not in the frame (a change there is never "in place": NaN
 /// compares false).
 fn warp(prev: &[f32], grid: Grid, known: &[Option<[f32; 2]>]) -> (Vec<f32>, Vec<f32>) {
+    known.iter().map(|k| warp_at(prev, grid, *k)).unzip()
+}
+
+/// `prev` read at one place ([`warp`]): the value and its slack (NaN off
+/// the grid).
+fn warp_at(prev: &[f32], grid: Grid, place: Option<[f32; 2]>) -> (f32, f32) {
     let (gw, gh) = (grid.w, grid.h);
-    known
-        .iter()
-        .map(|k| {
-            let Some([x, y]) = *k else {
-                return (f32::NAN, 0.0);
-            };
-            // (cell middles at i + 0.5; half a cell past the outer middles
-            // still reads the edge cell)
-            let (fx, fy) = (x - 0.5, y - 0.5);
-            if !(fx > -1.0 && fy > -1.0 && fx < gw as f32 && fy < gh as f32) {
-                return (f32::NAN, 0.0);
-            }
-            let (x0, y0) = (fx.floor(), fy.floor());
-            let (tx, ty) = (fx - x0, fy - y0);
-            let at = |x: f32, y: f32| {
-                let xi = (x.max(0.0) as usize).min(gw - 1);
-                let yi = (y.max(0.0) as usize).min(gh - 1);
-                prev[yi * gw + xi]
-            };
-            let (a, b, c, d) = (
-                at(x0, y0),
-                at(x0 + 1.0, y0),
-                at(x0, y0 + 1.0),
-                at(x0 + 1.0, y0 + 1.0),
-            );
-            let top = a * (1.0 - tx) + b * tx;
-            let bottom = c * (1.0 - tx) + d * tx;
-            let across = (b - a).abs().max((d - c).abs());
-            let down = (c - a).abs().max((d - b).abs());
-            let slack = 2.0 * tx * (1.0 - tx) * across + 2.0 * ty * (1.0 - ty) * down;
-            (top * (1.0 - ty) + bottom * ty, slack)
-        })
-        .unzip()
+    let Some([x, y]) = place else {
+        return (f32::NAN, 0.0);
+    };
+    // (cell middles at i + 0.5; half a cell past the outer middles still
+    // reads the edge cell)
+    let (fx, fy) = (x - 0.5, y - 0.5);
+    if !(fx > -1.0 && fy > -1.0 && fx < gw as f32 && fy < gh as f32) || prev.len() < gw * gh {
+        return (f32::NAN, 0.0);
+    }
+    let (x0, y0) = (fx.floor(), fy.floor());
+    let (tx, ty) = (fx - x0, fy - y0);
+    let at = |x: f32, y: f32| {
+        let xi = (x.max(0.0) as usize).min(gw - 1);
+        let yi = (y.max(0.0) as usize).min(gh - 1);
+        prev[yi * gw + xi]
+    };
+    let (a, b, c, d) = (
+        at(x0, y0),
+        at(x0 + 1.0, y0),
+        at(x0, y0 + 1.0),
+        at(x0 + 1.0, y0 + 1.0),
+    );
+    let top = a * (1.0 - tx) + b * tx;
+    let bottom = c * (1.0 - tx) + d * tx;
+    let across = (b - a).abs().max((d - c).abs());
+    let down = (c - a).abs().max((d - b).abs());
+    let slack = 2.0 * tx * (1.0 - tx) * across + 2.0 * ty * (1.0 - ty) * down;
+    (top * (1.0 - ty) + bottom * ty, slack)
+}
+
+/// A swing told against the frame of the extreme it swung from
+/// ([`FlashGuard::known_past`]).
+struct SwingRef<'a> {
+    history: &'a std::collections::VecDeque<Past>,
+    known: Option<&'a dyn KnownPast>,
+    grid: Grid,
+    frame: u64,
+}
+
+impl SwingRef<'_> {
+    /// Whether cell `i`, `now` in this frame, changed in place by `step`
+    /// or more since frame `from` (older than the frames kept: the oldest
+    /// kept) - read where its picture was then, less the slack of reading
+    /// between cells.
+    fn in_place(
+        &self,
+        pick: impl Fn(&Past) -> &Vec<f32>,
+        from: u64,
+        now: f32,
+        i: usize,
+        step: f32,
+    ) -> bool {
+        let Some(known) = self.known else {
+            return false;
+        };
+        let len = self.history.len();
+        let back = (self.frame.saturating_sub(from) as usize).min(len);
+        if back == 0 {
+            return false;
+        }
+        let (then, slack) = warp_at(
+            pick(&self.history[len - back]),
+            self.grid,
+            known.place(back, i),
+        );
+        (now - then).abs() - slack >= step
+    }
 }
 
 /// How far the picture moved since the last frame, for each cell: the
