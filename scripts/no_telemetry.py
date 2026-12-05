@@ -24,7 +24,12 @@ def main() -> int:
     if not names or not patterns:
         print(f"no_telemetry: nothing read ({len(names)} crates, {len(patterns)} patterns)")
         return 1
-    found = [(n, p) for n in names for p in patterns if fnmatch.fnmatchcase(n, p)]
+    # (crates.io takes a name in any case, and `-` and `_` as one: so does
+    # this - sentry_x and Sentry-X match sentry-*; review 12, L-5)
+    def norm(s: str) -> str:
+        return s.lower().replace("_", "-")
+
+    found = [(n, p) for n in names for p in patterns if fnmatch.fnmatchcase(norm(n), norm(p))]
     for n, p in found:
         print(f"::error::{n}: a crate that sends data off the machine ({p} in {deny.name})")
     if found:

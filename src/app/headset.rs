@@ -64,16 +64,25 @@ impl App {
         opts.headset = true;
         // (axross's local server only when asked for in VR: its setting,
         // or `--vr --axross`; never the demo's - and never an update check)
+        // (a made-up city - the demo, --synthetic - reads nothing of this
+        // machine's: never the setting kept from before; review 12, L-2)
+        let made_up = opts.demo || opts.synthetic.is_some();
         let asked =
-            opts.headset_axross || (!opts.demo && settings_of(&opts).is_some_and(|s| s.vr_axross));
+            opts.headset_axross || (!made_up && settings_of(&opts).is_some_and(|s| s.vr_axross));
         opts.mcp = asked && opts.mcp;
         opts.headset_axross = asked && opts.mcp;
-        if !opts.headset_axross {
-            opts.mcp_client = None;
-        }
+        // (a client given - the tests' - is used only once asked for:
+        // `populate` connects nothing in a headset without the opt-in)
         opts.updates = false;
-        opts.axross = None;
-        App::with_context(ctx, opts, None)
+        let mut app = App::with_context(ctx, opts, None);
+        if app.opts.headset_axross {
+            // (said at each start it applies to - review 12, I-6)
+            eprintln!(
+                "axross-files-matrix --vr: axross's remote systems are on (asked before; off in the Comfort tab)"
+            );
+            app.toast("axross's remote systems are on (asked before; off in Comfort)".into());
+        }
+        app
     }
 
     /// axross's local server in VR (the remote systems), turned on or off
@@ -81,7 +90,7 @@ impl App {
     /// down at once. The runtime still gets the eyes' pictures only; what
     /// goes over a network is then axross's, as in the window.
     pub fn set_headset_axross(&mut self, on: bool) {
-        if on == self.opts.headset_axross || self.opts.demo {
+        if on == self.opts.headset_axross || self.opts.demo || self.opts.synthetic.is_some() {
             return;
         }
         self.settings.vr_axross = on;
@@ -91,9 +100,11 @@ impl App {
         if on {
             self.toast("VR now talks to axross's local server (its remote systems)".into());
             self.connect_mcp();
+            self.probe_axross();
         } else {
             self.shutdown_mcp();
             self.mcp = McpState::Off;
+            self.axross = Axross::Missing;
             self.toast("VR no longer talks to axross's server".into());
         }
     }
@@ -103,9 +114,9 @@ impl App {
         self.opts.headset_axross
     }
 
-    /// A headset frame's share of the App's work, within `budget`: what
-    /// came from the threads, the preview waiting its turn, a design's
-    /// change, the search's next part.
+    /// A headset frame's share of the App's work, within `budget` all told
+    /// (review 12, I-8): what came from the threads, the preview waiting
+    /// its turn, a design's change, the search's next part.
     pub fn headset_step(&mut self, budget: Duration) {
         self.frames += 1;
         // (the window's teleports waiting their turn: the window takes
@@ -126,10 +137,13 @@ impl App {
             self.visuals_key = self.theme.key;
             self.egui_ctx.set_visuals(theme::visuals(self.theme));
         }
-        self.pump(budget);
+        // (the search's share comes out of the budget, not on top of it)
+        let search = Duration::from_millis(1).min(budget / 3);
+        let t0 = Instant::now();
+        self.pump(budget.saturating_sub(search));
         self.show_waiting_preview();
         self.step_design();
-        self.step_search(Duration::from_millis(2));
+        self.step_search(budget.saturating_sub(t0.elapsed()).max(search));
         self.say_unsaved();
     }
 
@@ -157,8 +171,10 @@ impl App {
     /// The window's own windows in the headset's panel, as the tab asks:
     /// the Teleport menu (systems, islands, districts, spots, hits), the
     /// Sources, the Settings - and whatever asks a question (vivid motion's
-    /// warning, an Open's question), on the window's one clock.
-    pub fn headset_windows(&mut self, ctx: &egui::Context, tab: HeadsetWindow) {
+    /// warning, an Open's question), on the window's one clock. True when
+    /// the tab's window was closed by its X (the panel then leaves its tab
+    /// - review 12, L-10: the X did nothing, the tab opened it again).
+    pub fn headset_windows(&mut self, ctx: &egui::Context, tab: HeadsetWindow) -> bool {
         let want = |w: HeadsetWindow| tab == w;
         self.teleport_open = want(HeadsetWindow::Teleport);
         self.sources_open = want(HeadsetWindow::Sources);
@@ -169,6 +185,12 @@ impl App {
         self.settings_window(ctx);
         self.vivid_dialog(ctx);
         self.open_ask_window(ctx);
+        match tab {
+            HeadsetWindow::Teleport => !self.teleport_open,
+            HeadsetWindow::Sources => !self.sources_open,
+            HeadsetWindow::Settings => !self.settings_open,
+            HeadsetWindow::None => false,
+        }
     }
 
     /// The colour legend (L in the window) in `rect` of the panel: its
@@ -270,6 +292,11 @@ impl App {
     /// The chosen thing's box.
     pub fn chosen_box(&self) -> Option<Aabb> {
         self.selected.and_then(|(i, n)| self.node_box(i, n))
+    }
+
+    /// Says something in the panel's foot (as the window's toasts).
+    pub fn toast_say(&mut self, text: String) {
+        self.toast(text);
     }
 
     /// The last thing said, while it is said (six seconds).
@@ -380,32 +407,114 @@ mod tests {
         (i, file)
     }
 
-    /// Unless asked for in VR, a headset's App never looks for axross's
-    /// server and never checks for an update - whatever the options ask.
+    /// A frame of every window the headset's panel shows - the Teleport
+    /// menu, the Sources, the Settings, the legend, the inspector, the
+    /// viewer - drawn as the panel draws them.
+    fn every_window(app: &mut App, ctx: &egui::Context) {
+        for w in [
+            HeadsetWindow::Teleport,
+            HeadsetWindow::Sources,
+            HeadsetWindow::Settings,
+            HeadsetWindow::None,
+        ] {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                app.set_panel_area(Rect::from_min_size(Pos2::ZERO, vec2(760.0, 560.0)));
+                app.inspector_ui(ui);
+                app.viewer_ui(ui);
+                let r = ui.max_rect();
+                app.legend_ui(ui, r);
+                let _ = app.headset_windows(ui.ctx(), w);
+            });
+            // (no painter here: the textures' changes dropped on purpose)
+            out.textures_delta.clear();
+            app.headset_step(Duration::from_millis(5));
+        }
+    }
+
+    /// Unless asked for in VR, a headset's App asks nothing of the outside:
+    /// no server looked for, no axross run, no program started, no update
+    /// checked (its ledger, the one way to each: review 12, M-3), through
+    /// every window of the panel, for a folder, --synthetic and --demo,
+    /// whatever the options ask.
     #[test]
-    fn a_headset_s_app_talks_to_no_network_unless_asked() {
+    fn a_headset_asks_nothing_of_the_outside_unless_asked() {
         let dir = crate::testdir::Scratch::new("headset-core");
         std::fs::write(dir.path().join("a.txt"), b"hello").unwrap();
         let ctx = egui::Context::default();
-        let mut app = App::for_headset(&ctx, opts(dir.path()));
-        assert!(app.opts.headset && !app.opts.headset_axross);
+        for start in [
+            opts(dir.path()),
+            StartOptions {
+                paths: Vec::new(),
+                synthetic: Some(500),
+                ..opts(dir.path())
+            },
+            StartOptions {
+                paths: Vec::new(),
+                demo: true,
+                ..opts(dir.path())
+            },
+        ] {
+            let mut app = App::for_headset(&ctx, start);
+            assert!(app.opts.headset && !app.opts.headset_axross);
+            assert!(!app.opts.updates && !app.updater.open);
+            let t0 = Instant::now();
+            while t0.elapsed() < Duration::from_secs(3) {
+                every_window(&mut app, &ctx);
+            }
+            if let Some((i, n)) = app
+                .islands
+                .iter()
+                .position(|i| i.tree.len() > 1)
+                .map(|i| (i, (app.islands[i].tree.len() - 1) as NodeId))
+            {
+                app.select(i, n);
+                every_window(&mut app, &ctx);
+            }
+            assert!(matches!(app.mcp, McpState::Off));
+            assert_eq!(*app.asked.lock().unwrap(), Vec::<Asked>::new());
+        }
+    }
+
+    /// The opt-in (a fake server: the demo's, in this process - nothing
+    /// real run): asked for, the server is used; off again, it is shut,
+    /// and the next start asks nothing.
+    #[test]
+    fn axross_in_vr_only_when_asked() {
+        let dir = crate::testdir::Scratch::new("headset-optin");
+        let ctx = egui::Context::default();
+        let with_fake = || StartOptions {
+            mcp_client: Some(crate::demo_mcp::start(7, 0.05, 0).expect("the fake server")),
+            axross: Some(dir.path().join("no-axross-here")),
+            ..opts(dir.path())
+        };
+        let mut app = App::for_headset(&ctx, with_fake());
         assert!(matches!(app.mcp, McpState::Off));
-        assert!(!app.opts.updates && !app.updater.open);
-        walked(&mut app);
-        assert!(matches!(app.mcp, McpState::Off));
-        // asked for (the setting, kept): it looks for the server; asked
-        // off again: off, and so at the next start
+        assert!(app.asked.lock().unwrap().is_empty());
         app.set_headset_axross(true);
         assert!(app.settings.vr_axross && !matches!(app.mcp, McpState::Off));
+        assert!(app.asked.lock().unwrap().contains(&Asked::Server));
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(10)
+            && !matches!(app.mcp, McpState::Connected { .. })
+        {
+            app.headset_step(Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            matches!(&app.mcp, McpState::Connected { label, command, .. }
+                if label == "given" || command == "(given)"),
+            "the fake server, nothing found on this machine"
+        );
         app.set_headset_axross(false);
         assert!(matches!(app.mcp, McpState::Off));
         drop(app);
-        let app = App::for_headset(&ctx, opts(dir.path()));
+        let app = App::for_headset(&ctx, with_fake());
         assert!(!app.opts.headset_axross && matches!(app.mcp, McpState::Off));
+        assert!(app.asked.lock().unwrap().is_empty());
     }
 
     /// The setting asked for in VR before: the next headset start looks for
-    /// the server (never the demo).
+    /// the server - never for a made-up city (the demo, --synthetic).
     #[test]
     fn axross_in_vr_is_kept_once_asked() {
         let dir = crate::testdir::Scratch::new("headset-axross");
@@ -417,16 +526,33 @@ mod tests {
         };
         settings::save(&config.join(settings::FILE), &s).unwrap();
         let ctx = egui::Context::default();
-        let app = App::for_headset(&ctx, opts(dir.path()));
-        assert!(app.opts.headset_axross && !matches!(app.mcp, McpState::Off));
-        let demo = App::for_headset(
+        let fake = || crate::demo_mcp::start(7, 0.05, 0).ok();
+        let app = App::for_headset(
             &ctx,
             StartOptions {
-                demo: true,
+                mcp_client: fake(),
+                axross: Some(dir.path().join("no-axross-here")),
                 ..opts(dir.path())
             },
         );
-        assert!(!demo.opts.headset_axross);
+        assert!(app.opts.headset_axross && !matches!(app.mcp, McpState::Off));
+        for made_up in [
+            StartOptions {
+                demo: true,
+                mcp_client: fake(),
+                ..opts(dir.path())
+            },
+            StartOptions {
+                paths: Vec::new(),
+                synthetic: Some(100),
+                mcp_client: fake(),
+                ..opts(dir.path())
+            },
+        ] {
+            let app = App::for_headset(&ctx, made_up);
+            assert!(!app.opts.headset_axross && matches!(app.mcp, McpState::Off));
+            assert!(app.asked.lock().unwrap().is_empty());
+        }
     }
 
     /// Open on the PC from a headset: the window's own way (its checks

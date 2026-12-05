@@ -171,13 +171,15 @@ impl Xr {
         let instance =
             match entry.create_instance(&info(xr::Version::new(1, 1, 0)), &exts, &[], &()) {
                 Ok(i) => i,
-                Err(xr::sys::Result::ERROR_API_VERSION_UNSUPPORTED) => {
+                // (1.1 refused - whatever the runtime calls it, not every
+                // one says ERROR_API_VERSION_UNSUPPORTED: 1.0 tried; its
+                // error said if that fails too - review 12, L-8)
+                Err(first) => {
                     enabled.openxr_1_1 = false;
                     entry
                         .create_instance(&info(xr::Version::new(1, 0, 0)), &exts, &[], &())
-                        .map_err(err("the OpenXR instance"))?
+                        .map_err(|e| Error(format!("the OpenXR instance: {e} (1.1: {first})")))?
                 }
-                Err(e) => return Err(err("the OpenXR instance")(e)),
             };
         let props = instance.properties().map_err(err("the runtime"))?;
         let runtime = format!("{} {}", props.runtime_name, props.runtime_version);
@@ -372,6 +374,25 @@ impl Xr {
                 InstanceLossPending(_) => {
                     self.running = false;
                     return Flow::Exit;
+                }
+                // (said, so a report tells what happened - review 12, I-5:
+                // the stage recentred shows as one jump of the view, drawn
+                // and measured as every frame is; a controller changed
+                // keeps its actions, the runtime rebinds them)
+                EventsLost(e) => {
+                    eprintln!(
+                        "axross-files-matrix --vr: the runtime lost {} of its events",
+                        e.lost_event_count()
+                    );
+                }
+                ReferenceSpaceChangePending(e) => {
+                    eprintln!(
+                        "axross-files-matrix --vr: the runtime moves its {:?} space (recentred)",
+                        e.reference_space_type()
+                    );
+                }
+                InteractionProfileChanged(_) => {
+                    eprintln!("axross-files-matrix --vr: the controllers changed");
                 }
                 _ => {}
             }

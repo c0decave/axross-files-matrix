@@ -121,6 +121,10 @@ impl App {
         self.keys(&ctx);
         let mode = UpdateMode::from_key(&self.settings.update_mode).unwrap_or(UpdateMode::Notify);
         if self.opts.updates {
+            if !self.asked_updates {
+                self.asked_updates = true;
+                self.note_asked(Asked::Updates);
+            }
             self.updater.background(&ctx, mode);
             self.updater.tick(&ctx, mode);
         }

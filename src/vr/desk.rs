@@ -89,6 +89,10 @@ pub struct Desk {
     pub player: (Vec3, f32),
     /// The keyboard's upper case.
     shift: bool,
+    /// Anonymous names were on at the last frame.
+    anon_was: bool,
+    /// axross's remote systems asked for: the question shown.
+    axross_confirm: bool,
     /// The viewer was open last frame (one opened: its tab is shown).
     viewer_was: bool,
 }
@@ -100,7 +104,15 @@ impl Default for Desk {
 }
 
 /// The keyboard's rows (lower case; Shift for upper).
-const KEYS: [&str; 4] = ["1234567890-", "qwertyuiop/", "asdfghjkl:~", "zxcvbnm._ "];
+/// (what a path or a name may hold: the signs, German's letters - review
+/// 12, L-10; the row with the space last, Shift and Delete after it)
+const KEYS: [&str; 5] = [
+    "1234567890-+",
+    "qwertyuiop/\\",
+    "asdfghjkl:~@",
+    "\u{e4}\u{f6}\u{fc}\u{df}()',&#",
+    "zxcvbnm._ ",
+];
 
 impl Desk {
     pub fn new() -> Desk {
@@ -117,6 +129,8 @@ impl Desk {
             hover: None,
             player: (Vec3::ZERO, 0.0),
             shift: false,
+            anon_was: false,
+            axross_confirm: false,
             viewer_was: false,
         }
     }
@@ -129,6 +143,14 @@ impl Desk {
             self.want_tab = Some(Tab::Viewer);
         }
         self.viewer_was = viewer;
+        // (anonymous names gone on - here or in the shared Settings: what
+        // was typed into the Search tab may be a name, cleared as the
+        // window's fields are - review 12, L-3)
+        let anon = crate::anon::on();
+        if anon && !self.anon_was {
+            self.query.clear();
+        }
+        self.anon_was = anon;
         let ctx = ui.ctx().clone();
         egui::Frame::new()
             .fill(egui::Color32::from_rgba_premultiplied(4, 12, 6, 235))
@@ -214,7 +236,10 @@ impl Desk {
                             Tab::Comfort => self.comfort(ui, app, comfort, low),
                         });
                 });
-                app.headset_windows(&ctx, w);
+                if app.headset_windows(&ctx, w) {
+                    // (its window's X: the panel's first tab)
+                    self.want_tab = Some(Tab::Islands);
+                }
                 if let Some(t) = typing {
                     let at = egui::pos2(body.left(), body.bottom() + 4.0);
                     egui::Area::new(egui::Id::unique("afm vr keys"))
@@ -249,8 +274,9 @@ impl Desk {
         for row in KEYS {
             ui.horizontal(|ui| {
                 for c in row.chars() {
-                    let c = if self.shift {
-                        c.to_ascii_uppercase()
+                    // (ß has no capital of one letter: it stays)
+                    let c = if self.shift && c != '\u{df}' {
+                        c.to_uppercase().next().unwrap_or(c)
                     } else {
                         c
                     };
@@ -498,7 +524,8 @@ impl Desk {
         });
         ui.checkbox(
             low,
-            "Low detail (one sample a pixel, a smaller picture: for a weaker GPU)",
+            "Low detail (one sample a pixel, simpler shading: for a weaker GPU; the picture's \
+             size is the headset's, set at start)",
         );
         let mut anon = crate::anon::on();
         if ui
@@ -528,16 +555,40 @@ impl Desk {
             )
             .changed()
         {
-            app.set_headset_axross(ax);
+            if ax {
+                // (asked once more before it goes on - review 12, I-6)
+                self.axross_confirm = true;
+            } else {
+                self.axross_confirm = false;
+                app.set_headset_axross(false);
+            }
         }
         ui.label(
             egui::RichText::new(
                 "Off by default. On, this program talks to axross's local MCP server, \
-                 which reaches your remote systems over the network as in the window. \
-                 The headset's runtime still gets only the pictures.",
+                 which reaches your remote systems over the network as in the window - \
+                 even if the window's \"Look for axross's MCP server\" is off; an axross \
+                 installed already, never downloaded from VR. Kept for the next starts, \
+                 said at each. The headset's runtime still gets only the pictures.",
             )
             .color(egui::Color32::GRAY),
         );
+        if self.axross_confirm && !app.headset_axross() {
+            ui.label(
+                "Turn on axross's remote systems in VR - network traffic to your remote systems?",
+            );
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    self.axross_confirm = false;
+                }
+                // (apart from Cancel: a trigger pulled twice lands on nothing)
+                ui.add_space(48.0);
+                if ui.button("Yes, turn it on").clicked() {
+                    self.axross_confirm = false;
+                    app.set_headset_axross(true);
+                }
+            });
+        }
         ui.add_space(8.0);
         if self.leave_armed {
             ui.horizontal(|ui| {

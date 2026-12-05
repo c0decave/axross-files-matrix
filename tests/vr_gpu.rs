@@ -756,7 +756,8 @@ fn the_whole_program_in_vr_as_on_monado() {
         false,
         (side, side),
         wgpu::TextureFormat::Rgba8UnormSrgb,
-        false,
+        Variant::threaded(),
+        &axross_files_matrix::vr::run::SCRIPT,
     );
 }
 
@@ -767,8 +768,258 @@ fn whole_program(fps: f32, head_turn: &dyn Fn(f32) -> Quat, hold_display: bool) 
         hold_display,
         SIZE,
         wgpu::TextureFormat::Rgba8Unorm,
-        true,
+        Variant::default(),
+        &axross_files_matrix::vr::run::SCRIPT,
     );
+}
+
+/// The script with the heights changed in the Settings tab - the window's
+/// own Settings window's path, not the legend's or the keys' - and its
+/// "each island its own scale" and "sizes by the space on the disk" boxes
+/// ticked there (review 12, H-2: the Settings tab grew the buildings past
+/// the eye, C 12 - 14 with the guard on). Held as the script is: the
+/// guard never veils, the display within the rule.
+#[test]
+fn the_whole_program_in_vr_with_the_settings_tab_is_calm() {
+    use axross_files_matrix::vr::run::SCRIPT;
+    use axross_files_matrix::vr::world::Act;
+    let mut script: Vec<(u64, Act)> = SCRIPT
+        .iter()
+        .map(|&(at, a)| {
+            (
+                at,
+                if a == Act::Heights {
+                    Act::HeightsViaSettings
+                } else {
+                    a
+                },
+            )
+        })
+        .collect();
+    let end = script.last().unwrap().0;
+    script.push((end + 50, Act::HeightsViaSettings));
+    script.push((end + 100, Act::OwnScalesViaSettings));
+    script.push((end + 150, Act::AllocatedViaSettings));
+    whole_program_at(
+        90.0,
+        &still,
+        true,
+        SIZE,
+        wgpu::TextureFormat::Rgba8Unorm,
+        Variant::default(),
+        &script,
+    );
+}
+
+/// The script on the guard's production path (review 12, H-4): the guard
+/// on its own thread behind its bounded queue, the measures read as they
+/// come (a ring that may drop one), as in a headset - held as the script
+/// is: never veiled, the display within the rule, the guard alive.
+#[test]
+fn the_whole_program_in_vr_on_the_guard_s_thread_is_calm() {
+    whole_program_at(
+        90.0,
+        &still,
+        true,
+        SIZE,
+        wgpu::TextureFormat::Rgba8Unorm,
+        Variant::threaded(),
+        &axross_files_matrix::vr::run::SCRIPT,
+    );
+}
+
+/// The guard's thread gone mid-script, as a panic would end it (review
+/// 12, H-4: it failed open - the picture unveiled for the rest of the
+/// session, silently): the whole picture veiled from that frame, said, VR
+/// asked to end - and the display within the rule throughout.
+#[test]
+fn a_guard_gone_veils_the_whole_picture_and_ends_vr() {
+    whole_program_at(
+        90.0,
+        &still,
+        true,
+        SIZE,
+        wgpu::TextureFormat::Rgba8Unorm,
+        Variant {
+            fail_guard_at: Some(300),
+            ..Variant::threaded()
+        },
+        &axross_files_matrix::vr::run::SCRIPT,
+    );
+}
+
+/// Tracking flickering in and out (review 12, H-3: a frame without a valid
+/// pose was ended with no layers - the whole view blank, unspaced and
+/// unmeasured): the last pose held - the position alone, or all of it -
+/// every frame drawn and measured, the display within the rule.
+#[test]
+fn tracking_gaps_hold_the_last_pose_and_stay_calm() {
+    whole_program_at(
+        90.0,
+        &still,
+        true,
+        SIZE,
+        wgpu::TextureFormat::Rgba8Unorm,
+        Variant {
+            gaps: true,
+            ..Variant::default()
+        },
+        &axross_files_matrix::vr::run::SCRIPT,
+    );
+}
+
+/// The controllers do only what is asked (review 12, M-4 and L-7): a
+/// teleport aimed and then the hands lost (focus taken by the system's
+/// menu) is dropped, not taken; one aimed and let go over the panel is
+/// dropped; the panel's button held as the ray leaves the panel is let go
+/// there - and a teleport aimed and let go over the sea is one cut.
+#[test]
+fn the_controllers_do_only_what_is_asked() {
+    use axross_files_matrix::math::Vec3;
+    use axross_files_matrix::vr::input::{Hand, Hands};
+    use axross_files_matrix::vr::run::{CitySource, start_options};
+    use axross_files_matrix::vr::world::{Eyes, Headset};
+    let Some((device, queue)) = gpu() else { return };
+    let scratch = axross_files_matrix::testdir::Scratch::new("vr-controllers");
+    let dt = 1.0 / 90.0;
+    let mut opts = start_options(&CitySource::Synthetic(200));
+    opts.config_dir = Some(scratch.path().join("config"));
+    opts.cache_dir = Some(scratch.path().join("cache"));
+    opts.use_cache = false;
+    opts.step = Some(dt);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut w = Headset::new(&device, &queue, format, false, opts, true);
+    let size = (64u32, 64u32);
+    let targets: Vec<wgpu::Texture> = (0..2)
+        .map(|_| {
+            texture(
+                &device,
+                size,
+                format,
+                wgpu::TextureUsages::RENDER_ATTACHMENT,
+            )
+        })
+        .collect();
+    let views: Vec<wgpu::TextureView> = targets
+        .iter()
+        .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()))
+        .collect();
+    let eyes_v = typical_eyes(0.0);
+    let head = Pose {
+        orientation: Quat::IDENTITY,
+        position: vec3(0.0, 1.6, 0.0),
+    };
+    let eyes = Eyes {
+        head,
+        stage: [-0.032f32, 0.032].map(|dx| Pose {
+            orientation: Quat::IDENTITY,
+            position: head.point(vec3(dx, 0.0, 0.0)),
+        }),
+        fov: [eyes_v[0].fov, eyes_v[1].fov],
+    };
+    // (the right hand pointing from beside the head towards `to`)
+    let hand_at = |to: Vec3, stick: f32, select: f32| {
+        let from = vec3(0.2, 1.3, -0.2);
+        let d = (to - from).normalized();
+        let o = Quat::yaw((-d.x).atan2(-d.z)).mul(Quat::from_axis_angle(
+            vec3(1.0, 0.0, 0.0),
+            d.y.clamp(-1.0, 1.0).asin(),
+        ));
+        let mut h = Hands::default();
+        h.hand[1] = Hand {
+            aim: Some(Pose {
+                orientation: o,
+                position: from,
+            }),
+            select,
+            stick: [0.0, stick],
+            ..Hand::default()
+        };
+        h
+    };
+    let sea = vec3(0.0, -10.0, -8.0);
+    let frame = |w: &mut Headset, hands: &Hands| -> bool {
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let d = w.frame(
+            &device,
+            &queue,
+            &mut enc,
+            dt,
+            &eyes,
+            hands,
+            [&views[0], &views[1]],
+            [size, size],
+        );
+        queue.submit([enc.finish()]);
+        d.moved.cut
+    };
+    // (settled: the island standing, the first view's cut taken, the
+    // panel hidden)
+    w.panel_wanted = false;
+    let t0 = std::time::Instant::now();
+    while w.standing() == 0 {
+        assert!(t0.elapsed().as_secs() < 120, "no island stood");
+        frame(&mut w, &Hands::default());
+    }
+    for _ in 0..120 {
+        frame(&mut w, &Hands::default());
+    }
+    let cuts = |w: &mut Headset, hands: &Hands, n: usize| -> usize {
+        (0..n).filter(|_| frame(w, hands)).count()
+    };
+    // aimed, then the hands lost (focus gone): no teleport
+    assert_eq!(cuts(&mut w, &hand_at(sea, 1.0, 0.0), 20), 0);
+    assert_eq!(
+        cuts(&mut w, &Hands::default(), 120),
+        0,
+        "focus lost: dropped"
+    );
+    // aimed and let go over the sea: one cut
+    cuts(&mut w, &hand_at(sea, 1.0, 0.0), 20);
+    let let_go = cuts(&mut w, &hand_at(sea, 0.0, 0.0), 120);
+    assert_eq!(let_go, 1, "a teleport let go: one cut");
+    // the panel shown before the head; aimed at the sea, then let go over
+    // the panel: no teleport
+    w.panel_wanted = true;
+    for _ in 0..90 {
+        frame(&mut w, &Hands::default());
+    }
+    let q = w.panel_quad.expect("the panel placed");
+    assert_eq!(cuts(&mut w, &hand_at(sea, 1.0, 0.0), 20), 0);
+    assert_eq!(cuts(&mut w, &hand_at(q.center, 1.0, 0.0), 10), 0);
+    assert_eq!(
+        cuts(&mut w, &hand_at(q.center, 0.0, 0.0), 120),
+        0,
+        "let go over the panel"
+    );
+    // the trigger held on the panel, the ray leaving it: the button let go
+    cuts(&mut w, &hand_at(q.center, 0.0, 1.0), 5);
+    assert!(w.panel_button_down());
+    cuts(&mut w, &hand_at(sea, 0.0, 1.0), 2);
+    assert!(!w.panel_button_down(), "let go as the ray left");
+}
+
+/// How a whole-program run differs from a headset's usual one.
+#[derive(Clone, Copy, Debug, Default)]
+struct Variant {
+    /// The guard on its own thread (behind its bounded queue, the measures
+    /// read as they come), as in a headset; else in line, each frame
+    /// waited for.
+    threaded: bool,
+    /// The guard's thread failed at this frame of the script.
+    fail_guard_at: Option<usize>,
+    /// Tracking flickering: some frames' position, or all of the pose, not
+    /// valid ([`TrackingHold`]).
+    gaps: bool,
+}
+
+impl Variant {
+    fn threaded() -> Variant {
+        Variant {
+            threaded: true,
+            ..Variant::default()
+        }
+    }
 }
 
 /// The whole program's script at `fps`, each eye `size` in `format`, the
@@ -779,8 +1030,10 @@ fn whole_program_at(
     hold_display: bool,
     size: (u32, u32),
     format: wgpu::TextureFormat,
-    sync: bool,
+    variant: Variant,
+    script: &[(u64, axross_files_matrix::vr::world::Act)],
 ) {
+    let sync = !variant.threaded;
     let unveiled = std::env::var("AFM_VR_UNVEILED").is_ok_and(|v| v == "1");
     // (bisecting: AFM_VR_PITCH, AFM_VR_STILL=1 the head held, AFM_VR_ACTS=0
     // no script, AFM_VR_NOPANEL=1 the panel hidden)
@@ -799,8 +1052,8 @@ fn whole_program_at(
         .and_then(|v| v.parse().ok())
         .unwrap_or(1.6);
     use axross_files_matrix::vr::input::Hands;
-    use axross_files_matrix::vr::run::{SCRIPT, start_options};
-    use axross_files_matrix::vr::world::{Eyes, Headset};
+    use axross_files_matrix::vr::run::start_options;
+    use axross_files_matrix::vr::world::{Eyes, GuardHealth, Headset, TrackingHold};
     let Some((device, queue)) = gpu() else { return };
     let scratch = axross_files_matrix::testdir::Scratch::new("vr-whole");
     let dt = 1.0 / fps;
@@ -903,15 +1156,44 @@ fn whole_program_at(
     let hands = Hands::default();
     let t0 = std::time::Instant::now();
     let mut n = 0usize;
+    // (tracking's gaps: of every 11 frames, the position not valid in two,
+    // the whole pose in two - one alone, two together - the rest valid)
+    let tracking = std::cell::RefCell::new(TrackingHold::default());
+    let valid = |n: usize| -> (bool, bool) {
+        if !variant.gaps {
+            return (true, true);
+        }
+        match n % 11 {
+            2 | 7 => (true, false),
+            4 | 8 | 9 => (false, false),
+            _ => (true, true),
+        }
+    };
     let frame = |w: &mut Headset, n: usize, metered: Option<&mut [m11::M11; 2]>| {
         let t = n as f32 * dt;
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let (o, p) = valid(n);
+        let mut now = eyes_at(t);
+        if !o {
+            // (what a runtime hands over with no valid orientation: not to
+            // be trusted - here, nonsense)
+            now.head.orientation = Quat::from_axis_angle(vec3(0.0, 1.0, 0.0), 2.0);
+            now.stage[0].orientation = now.head.orientation;
+            now.stage[1].orientation = now.head.orientation;
+        }
+        if !p {
+            now.head.position = vec3(f32::NAN, 0.0, 0.0);
+        }
+        let eyes = tracking
+            .borrow_mut()
+            .take(now, o, p)
+            .expect("a valid pose was seen first");
         let d = w.frame(
             &device,
             &queue,
             &mut enc,
             dt,
-            &eyes_at(t),
+            &eyes,
             &hands,
             [&views[0], &views[1]],
             [size, size],
@@ -1003,9 +1285,9 @@ fn whole_program_at(
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(90);
-    let total = (SCRIPT.last().unwrap().0 + tail) as usize;
+    let total = (script.last().unwrap().0 + tail) as usize;
     for i in 0..total {
-        while let Some(&(at, act)) = SCRIPT.get(step)
+        while let Some(&(at, act)) = script.get(step)
             && i as u64 >= at
         {
             if acts && !skip.contains(&format!("{act:?}")) {
@@ -1016,6 +1298,9 @@ fn whole_program_at(
         }
         if no_panel {
             w.panel_wanted = false;
+        }
+        if variant.fail_guard_at == Some(i) {
+            w.test_fail_guard();
         }
         let before = w.engaged();
         let drawn_before = w.panel.drawn;
@@ -1093,9 +1378,31 @@ fn whole_program_at(
         w.desk.tab,
         w.app.search.as_ref().map_or(0, |s| s.hits.len())
     );
-    assert_eq!(step, SCRIPT.len());
+    assert_eq!(step, script.len());
+    eprintln!(
+        "guard: {:?}, merged {}, unmeasured {}, veiled whole {}, poses held {}",
+        w.health,
+        w.merged(),
+        w.unmeasured,
+        w.veiled_whole,
+        tracking.borrow().held
+    );
     if sync {
         assert!(w.measured as usize >= n + total - 2);
+    }
+    if let Some(at) = variant.fail_guard_at {
+        assert_eq!(w.health, GuardHealth::Dead, "the guard's end noticed");
+        assert!(w.desk.leave, "VR asked to end");
+        assert!(
+            w.veiled_whole as usize >= total - at - 1,
+            "veiled whole from then on: {}",
+            w.veiled_whole
+        );
+    } else {
+        assert_ne!(w.health, GuardHealth::Dead);
+    }
+    if variant.gaps {
+        assert!(tracking.borrow().held > 0, "poses held");
     }
     if acts && skip.is_empty() {
         use axross_files_matrix::city::ColorMode;

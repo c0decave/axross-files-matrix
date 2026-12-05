@@ -14,10 +14,10 @@
 //! frame itself is [`super::world::Headset::frame`].
 
 use super::angular::HeadGrid;
-use super::input::{Input, from_xr};
+use super::input::{Input, from_xr, to_xr};
 use super::pose::{Fov, Pose, invert};
 use super::session::{Flow, VIEW, Xr};
-use super::world::{Act, Eyes, Headset};
+use super::world::{Act, Eyes, Headset, TrackingHold};
 use crate::app::StartOptions;
 use crate::city::{self, IslandCity, Ring};
 use crate::layout::{Params, layout, snapshot};
@@ -43,15 +43,18 @@ The program in a VR headset, through the desktop's OpenXR runtime
 the islands the window shows - this machine's mountpoints, the folders
 added in Sources, the system's own trees, the machine itself - or only the
 FOLDERs named; --demo or --synthetic N show a made-up city (nothing of this
-machine's is read). Nothing on a network in this mode: no axross server
-(its remote systems stay in the window), no update check.
+machine's is read). Nothing on a network in this mode unless --axross is
+asked for (below): no axross server (its remote systems stay in the
+window), no update check - with --demo or --synthetic never.
 
 Controllers: the trigger points and chooses (on the panel: clicks; the
 stick scrolls it), the right stick pushed ahead aims a teleport (let go:
 there), left or right a snap turn of 45 degrees, the left menu button shows
-or hides the panel. The panel has the islands, the inspector, the search,
-the viewer and comfort (smooth turning and flight with a vignette, seated
-or standing, the panel following you, the design, the low detail).
+or hides the panel (the Index: the left B). The panel has the islands,
+the Teleport menu, the Sources, the inspector, the search, the viewer, the
+map, the legend, the Settings and comfort (smooth turning and flight with
+a vignette, seated or standing, the panel following you, the design, the
+low detail). Not yet run on a real headset: a preview.
 
 The low detail is the default in a headset (one sample a pixel, a picture
 a fifth smaller each way): --full-detail draws the runtime's whole size
@@ -413,12 +416,17 @@ static QUIT: AtomicBool = AtomicBool::new(false);
 
 #[cfg(unix)]
 extern "C" fn on_signal(_: libc::c_int) {
-    QUIT.store(true, Ordering::SeqCst);
+    // (asked a second time - VR not ending: ended at once, as the
+    // window's; review 12, L-8)
+    if QUIT.swap(true, Ordering::SeqCst) {
+        // SAFETY: _exit is async-signal-safe
+        unsafe { libc::_exit(130) };
+    }
 }
 
 fn catch_ctrl_c() {
     #[cfg(unix)]
-    // SAFETY: the handler only stores to an atomic.
+    // SAFETY: the handler only stores to an atomic (or _exits).
     unsafe {
         libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
         libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
@@ -427,14 +435,16 @@ fn catch_ctrl_c() {
 
 /// The eyes this frame as OpenXR has them: the stage's (the floor lifted)
 /// and the views to hand back with the pictures.
-fn locate(xr: &Xr, time: xr::Time) -> Option<(Eyes, [xr::View; 2])> {
+/// The eyes as located now, whether their orientation and their position
+/// are valid (review 12, H-3: an invalid frame is held, never dropped -
+/// [`TrackingHold`]).
+fn locate(xr: &Xr, time: xr::Time) -> Option<(Eyes, bool, bool)> {
     let (flags, views) = xr.session.locate_views(VIEW, time, &xr.stage).ok()?;
-    if views.len() != 2
-        || !flags.contains(xr::ViewStateFlags::ORIENTATION_VALID)
-        || !flags.contains(xr::ViewStateFlags::POSITION_VALID)
-    {
+    if views.len() != 2 {
         return None;
     }
+    let mut orientation_ok = flags.contains(xr::ViewStateFlags::ORIENTATION_VALID);
+    let mut position_ok = flags.contains(xr::ViewStateFlags::POSITION_VALID);
     let lift = |mut p: Pose| {
         p.position.y += xr.floor_offset;
         p
@@ -447,7 +457,9 @@ fn locate(xr: &Xr, time: xr::Time) -> Option<(Eyes, [xr::View; 2])> {
         down: views[k].fov.angle_down,
     });
     if !fov.iter().all(Fov::is_valid) {
-        return None;
+        // (no field of view to draw with: the last pose held whole)
+        orientation_ok = false;
+        position_ok = false;
     }
     let head = match xr.view_space.locate(&xr.stage, time) {
         Ok(l)
@@ -462,7 +474,7 @@ fn locate(xr: &Xr, time: xr::Time) -> Option<(Eyes, [xr::View; 2])> {
             position: (stage[0].position + stage[1].position) * 0.5,
         },
     };
-    Some((Eyes { head, stage, fov }, [views[0], views[1]]))
+    Some((Eyes { head, stage, fov }, orientation_ok, position_ok))
 }
 
 fn run(opts: &Options) -> Result<(), String> {
@@ -483,6 +495,12 @@ fn run(opts: &Options) -> Result<(), String> {
         xr.chains[0].size.1
     );
     let input = Input::new(&xr.instance, &xr.session, &xr.enabled).map_err(|e| e.to_string())?;
+    // (the GPU lost - a driver reset: VR ends the ordinary way, the caches
+    // and settings saved - not by a panic; review 12, L-8)
+    xr.device.set_device_lost_callback(|reason, message| {
+        eprintln!("axross-files-matrix --vr: the GPU was lost ({reason:?}: {message}); VR ends");
+        QUIT.store(true, Ordering::SeqCst);
+    });
     eprintln!(
         "axross-files-matrix --vr: controllers: {}",
         input.profiles.join(", ")
@@ -500,6 +518,9 @@ fn run(opts: &Options) -> Result<(), String> {
         false,
     );
     world.low_detail = opts.low_detail;
+    // (no floor from the runtime - the LOCAL fallback, the head's height
+    // assumed: seated lifts nothing more; review 12, L-9)
+    world.loco.floor_known = xr.floor_offset == 0.0;
     if opts.frames.is_some() {
         world.enable_diagnosis();
     }
@@ -512,6 +533,7 @@ fn run(opts: &Options) -> Result<(), String> {
     let mut script_from: Option<u64> = None;
     let mut script_done = 0usize;
     let mut cuts = 0u64;
+    let mut tracking = TrackingHold::default();
     let mut last_cut: Option<u64> = None;
     let mut dt_sum = 0.0f64;
     let mut engaged_said = 0u64;
@@ -537,12 +559,23 @@ fn run(opts: &Options) -> Result<(), String> {
             .unwrap_or(1.0 / 90.0)
             .clamp(1e-3, 0.1);
         last_time = Some(time.as_nanos());
+        // (the runtime not showing frames - should_render false - is the
+        // one time no layer goes; a pose not valid is held, never a blank
+        // frame: review 12, H-3)
         let located = if fs.should_render {
             locate(&xr, time)
         } else {
             None
         };
-        let Some((eyes, raw)) = located else {
+        // (no pose located at all while the runtime wants a frame: the
+        // last held whole - never a frame of no layers once something was
+        // shown, H-3)
+        let held = match located {
+            Some((now, o, p)) => tracking.take(now, o, p),
+            None if fs.should_render => tracking.hold(),
+            None => None,
+        };
+        let Some(eyes) = held else {
             let _ = xr.frame_stream.end(time, xr.blend, &[]);
             continue;
         };
@@ -577,6 +610,8 @@ fn run(opts: &Options) -> Result<(), String> {
             images[k] = i;
         }
         if !ok {
+            // (the frame begun is ended before leaving: L-8)
+            let _ = xr.frame_stream.end(time, xr.blend, &[]);
             break;
         }
         let mut enc = xr
@@ -634,9 +669,18 @@ fn run(opts: &Options) -> Result<(), String> {
             },
         };
         let views = [0, 1].map(|k| {
+            // (the pose the eye was drawn with - held, if the tracking was
+            // not valid - back in the reference space)
+            let mut drawn_at = eyes.stage[k];
+            drawn_at.position.y -= xr.floor_offset;
             xr::CompositionLayerProjectionView::new()
-                .pose(raw[k].pose)
-                .fov(raw[k].fov)
+                .pose(to_xr(drawn_at))
+                .fov(xr::Fovf {
+                    angle_left: eyes.fov[k].left,
+                    angle_right: eyes.fov[k].right,
+                    angle_up: eyes.fov[k].up,
+                    angle_down: eyes.fov[k].down,
+                })
                 .sub_image(
                     xr::SwapchainSubImage::new()
                         .swapchain(&xr.chains[k].handle)
@@ -657,8 +701,18 @@ fn run(opts: &Options) -> Result<(), String> {
     let veiled = world.veiled_frames;
     let islands = world.standing();
     let inspected = world.app.selected.is_some();
+    let (unmeasured, merged, health, whole) = (
+        world.unmeasured,
+        world.merged(),
+        world.health,
+        world.veiled_whole,
+    );
     world.app.save_all();
     drop(world);
+    // (the controllers' spaces hold the session: dropped before the Vulkan
+    // device and instance it uses go with `xr` - XR_KHR_vulkan_enable2's
+    // order, the session first; review 12, M-1)
+    drop(input);
     drop(xr);
     eprintln!("axross-files-matrix --vr: left VR");
     if drawn > 0 {
@@ -673,12 +727,15 @@ fn run(opts: &Options) -> Result<(), String> {
     if let Some(want) = opts.frames {
         // (the tests' line)
         println!(
-            "vr frames drawn {drawn} of {want}, measured {measured}, guard engaged {engaged}, veiled frames {veiled}, islands {islands}, cuts {cuts}, script steps {script_done} of {}, inspected {inspected}",
+            "vr frames drawn {drawn} of {want}, measured {measured}, guard engaged {engaged}, veiled frames {veiled}, islands {islands}, cuts {cuts}, script steps {script_done} of {}, inspected {inspected}, unmeasured {unmeasured}, merged {merged}, guard {health:?}, veiled whole {whole}",
             if opts.script { SCRIPT.len() } else { 0 }
         );
         if drawn < want {
             return Err(format!("the session ended after {drawn} of {want} frames"));
         }
+    }
+    if health == super::world::GuardHealth::Dead {
+        return Err("the flash guard stopped; VR was ended with the picture veiled".into());
     }
     Ok(())
 }

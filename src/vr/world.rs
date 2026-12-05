@@ -27,6 +27,39 @@ use crate::tree::NodeId;
 use eframe::wgpu;
 use std::sync::Arc;
 
+/// A trigger held, from its value and whether it was held: pressed above
+/// 0.7, let go below 0.4 - one resting near a threshold sends no press and
+/// release pairs (review 12, M-2).
+pub fn trigger_held(was: bool, v: f32) -> bool {
+    if was { v > 0.4 } else { v > 0.7 }
+}
+
+/// The comfort settings as kept, and back.
+fn comfort_of(k: crate::settings::VrComfort) -> Comfort {
+    Comfort {
+        smooth_turn: k.smooth_turn,
+        smooth_flight: k.smooth_flight,
+        vignette: k.vignette,
+        blink: k.blink,
+        seated: k.seated,
+        panel_follows: k.panel_follows,
+    }
+}
+
+fn kept_of(c: Comfort) -> crate::settings::VrComfort {
+    crate::settings::VrComfort {
+        smooth_turn: c.smooth_turn,
+        smooth_flight: c.smooth_flight,
+        vignette: c.vignette,
+        blink: c.blink,
+        seated: c.seated,
+        panel_follows: c.panel_follows,
+    }
+}
+
+/// The veil whole, at its strongest (as the guard's 0.95, a byte a cell).
+const VEIL_WHOLE: u8 = 242;
+
 /// The sea's level (city.wgsl's SEA).
 pub const SEA: f32 = -1.0;
 
@@ -51,6 +84,185 @@ impl Eyes {
                 .mul(self.stage[k].orientation)
                 .normalized(),
         })
+    }
+}
+
+/// Tracking that comes and goes (review 12, H-3): no frame is ever left
+/// blank. A frame whose head position is not valid keeps the last valid
+/// position and takes the orientation alone (a 3-DoF frame); one whose
+/// orientation is not valid either holds the last pose whole. Either way
+/// the frame is drawn - and measured by the guard - as every frame is;
+/// only before the first valid pose is nothing drawn (the runtime's own
+/// start).
+#[derive(Clone, Debug, Default)]
+pub struct TrackingHold {
+    last: Option<Eyes>,
+    /// Frames drawn with a pose held (whole or in part), so far.
+    pub held: u64,
+}
+
+impl TrackingHold {
+    /// The eyes to draw from the eyes as located (`now`) and what of them
+    /// is valid.
+    pub fn take(&mut self, now: Eyes, orientation_ok: bool, position_ok: bool) -> Option<Eyes> {
+        let ok = |e: &Eyes| {
+            e.head.orientation.is_finite()
+                && e.head.position.is_finite()
+                && e.stage
+                    .iter()
+                    .all(|p| p.orientation.is_finite() && p.position.is_finite())
+        };
+        if orientation_ok && position_ok && ok(&now) {
+            self.last = Some(now);
+            return Some(now);
+        }
+        let last = self.last?;
+        self.held += 1;
+        if orientation_ok
+            && now.head.orientation.is_finite()
+            && now.stage.iter().all(|p| p.orientation.is_finite())
+        {
+            // (3-DoF: the head turned as it is, where it last was; each eye
+            // beside it as it was, turned with it)
+            let turn = now.head.orientation.mul(last.head.orientation.conj());
+            let stage = [0, 1].map(|k| Pose {
+                orientation: now.stage[k].orientation,
+                position: last.head.position
+                    + turn.rotate(last.stage[k].position - last.head.position),
+            });
+            let held = Eyes {
+                head: Pose {
+                    orientation: now.head.orientation,
+                    position: last.head.position,
+                },
+                stage,
+                fov: now.fov,
+            };
+            self.last = Some(held);
+            return Some(held);
+        }
+        Some(last)
+    }
+
+    /// No pose at all this frame (the runtime's locate failed): the last
+    /// one held whole - None only before any was valid (then nothing of
+    /// the program's has been shown yet).
+    pub fn hold(&mut self) -> Option<Eyes> {
+        let last = self.last?;
+        self.held += 1;
+        Some(last)
+    }
+}
+
+#[cfg(test)]
+mod tracking_tests {
+    use super::*;
+
+    fn eyes(yaw: f32, x: f32) -> Eyes {
+        let o = Quat::yaw(yaw);
+        let head = Pose {
+            orientation: o,
+            position: vec3(x, 1.6, 0.0),
+        };
+        Eyes {
+            head,
+            stage: [-0.032f32, 0.032].map(|dx| Pose {
+                orientation: o,
+                position: head.point(vec3(dx, 0.0, 0.0)),
+            }),
+            fov: [Fov {
+                left: -0.8,
+                right: 0.8,
+                up: 0.8,
+                down: -0.8,
+            }; 2],
+        }
+    }
+
+    /// A trigger resting near a threshold, trembling, is one press and one
+    /// release (review 12, M-2).
+    #[test]
+    fn a_trembling_trigger_is_one_press() {
+        let mut held = false;
+        let mut presses = 0;
+        let mut releases = 0;
+        for k in 0..400 {
+            // (a pull to 0.75, then resting about 0.6 - 0.75, then let go)
+            let v = match k {
+                0..=9 => k as f32 * 0.075,
+                10..=299 => 0.675 + 0.075 * ((k as f32) * 1.7).sin(),
+                _ => 0.3,
+            };
+            let now = trigger_held(held, v);
+            presses += (now && !held) as u32;
+            releases += (!now && held) as u32;
+            held = now;
+        }
+        assert_eq!((presses, releases), (1, 1));
+        // resting at 0.6 never presses
+        let mut held = false;
+        for k in 0..100 {
+            held = trigger_held(held, 0.6 + 0.08 * (k as f32).sin());
+            assert!(!held);
+        }
+    }
+
+    /// Validity flickering frame by frame (review 12, H-3): every frame
+    /// after the first valid one has eyes to draw - the position held
+    /// where it is not valid, the whole pose where the orientation is not
+    /// - and never a value that is not finite.
+    #[test]
+    fn a_flickering_pose_is_held_never_dropped() {
+        let mut t = TrackingHold::default();
+        assert!(
+            t.take(eyes(0.0, 0.0), false, false).is_none(),
+            "nothing yet"
+        );
+        assert!(t.hold().is_none(), "nothing yet");
+        let first = t.take(eyes(0.1, 0.5), true, true).unwrap();
+        assert_eq!(first.head.position.x, 0.5);
+        // the position not valid: held, the head turned as it is now
+        let mut bad = eyes(0.3, 0.0);
+        bad.head.position = vec3(f32::NAN, f32::NAN, f32::NAN);
+        let h = t.take(bad, true, false).unwrap();
+        assert_eq!(h.head.position.x, 0.5);
+        assert!((h.head.orientation.angle_to(Quat::yaw(0.3))).abs() < 1e-4);
+        let span = h.stage[1].position - h.stage[0].position;
+        assert!((span.length() - 0.064).abs() < 1e-3, "the eyes beside it");
+        // the orientation not valid either: all of the last held
+        let h2 = t.take(eyes(2.0, 9.0), false, false).unwrap();
+        assert_eq!(h2.head.position.x, 0.5);
+        assert!((h2.head.orientation.angle_to(Quat::yaw(0.3))).abs() < 1e-4);
+        // valid flags with values not finite: held too
+        let mut nan = eyes(0.4, 0.0);
+        nan.stage[0].orientation = Quat {
+            x: f32::NAN,
+            ..Quat::IDENTITY
+        };
+        let h3 = t.take(nan, true, true).unwrap();
+        assert!(h3.head.position.is_finite() && h3.stage[0].orientation.is_finite());
+        // locate failed: the last held
+        assert!(t.hold().is_some());
+        // valid again: as it is
+        let back = t.take(eyes(0.5, 0.7), true, true).unwrap();
+        assert_eq!(back.head.position.x, 0.7);
+        assert_eq!(t.held, 4);
+        // flickering on and off every frame: always eyes, always finite
+        for k in 0..60 {
+            let (o, p) = [
+                (true, true),
+                (true, false),
+                (false, false),
+                (true, true),
+                (false, true),
+            ][k % 5];
+            let mut e = eyes(k as f32 * 0.01, k as f32 * 0.01);
+            if !p {
+                e.head.position.x = f32::INFINITY;
+            }
+            let h = t.take(e, o, p).unwrap();
+            assert!(h.head.position.is_finite() && h.head.orientation.is_finite());
+        }
     }
 }
 
@@ -102,6 +314,13 @@ pub enum Act {
     Vivid,
     /// The chosen thing shown in the PC's file manager (the desktop's).
     OpenOnPc,
+    /// The Settings tab's Heights radio: the next way of the heights, the
+    /// Settings window's own path ([`App::settings_changed`]).
+    HeightsViaSettings,
+    /// The Settings tab's "each island its own scale" checkbox.
+    OwnScalesViaSettings,
+    /// The Settings tab's "sizes by the space on the disk" checkbox.
+    AllocatedViaSettings,
 }
 
 /// The guard: on a thread of its own in a headset (its fields' counting is
@@ -110,6 +329,19 @@ pub enum Act {
 enum Guard {
     Thread(GuardThread),
     Inline(Box<StereoGuard>),
+}
+
+/// How the guard is (review 12, H-4: it fails closed).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuardHealth {
+    /// Keeping up.
+    Well,
+    /// Falling behind: measures merged or not made, or no veil made for a
+    /// while - the picture is veiled whole until it keeps up again.
+    Behind,
+    /// Its thread gone (ended, panicked, never started): the picture is
+    /// veiled whole and VR ends.
+    Dead,
 }
 
 impl Guard {
@@ -135,58 +367,165 @@ impl Guard {
             Guard::Inline(g) => Some(g.snapshot()),
         }
     }
+
+    /// Measures merged into the next (the queue full), so far.
+    fn merged(&self) -> u64 {
+        match self {
+            Guard::Thread(t) => t.merged,
+            Guard::Inline(_) => 0,
+        }
+    }
+
+    /// Whether its thread is gone, and how many measures it has not taken
+    /// yet.
+    fn dead(&self) -> bool {
+        match self {
+            Guard::Thread(t) => t.dead(),
+            Guard::Inline(_) => false,
+        }
+    }
+
+    fn waiting(&self) -> u64 {
+        match self {
+            Guard::Thread(t) => t.waiting(),
+            Guard::Inline(_) => 0,
+        }
+    }
+}
+
+/// The most measures waiting for the guard's thread: one more merges the
+/// oldest into the next (its time added, its motion kept) - a thread that
+/// falls behind never builds up an ever older veil.
+pub const GUARD_QUEUE: usize = 2;
+
+/// What the frames hand the guard's thread.
+#[derive(Default)]
+struct Inbox {
+    queue: std::collections::VecDeque<(Meta, [EyeCells; 2])>,
+    closed: bool,
+    /// Tests: the thread ends as if it had failed.
+    poison: bool,
 }
 
 /// The eyes' guard on a thread of its own: the frames hand it each
-/// measure; it hands back its veil.
+/// measure (two at most waiting); it hands back its veil and how many it
+/// has taken.
 struct GuardThread {
     head: HeadGrid,
-    tx: Option<std::sync::mpsc::Sender<(Meta, [EyeCells; 2])>>,
-    veil: Arc<std::sync::Mutex<Veil>>,
+    inbox: Arc<(std::sync::Mutex<Inbox>, std::sync::Condvar)>,
+    veil: Arc<std::sync::Mutex<(Veil, u64)>>,
     handle: Option<std::thread::JoinHandle<()>>,
+    sent: u64,
+    merged: u64,
 }
 
 impl GuardThread {
     fn new(head: HeadGrid) -> GuardThread {
-        let (tx, rx) = std::sync::mpsc::channel::<(Meta, [EyeCells; 2])>();
+        let inbox: Arc<(std::sync::Mutex<Inbox>, std::sync::Condvar)> = Arc::default();
         let guard = StereoGuard::new(head);
-        let veil = Arc::new(std::sync::Mutex::new(guard.snapshot()));
-        let out = veil.clone();
+        let veil = Arc::new(std::sync::Mutex::new((guard.snapshot(), 0u64)));
+        let (inbox2, out) = (inbox.clone(), veil.clone());
         let handle = std::thread::Builder::new()
             .name("afm vr guard".into())
             .spawn(move || {
                 let mut guard = guard;
-                while let Ok((meta, cells)) = rx.recv() {
+                let mut done = 0u64;
+                loop {
+                    let next = {
+                        let (lock, cv) = &*inbox2;
+                        let Ok(mut b) = lock.lock() else { return };
+                        loop {
+                            if b.poison {
+                                panic!("the guard's thread failed (test)");
+                            }
+                            if let Some(m) = b.queue.pop_front() {
+                                break Some(m);
+                            }
+                            if b.closed {
+                                break None;
+                            }
+                            b = match cv.wait(b) {
+                                Ok(b) => b,
+                                Err(_) => return,
+                            };
+                        }
+                    };
+                    let Some((meta, cells)) = next else { return };
                     guard.update([&cells[0], &cells[1]], meta.head, meta.moving, meta.dt);
+                    done += 1;
                     if let Ok(mut v) = out.lock() {
-                        *v = guard.snapshot();
+                        *v = (guard.snapshot(), done);
                     }
                 }
             })
             .ok();
         GuardThread {
             head,
-            tx: Some(tx),
+            inbox,
             veil,
             handle,
+            sent: 0,
+            merged: 0,
         }
     }
 
-    fn send(&self, m: (Meta, [EyeCells; 2])) {
-        if let Some(tx) = &self.tx {
-            let _ = tx.send(m);
+    fn send(&mut self, m: (Meta, [EyeCells; 2])) {
+        let (lock, cv) = &*self.inbox;
+        if let Ok(mut b) = lock.lock() {
+            if b.queue.len() >= GUARD_QUEUE
+                && let Some(old) = b.queue.pop_front()
+            {
+                // (its cells dropped, its time and motion kept: the guard's
+                // clock goes on as the frames' did)
+                if let Some(next) = b.queue.front_mut() {
+                    next.0.dt += old.0.dt;
+                    next.0.moving |= old.0.moving;
+                } else {
+                    b.queue.push_back(old);
+                }
+                self.merged += 1;
+            }
+            b.queue.push_back(m);
+            self.sent += 1;
+            cv.notify_one();
         }
     }
 
     fn veil(&self) -> Option<Veil> {
-        self.veil.lock().ok().map(|v| v.clone())
+        self.veil.lock().ok().map(|v| v.0.clone())
+    }
+
+    /// Its thread gone: never started, ended, or failed (its veil poisoned).
+    fn dead(&self) -> bool {
+        self.handle.as_ref().is_none_or(|h| h.is_finished()) || self.veil.is_poisoned()
+    }
+
+    /// Measures handed over and not yet taken (merged ones counted taken).
+    fn waiting(&self) -> u64 {
+        let done = self.veil.lock().map_or(self.sent, |v| v.1);
+        self.sent.saturating_sub(done + self.merged)
+    }
+
+    /// Tests: the thread fails as a panic would end it.
+    fn poison(&self) {
+        let (lock, cv) = &*self.inbox;
+        if let Ok(mut b) = lock.lock() {
+            b.poison = true;
+            cv.notify_one();
+        }
     }
 }
 
 impl Drop for GuardThread {
     fn drop(&mut self) {
-        // (the channel closed: the thread ends)
-        self.tx = None;
+        // (the inbox closed: the thread ends)
+        {
+            let (lock, cv) = &*self.inbox;
+            if let Ok(mut b) = lock.lock() {
+                b.closed = true;
+            }
+            cv.notify_one();
+        }
         if let Some(h) = self.handle.take() {
             let _ = h.join();
         }
@@ -263,8 +602,25 @@ pub struct Headset {
     pub script_folder: Option<std::path::PathBuf>,
     /// The panel's place eased towards (it follows the head).
     panel_goal: Option<Quad>,
+    /// Each trigger as pressed (with its hysteresis), and a panel button
+    /// held down.
+    trig: [bool; 2],
+    panel_down: bool,
     /// The head in the stage, last frame (the diagnosis of a veil).
     last_head: Pose,
+    /// The guard's health and its watch: frames not measured (the ring
+    /// full), measures merged (its queue full), both lately; when it was
+    /// last seen behind, and the measures it had taken then.
+    pub unmeasured: u64,
+    unmeasured_recent: u64,
+    merged_seen: u64,
+    behind_for: f32,
+    well_for: f32,
+    stale_for: f32,
+    taken_seen: u64,
+    pub health: GuardHealth,
+    /// Frames veiled whole because the guard could not vouch for them.
+    pub veiled_whole: u64,
     /// The last measures kept (`--vr --frames`: the diagnosis of a veil).
     diag: Option<std::collections::VecDeque<Kept>>,
     /// The last frame's parts.
@@ -295,9 +651,11 @@ impl Headset {
             orientation: Quat::IDENTITY,
             position: vec3(0.0, 40.0, 0.0),
         };
+        // (the comfort kept from the last start - review 12, I-5)
+        let comfort = comfort_of(app.settings.vr_comfort);
         Headset {
             app,
-            loco: Locomotion::new(rig, Comfort::default()),
+            loco: Locomotion::new(rig, comfort),
             desk: Desk::new(),
             panel,
             painter,
@@ -332,11 +690,22 @@ impl Headset {
             map_go: None,
             script_folder: None,
             panel_goal: None,
+            trig: [false; 2],
+            panel_down: false,
             last_head: Pose {
                 orientation: Quat::IDENTITY,
                 position: Vec3::ZERO,
             },
             diag: None,
+            unmeasured: 0,
+            unmeasured_recent: 0,
+            merged_seen: 0,
+            behind_for: 0.0,
+            well_for: 0.0,
+            stale_for: 0.0,
+            taken_seen: 0,
+            health: GuardHealth::Well,
+            veiled_whole: 0,
             parts: Parts::default(),
             test_unveiled: false,
         }
@@ -402,6 +771,82 @@ impl Headset {
                 )
             })
             .collect()
+    }
+
+    /// The guard's health this frame (review 12, H-4): dead when its thread
+    /// is gone - the picture veiled whole, said, and VR asked to end;
+    /// behind when it merged measures or the ring had no room this frame,
+    /// or it has taken none for a tenth of a second while they were handed
+    /// over - veiled whole until it has kept up for a second.
+    fn watch_guard(&mut self, dt: f32) -> GuardHealth {
+        let Some((g, _)) = self.guard.as_ref() else {
+            return GuardHealth::Well;
+        };
+        if g.dead() {
+            if self.health != GuardHealth::Dead {
+                eprintln!(
+                    "axross-files-matrix --vr: the flash guard stopped: the picture is veiled and VR ends"
+                );
+                self.app
+                    .toast_say("The flash guard stopped: the picture is veiled and VR ends".into());
+                self.desk.leave = true;
+            }
+            self.health = GuardHealth::Dead;
+            self.veiled_whole += 1;
+            return self.health;
+        }
+        let merged = g.merged();
+        let fell = merged > self.merged_seen || std::mem::take(&mut self.unmeasured_recent) > 0;
+        self.merged_seen = merged;
+        // (no measure taken for a while though they were handed over: the
+        // veil grows old)
+        let taken = self.measured.saturating_sub(g.waiting());
+        if g.waiting() > 0 && taken == self.taken_seen {
+            self.stale_for += dt;
+        } else {
+            self.stale_for = 0.0;
+        }
+        self.taken_seen = taken;
+        let behind = fell || self.stale_for > 0.1;
+        if behind {
+            self.behind_for += dt;
+            self.well_for = 0.0;
+        } else {
+            self.well_for += dt;
+        }
+        let was = self.health;
+        self.health = match was {
+            GuardHealth::Well if behind => GuardHealth::Behind,
+            GuardHealth::Behind if self.well_for >= 1.0 => GuardHealth::Well,
+            h => h,
+        };
+        if self.health == GuardHealth::Behind {
+            self.veiled_whole += 1;
+            if was == GuardHealth::Well {
+                self.app.toast_say(
+                    "The flash guard fell behind: the picture is calmed until it keeps up".into(),
+                );
+            }
+        }
+        self.health
+    }
+
+    /// Whether the panel's button is held down (by a trigger on it).
+    pub fn panel_button_down(&self) -> bool {
+        self.panel_down
+    }
+
+    /// Tests: the guard's thread fails as a panic would end it.
+    #[doc(hidden)]
+    pub fn test_fail_guard(&self) {
+        if let Some((Guard::Thread(t), _)) = self.guard.as_ref() {
+            t.poison();
+        }
+    }
+
+    /// Measures the guard's thread merged (its queue full), so far.
+    pub fn merged(&self) -> u64 {
+        self.guard.as_ref().map_or(0, |(g, _)| g.merged())
     }
 
     /// The guard's veil reached so far (fields).
@@ -510,6 +955,22 @@ impl Headset {
                 self.app.ask_vivid(true);
                 self.app.answer_vivid(true);
             }
+            Act::HeightsViaSettings | Act::OwnScalesViaSettings | Act::AllocatedViaSettings => {
+                self.desk.want_tab = Some(Tab::Settings);
+                let before = self.app.settings.clone();
+                let s = &mut self.app.settings;
+                match a {
+                    Act::HeightsViaSettings => {
+                        let m = crate::layout::SizeMode::from_key(&s.size_mode)
+                            .unwrap_or_default()
+                            .next();
+                        s.size_mode = m.key().into();
+                    }
+                    Act::OwnScalesViaSettings => s.size_per_island = !s.size_per_island,
+                    _ => s.size_by_allocated = !s.size_by_allocated,
+                }
+                self.app.settings_changed(before);
+            }
             Act::OpenOnPc => {
                 if self.app.selected.is_some() {
                     self.app.open_selected(crate::app::OpenHow::FileManager);
@@ -599,6 +1060,10 @@ impl Headset {
         };
         // the pointing hand: the right where it is tracked
         let mut wishes = Wishes::default();
+        // (the trigger with a hysteresis: pressed above 0.7, let go below 0.4
+        // - one resting near a threshold sends no press and release pairs;
+        // review 12, M-2)
+        let trig = [0, 1].map(|k| trigger_held(self.trig[k], hands.hand[k].select));
         let pointer = [1usize, 0]
             .into_iter()
             .find(|&k| hands.hand[k].aim.is_some());
@@ -635,7 +1100,7 @@ impl Headset {
                     width: 0.004 + end * 0.0015,
                     color: [0.3, 0.9, 0.4, 0.45],
                 });
-                let pressed = hands.hand[k].select > 0.6 && self.prev.hand[k].select <= 0.6;
+                let pressed = trig[k] && !self.trig[k];
                 if pressed && let Some(h) = hover {
                     self.app.select(h.island, h.node);
                     if self.desk.tab != Tab::Inspector {
@@ -656,12 +1121,21 @@ impl Headset {
                 }
             }
         }
+        // (a button held as the ray leaves the panel is let go there, not
+        // left down - review 12, L-7)
+        if on_panel.is_none() && self.panel_down {
+            self.panel.button(false);
+            self.panel_down = false;
+        }
         self.panel.point(on_panel);
         if on_panel.is_some() {
+            // (on the panel no teleport is aimed or let go: M-4)
+            self.aiming = false;
+            self.aim_at = None;
             for k in 0..2 {
-                let (now, before) = (hands.hand[k].select > 0.6, self.prev.hand[k].select > 0.6);
-                if now != before && Some(k) == pointer {
-                    self.panel.button(now);
+                if trig[k] != self.trig[k] && Some(k) == pointer {
+                    self.panel.button(trig[k]);
+                    self.panel_down = trig[k];
                 }
             }
             // (the stick scrolls the panel, capped: no faster than eight
@@ -669,11 +1143,23 @@ impl Headset {
             if let Some(k) = pointer {
                 self.panel.scroll(hands.hand[k].stick[1] * 140.0 * dt);
             }
+        } else if pointer.is_none() {
+            // (no hand tracked - focus lost to the system's menu, the
+            // controllers asleep: what was aimed is dropped, never taken
+            // - review 12, M-4)
+            self.aiming = false;
+            self.aim_at = None;
         } else {
             let stick = hands.hand[1].stick;
-            if self.aiming && stick[1] < 0.35 {
+            // (a teleport on a release actually seen: the stick was pushed
+            // last frame, with the hand tracked)
+            let released = self.prev.hand[1].stick[1] >= 0.35 && stick[1] < 0.35;
+            if self.aiming && released {
                 self.aiming = false;
                 wishes.teleport = self.aim_at;
+            } else if self.aiming && stick[1] < 0.35 {
+                self.aiming = false;
+                self.aim_at = None;
             }
             if !self.aiming {
                 wishes.turn = stick[0];
@@ -727,6 +1213,7 @@ impl Headset {
         let solid = |p: Vec3| app.solid_at(p);
         let moved: Moved = self.loco.step(dt, e.head, &wishes, &solid);
         self.prev = *hands;
+        self.trig = trig;
         // the head in the world: its turn there (the guard's exact
         // compensation), the shader's calming by how the view moves
         let world_head = self.loco.rig.mul(e.head);
@@ -781,12 +1268,18 @@ impl Headset {
             self.measured += 1;
         }
         let veil = g.veil();
-        let veiled = veil.as_ref().is_some_and(|v| v.active());
+        let head_grid = g.head();
+        // (the guard's health: a dead thread, or one falling behind - its
+        // queue merging measures, the ring not free, no veil made for a
+        // tenth of a second - veils the whole picture; dead, VR ends:
+        // review 12, H-4, it fails closed)
+        let health = self.watch_guard(dt);
+        let whole = health != GuardHealth::Well;
+        let veiled = whole || veil.as_ref().is_some_and(|v| v.active());
         if veiled {
             self.veiled_frames += 1;
         }
         // the city chosen once for both eyes (their joined view)
-        let head_grid = g.head();
         let near = (world_head.position.y * 0.02).clamp(0.1, 40.0);
         let joined = Fov {
             left: (head_grid.ax0 - 0.08).max(-1.4),
@@ -846,6 +1339,17 @@ impl Headset {
         }
         self.loco.comfort = comfort;
         self.low_detail = low;
+        // (changed: kept for the next start - Reduce motion's taking smooth
+        // motion away is not the player's choice and not kept)
+        let mut keep = kept_of(self.loco.comfort);
+        if self.app.settings.reduce_motion {
+            keep.smooth_flight = self.app.settings.vr_comfort.smooth_flight;
+            keep.smooth_turn = self.app.settings.vr_comfort.smooth_turn;
+        }
+        if keep != self.app.settings.vr_comfort {
+            self.app.settings.vr_comfort = keep;
+            let _ = self.app.save_settings();
+        }
         if self.panel_alpha > 0.0
             && let Some(q) = self.panel_quad
         {
@@ -892,7 +1396,12 @@ impl Headset {
             let r = &mut self.eyes_r[k];
             r.xr_targets(device, size, msaa);
             // the veil, the same at the same angles in both eyes
-            if let Some(v) = veil.as_ref().filter(|_| !self.test_unveiled) {
+            if whole {
+                // (the veil whole, at its strongest: the picture held to
+                // its slow average while the guard cannot vouch for it)
+                let n = r.xr_veil_grid().n();
+                r.xr_set_veil(queue, &vec![VEIL_WHOLE; n]);
+            } else if let Some(v) = veil.as_ref().filter(|_| !self.test_unveiled) {
                 let bytes =
                     self.raster
                         .for_eye(v, &view[k], world_head.orientation, r.xr_veil_grid());
@@ -967,6 +1476,11 @@ impl Headset {
         if m.finish(enc, meta) {
             self.pending_dt = 0.0;
             self.pending_moving = false;
+        } else {
+            // (no ring slot free: this frame not measured - counted; its
+            // time goes on to the next measure)
+            self.unmeasured += 1;
+            self.unmeasured_recent += 1;
         }
         self.parts.eyes = ms(t3);
         Drawn { moved, veiled }

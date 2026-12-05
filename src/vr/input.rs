@@ -209,3 +209,20 @@ pub fn from_xr(p: xr::Posef) -> Pose {
         position: vec3(p.position.x, p.position.y, p.position.z),
     }
 }
+
+/// A pose back to OpenXR's.
+pub fn to_xr(p: Pose) -> xr::Posef {
+    xr::Posef {
+        orientation: xr::Quaternionf {
+            x: p.orientation.x,
+            y: p.orientation.y,
+            z: p.orientation.z,
+            w: p.orientation.w,
+        },
+        position: xr::Vector3f {
+            x: p.position.x,
+            y: p.position.y,
+            z: p.position.z,
+        },
+    }
+}

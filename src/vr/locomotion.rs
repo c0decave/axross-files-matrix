@@ -121,6 +121,11 @@ pub struct Locomotion {
     /// The vignette now (0..1) and the blink's start.
     vignette: f32,
     blink_at: f32,
+    /// Whether the rig carries the seated lift now, and whether the
+    /// runtime's floor is known (false on the LOCAL fallback: the head's
+    /// height assumed - run.rs).
+    lifted: bool,
+    pub floor_known: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -129,8 +134,6 @@ enum Cut {
     Teleport(Vec3),
     /// A teleport, then turned to face a place.
     Place(Vec3, Vec3),
-    /// The rig raised (or lowered) by this much: seated or standing.
-    Lift(f32),
 }
 
 impl Locomotion {
@@ -146,6 +149,8 @@ impl Locomotion {
             turn_rate: 0.0,
             vignette: 0.0,
             blink_at: -10.0,
+            lifted: false,
+            floor_known: true,
         }
     }
 
@@ -220,7 +225,6 @@ impl Locomotion {
                             self.teleport(head, p);
                             self.face(head, face);
                         }
-                        Cut::Lift(dy) => self.rig.position.y += dy,
                     }
                     self.pending = None;
                     self.last_cut = self.time;
@@ -228,6 +232,25 @@ impl Locomotion {
                     moved.cut = true;
                 }
             }
+        }
+        // the seated lift, waiting apart from the moves (never overwritten
+        // by one: review 12, M-5) - a cut of its own on the same clock; a
+        // teleport takes it along (`lifted`)
+        if !moved.cut
+            && self.pending.is_none()
+            && self.lifted != self.wants_lift()
+            && self.time - self.last_cut >= CUT_SPACING
+        {
+            let dy = if self.wants_lift() {
+                SEATED_LIFT
+            } else {
+                -SEATED_LIFT
+            };
+            self.rig.position.y += dy;
+            self.lifted = self.wants_lift();
+            self.last_cut = self.time;
+            self.velocity = Vec3::ZERO;
+            moved.cut = true;
         }
         // smooth flight, where the head looks
         if self.comfort.smooth_flight {
@@ -301,8 +324,19 @@ impl Locomotion {
 
     /// The rig moved so the player's feet (under the head) stand at `p`.
     fn teleport(&mut self, head: Pose, p: Vec3) {
+        // (the floor under the head to `p` - raised by the seated lift
+        // when seated: the height kept across teleports, review 12, M-5)
         let feet = self.rig.point(vec3(head.position.x, 0.0, head.position.z));
-        self.rig.position += p - feet;
+        let lift = if self.wants_lift() { SEATED_LIFT } else { 0.0 };
+        self.rig.position += p + Vec3::Y * lift - feet;
+        self.lifted = self.wants_lift();
+    }
+
+    /// Whether the rig should carry the seated lift: seated, and the
+    /// runtime's floor known (on the LOCAL fallback the head's height is
+    /// assumed already - review 12, L-9).
+    fn wants_lift(&self) -> bool {
+        self.comfort.seated && self.floor_known
     }
 
     /// The rig turned about the head so that it looks towards `p` (its
@@ -337,16 +371,13 @@ impl Locomotion {
     /// Seated or standing (the comfort setting changed): the rig raised or
     /// lowered by [`SEATED_LIFT`] - a cut, on the cuts' clock.
     pub fn set_seated(&mut self, seated: bool) {
-        if seated != self.comfort.seated {
-            self.comfort.seated = seated;
-            let dy = if seated { SEATED_LIFT } else { -SEATED_LIFT };
-            self.pending = Some(Cut::Lift(dy));
-        }
+        // (the lift follows on the cuts' clock, apart from any move: step)
+        self.comfort.seated = seated;
     }
 
     /// Whether a cut waits for its turn.
     pub fn cut_pending(&self) -> bool {
-        self.pending.is_some()
+        self.pending.is_some() || self.lifted != self.wants_lift()
     }
 
     /// A snap turn asked from the panel (controllers without a stick): as
@@ -617,6 +648,58 @@ mod tests {
         assert!(t >= CUT_SPACING - 0.03, "{t}");
         // asked again: nothing
         l.set_seated(true);
+        assert!(!l.cut_pending());
+    }
+
+    /// Seated (review 12, M-5): the lift kept across every teleport, and
+    /// never dropped by a move waiting at the same time; on a runtime with
+    /// no floor (LOCAL: the head put at 1.6 m already) nothing is lifted
+    /// (L-9).
+    #[test]
+    fn seated_height_is_kept_across_teleports_and_never_dropped() {
+        let h = head();
+        let run_cut = |l: &mut Locomotion| {
+            let mut t = 0.0;
+            while !l.step(0.011, h, &Wishes::default(), &never).cut {
+                t += 0.011;
+                assert!(t < 2.0, "no cut");
+            }
+        };
+        let mut l = Locomotion::new(
+            Pose::IDENTITY,
+            Comfort {
+                seated: true,
+                ..Comfort::default()
+            },
+        );
+        // the lift, then a teleport: the head as high over the new floor
+        run_cut(&mut l);
+        let over = |l: &Locomotion, floor: f32| l.rig.mul(h).position.y - floor;
+        assert!((over(&l, 0.0) - h.position.y - SEATED_LIFT).abs() < 1e-4);
+        l.request_place(vec3(30.0, 7.0, 0.0), vec3(30.0, 7.0, -50.0));
+        run_cut(&mut l);
+        assert!((over(&l, 7.0) - h.position.y - SEATED_LIFT).abs() < 1e-4);
+        // standing again, a snap asked at once: both happen, one cut each
+        l.set_seated(false);
+        l.request_snap(true);
+        run_cut(&mut l);
+        assert!(l.cut_pending(), "the lift still waits");
+        run_cut(&mut l);
+        assert!(!l.cut_pending());
+        assert!((over(&l, 7.0) - h.position.y).abs() < 1e-4);
+        // no floor known: seated lifts nothing, before or after a teleport
+        let mut l = Locomotion::new(
+            Pose::IDENTITY,
+            Comfort {
+                seated: true,
+                ..Comfort::default()
+            },
+        );
+        l.floor_known = false;
+        assert!(!l.cut_pending());
+        l.request_place(vec3(10.0, 2.0, 0.0), vec3(10.0, 2.0, -50.0));
+        run_cut(&mut l);
+        assert!((over(&l, 2.0) - h.position.y).abs() < 1e-4);
         assert!(!l.cut_pending());
     }
 

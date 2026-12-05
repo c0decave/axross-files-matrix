@@ -26,6 +26,33 @@ pub struct AxrossProbe {
     pub connection_manager: bool,
 }
 
+/// VR's comfort settings, kept for the next start (review 12, I-5): the
+/// defaults are the comfortable ones - teleport and snap turns, the
+/// vignette, standing, the panel where it was put.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VrComfort {
+    pub smooth_turn: bool,
+    pub smooth_flight: bool,
+    pub vignette: bool,
+    pub blink: bool,
+    pub seated: bool,
+    pub panel_follows: bool,
+}
+
+impl Default for VrComfort {
+    fn default() -> VrComfort {
+        VrComfort {
+            smooth_turn: false,
+            smooth_flight: false,
+            vignette: true,
+            blink: false,
+            seated: false,
+            panel_follows: false,
+        }
+    }
+}
+
 /// A saved spot (Ctrl+1..9) - where the camera was and where it looked.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -132,6 +159,8 @@ pub struct Settings {
     /// asked for in the headset, off unless asked (README, "Privacy in
     /// VR").
     pub vr_axross: bool,
+    /// VR's comfort settings.
+    pub vr_comfort: VrComfort,
     /// Which GPU: "auto", "high" (a dedicated one) or "low" (an integrated
     /// one) - at the next start.
     pub gpu: String,
@@ -201,6 +230,7 @@ impl Default for Settings {
             reduce_motion: false,
             vivid_motion: false,
             vr_axross: false,
+            vr_comfort: VrComfort::default(),
             gpu: "auto".into(),
             bookmarks: vec![None; 9],
             update_mode: "notify".into(),

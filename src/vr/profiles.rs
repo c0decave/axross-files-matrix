@@ -176,10 +176,13 @@ const VIVE: &[(Act, &str)] = &[
     both!(Act::Aim, "/input/aim/pose")[1],
     both!(Act::Select, "/input/trigger/value")[0],
     both!(Act::Select, "/input/trigger/value")[1],
-    // (the trackpad as the stick; its click teleports on the right)
+    // (the trackpad as the stick - pushed ahead and let go, a teleport;
+    // aside, a snap turn. The teleport button is the right menu button,
+    // not the pad's click: a click at the pad's edge turned and teleported
+    // at once - review 12, L-6)
     both!(Act::Stick, "/input/trackpad")[0],
     both!(Act::Stick, "/input/trackpad")[1],
-    (Act::Teleport, "/user/hand/right/input/trackpad/click"),
+    (Act::Teleport, "/user/hand/right/input/menu/click"),
     (Act::Menu, "/user/hand/left/input/menu/click"),
     both!(Act::Boost, "/input/squeeze/click")[0],
     both!(Act::Boost, "/input/squeeze/click")[1],
@@ -281,6 +284,17 @@ mod tests {
                 "{}",
                 p.path
             );
+            // (no teleport on the stick's own click: a click at a pad's
+            // edge turned and teleported at once - review 12, L-6)
+            for (_, stick) in p.bindings.iter().filter(|(b, _)| *b == Act::Stick) {
+                assert!(
+                    !p.bindings
+                        .iter()
+                        .any(|(b, path)| *b == Act::Teleport && path.starts_with(stick)),
+                    "{} {stick}",
+                    p.path
+                );
+            }
             for (a, path) in p.bindings {
                 assert!(
                     path.starts_with("/user/hand/left/input/")

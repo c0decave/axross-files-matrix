@@ -1262,6 +1262,28 @@ pub struct App {
     /// flight, a system): a headset follows them at once, the first
     /// view's own framing of a growing world less often.
     pub moves_asked: u64,
+    /// Everything this App asked of the outside - axross's server looked
+    /// for, the axross program asked, a program started, an update
+    /// checked: the one way to each (review 12, M-3: a headset without
+    /// axross's opt-in asks nothing - its tests read this, not names).
+    pub asked: Arc<Mutex<Vec<Asked>>>,
+    asked_updates: bool,
+    /// When the open question on screen came (a headset's settling time).
+    open_ask_since: Option<f32>,
+}
+
+/// What an App asked of the outside ([`App::asked`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asked {
+    /// axross's MCP server looked for (and started: a program, which may
+    /// reach the network).
+    Server,
+    /// The axross program run to ask what it opens.
+    AxrossProbe,
+    /// A program started on the desktop (its path).
+    Launch(PathBuf),
+    /// The updater let loose (it reaches the network).
+    Updates,
 }
 
 fn now_secs() -> i64 {
@@ -1490,6 +1512,9 @@ impl App {
             cache_clearing: false,
             headset_go: None,
             moves_asked: 0,
+            asked: Default::default(),
+            asked_updates: false,
+            open_ask_since: None,
             opts,
         };
         if let settings::Loaded::Salvaged { keys, backup } = &loaded {
@@ -1528,6 +1553,15 @@ impl App {
         app.tour = app.opts.demo.then(Tour::default);
         app.populate();
         app
+    }
+
+    /// Notes what was asked of the outside ([`App::asked`]).
+    fn note_asked(&self, a: Asked) {
+        if let Ok(mut v) = self.asked.lock()
+            && v.len() < 256
+        {
+            v.push(a);
+        }
     }
 
     /// Seconds since the start (the simulated timeline when the options
@@ -1635,9 +1669,10 @@ impl App {
             // not look for it)
             self.connect_mcp();
         }
-        if self.opts.demo {
+        if self.opts.demo || (self.opts.headset && !self.opts.headset_axross) {
             // (axross of this machine is neither asked nor run: the demo
-            // shows nothing of this machine's)
+            // shows nothing of this machine's; a headset without axross's
+            // opt-in starts nothing of axross's - review 12, L-1)
             self.axross = Axross::Missing;
         } else {
             self.probe_axross();
@@ -2050,13 +2085,16 @@ impl App {
     }
 
     fn connect_mcp(&mut self) {
+        self.note_asked(Asked::Server);
         self.mcp = McpState::Looking;
         self.mcp_gen += 1;
         let gen_ = self.mcp_gen;
         let tx = self.bg_tx.clone();
         let wake = self.wake.clone();
         let configured = self.settings.mcp.command.clone();
-        let allow = self.settings.mcp.allow_uvx_download;
+        // (never a download from VR: an axross installed already - review
+        // 12, I-6)
+        let allow = self.settings.mcp.allow_uvx_download && !self.opts.headset;
         let given = self.opts.mcp_client.clone();
         let _ = std::thread::Builder::new()
             .name("afm-mcp".into())
@@ -3133,6 +3171,8 @@ impl App {
             self.look_pending = None;
             match c {
                 LookChange::Size(m) => self.set_size_mode(m),
+                LookChange::OwnScale(on) => self.set_size_per_island(on),
+                LookChange::Allocated(on) => self.set_size_by_allocated(on),
                 LookChange::Color(m) => self.set_color_mode(m),
                 LookChange::Design(k) => self.set_design(k),
             }
@@ -4027,6 +4067,10 @@ impl App {
     /// Every city laid out again (the size mode, its scale), morphing
     /// from what is shown.
     fn relayout_all(&mut self, morph: bool) {
+        // (never grown in a headset, whoever asks: the buildings beside
+        // the player's eye would sweep their lit edges across the view -
+        // review 12, H-2)
+        let morph = morph && !self.opts.headset;
         let long_ago = Instant::now()
             .checked_sub(Duration::from_secs(60))
             .unwrap_or_else(Instant::now);
@@ -4070,13 +4114,29 @@ impl App {
 
     /// The true and logarithmic scales per island (or one over the city).
     pub fn set_size_per_island(&mut self, on: bool) {
-        if on == self.settings.size_per_island {
+        if on == self.settings.size_per_island || !self.look_turn(LookChange::OwnScale(on)) {
             return;
         }
         self.settings.size_per_island = on;
         let _ = self.save_settings();
         if self.size_mode() != crate::layout::SizeMode::Skyline {
             self.relayout_all(!self.opts.headset);
+        }
+    }
+
+    /// Sizes by the space taken on the disk, or by length: every city laid
+    /// out again by the other size - on the look's clock, as the heights.
+    pub fn set_size_by_allocated(&mut self, on: bool) {
+        if on == self.settings.size_by_allocated || !self.look_turn(LookChange::Allocated(on)) {
+            return;
+        }
+        self.settings.size_by_allocated = on;
+        let _ = self.save_settings();
+        for isl in &mut self.islands {
+            if isl.hw.is_none() {
+                isl.dirty = true;
+                isl.epoch += 1;
+            }
         }
     }
 
@@ -5379,6 +5439,7 @@ impl App {
     /// Looks for axross and asks it (once per program file, remembered in
     /// the settings) whether it opens paths - on a thread of its own.
     fn probe_axross(&mut self) {
+        self.note_asked(Asked::AxrossProbe);
         self.axross = Axross::Looking;
         let given = self.opts.axross.clone();
         let known = self.settings.axross_probe.clone();
@@ -5601,6 +5662,7 @@ impl App {
             self.toast("Not opened: anonymous mode is on".into());
             return;
         }
+        self.note_asked(Asked::Launch(l.program.clone()));
         if let Some(log) = &self.opts.launch_log {
             if let Ok(mut v) = log.lock() {
                 v.push(l.clone());
@@ -5620,8 +5682,15 @@ impl App {
     /// The question before opening, as a dialog.
     fn open_ask_window(&mut self, ctx: &egui::Context) {
         let Some(ask) = self.open_ask.clone() else {
+            self.open_ask_since = None;
             return;
         };
+        // (a headset: no press counts for half a second after the question
+        // came - a trigger pulled again, or one that jitters, never lands on
+        // an answer it did not see; review 12, M-2)
+        let now = self.time();
+        let since = *self.open_ask_since.get_or_insert(now);
+        let settling = self.opts.headset && now - since < 0.5;
         let t = self.theme;
         let mut answer: Option<Option<OpenHow>> = None;
         let mut risky_path: Option<(PathBuf, Option<open::Identity>)> = None;
@@ -5673,6 +5742,10 @@ impl App {
                         }
                         if safe.clicked() {
                             answer = Some(Some(OpenHow::FileManager));
+                        }
+                        if self.opts.headset {
+                            // (set apart from the safe button in a headset)
+                            ui.add_space(48.0);
                         }
                         if ui.button("Open it anyway").clicked() {
                             answer = Some(Some(OpenHow::DefaultProgram));
@@ -5783,6 +5856,14 @@ impl App {
                 }
             }
         });
+        if settling {
+            // (presses in the settling time: none taken)
+            answer = None;
+            risky_path = None;
+            trust = None;
+            unlock = None;
+            swap = None;
+        }
         if let Some((old, new)) = swap {
             self.open_ask = None;
             self.close_system(&old);
@@ -8992,13 +9073,16 @@ impl App {
                 ui.label(RichText::new("Flight").strong());
                 ui.add(egui::Slider::new(&mut s.mouse_sensitivity, 0.1..=5.0).text("mouse"));
                 ui.checkbox(&mut s.invert_y, "Invert the mouse's up and down");
-                ui.separator();
-                ui.label(RichText::new("Updates").strong());
-                for m in [UpdateMode::Off, UpdateMode::Notify, UpdateMode::Install] {
-                    ui.radio_value(&mut mode, m, m.label());
-                }
-                if ui.button("Check for updates…").clicked() {
-                    self.updater.open = true;
+                // (the update check stays the window's: not in a headset)
+                if !self.opts.headset {
+                    ui.separator();
+                    ui.label(RichText::new("Updates").strong());
+                    for m in [UpdateMode::Off, UpdateMode::Notify, UpdateMode::Install] {
+                        ui.radio_value(&mut mode, m, m.label());
+                    }
+                    if ui.button("Check for updates…").clicked() {
+                        self.updater.open = true;
+                    }
                 }
             });
         self.settings.update_mode = mode.key().to_string();
@@ -9009,11 +9093,34 @@ impl App {
         if clear_cache {
             self.prune_cache(true);
         }
-        if self.settings.size_mode != before.size_mode
-            || (self.settings.size_per_island != before.size_per_island
-                && self.size_mode() != crate::layout::SizeMode::Skyline)
-        {
-            self.relayout_all(true);
+        self.settings_changed(before);
+        if let Some(on) = ask_vivid {
+            self.ask_vivid(on);
+        }
+    }
+
+    /// What the Settings window changed (the settings `before` it): the
+    /// heights, the scales, the sizes, the design and the colours through
+    /// the ways the legend and the keys take - on the look's clock, at once
+    /// in a headset (review 12, H-2) - the rest taken and saved.
+    pub fn settings_changed(&mut self, before: Settings) {
+        // (the heights, the scales and the sizes as the legend and the keys
+        // change them: on the look's clock, at once in a headset - from the
+        // old values; review 12, H-2)
+        if self.settings.size_mode != before.size_mode {
+            let m = self.size_mode();
+            self.settings.size_mode = before.size_mode.clone();
+            self.set_size_mode(m);
+        }
+        if self.settings.size_per_island != before.size_per_island {
+            let on = self.settings.size_per_island;
+            self.settings.size_per_island = before.size_per_island;
+            self.set_size_per_island(on);
+        }
+        if self.settings.size_by_allocated != before.size_by_allocated {
+            let on = self.settings.size_by_allocated;
+            self.settings.size_by_allocated = before.size_by_allocated;
+            self.set_size_by_allocated(on);
         }
         if self.settings.theme != before.theme {
             // (set_design changes it in its turn: from the old one)
@@ -9026,15 +9133,6 @@ impl App {
             let m = self.color_mode();
             self.settings.color_mode = before.color_mode.clone();
             self.set_color_mode(m);
-        }
-        if self.settings.size_by_allocated != before.size_by_allocated {
-            // (every city laid out again, by the other size)
-            for isl in &mut self.islands {
-                if isl.hw.is_none() {
-                    isl.dirty = true;
-                    isl.epoch += 1;
-                }
-            }
         }
         if self.settings != before {
             if crate::anon::on()
@@ -9052,9 +9150,6 @@ impl App {
             self.camera.invert_y = self.settings.invert_y;
             self.world_version += 1;
             let _ = self.save_settings();
-        }
-        if let Some(on) = ask_vivid {
-            self.ask_vivid(on);
         }
     }
 
@@ -9273,6 +9368,10 @@ fn v4(c: [f32; 3], w: f32) -> [f32; 4] {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LookChange {
     Size(crate::layout::SizeMode),
+    /// Each island its own scale (true), or one for all.
+    OwnScale(bool),
+    /// Sizes by the space taken on the disk (true), or by length.
+    Allocated(bool),
     Color(city::ColorMode),
     /// Another design (its key).
     Design(&'static str),
