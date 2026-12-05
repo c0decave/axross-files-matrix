@@ -474,6 +474,13 @@ const ALL_RATES: [f32; 5] = [72.0, 80.0, 90.0, 120.0, 144.0];
 fn level(kind: &str, hz: f32, frames: f32, fps: f32, lo: f32, hi: f32, t: f32) -> f32 {
     let ph = (t * hz).fract();
     let x = match kind {
+        "sq" => {
+            if ph < 0.5 {
+                0.0
+            } else {
+                1.0
+            }
+        }
         "sine" => 0.5 - 0.5 * (ph * std::f32::consts::TAU).cos(),
         "tri" => {
             if ph < 0.5 {
@@ -574,6 +581,48 @@ fn slow_rising_flashes_are_held_in_flight() {
 fn a_slow_rising_patch_ahead_is_held_while_the_head_looks_about() {
     for kind in ["sine", "tri", "ramp"] {
         slow_rising(kind, &turning, "a patch, looking about", 8.0, false);
+    }
+}
+
+/// A square flash the size of a field - a patch 10 degrees wide, half a
+/// field off the fields' grid - at 2.9 to 5 Hz, the head looking about
+/// (review 12 confirmation, L-5: at 3.0 Hz the world read C 7 with the
+/// guard as without it - the flash's edges swept across the fields by the
+/// head flickered beside the fields it filled; the veil now reaches half a
+/// field further while the view moves). From 3.0 Hz: within the rule at
+/// every rate. At 2.9 Hz - under three flashes a second, within WCAG
+/// itself (unguarded C 6 at most) - the guard veils it from its fourth
+/// transition in a second, and the veil's arrival is one change of the
+/// picture more: C 7 in one eye at one rate, held at no more than the
+/// flash's own reading and one (docs/FLASH_SAFETY.md, "In VR").
+#[test]
+fn a_flash_the_size_of_a_field_is_held_while_the_head_looks_about() {
+    for hz in [2.9f32, 3.0, 3.3, 4.0, 5.0] {
+        for fps in ALL_RATES {
+            let world = move |d: Vec3, t: f32| {
+                let (ax, ay) = angles_of(d);
+                let inside = ax.to_degrees().abs() < 5.0 && ay.to_degrees().abs() < 5.0;
+                grey(if inside {
+                    level("sq", hz, 0.0, fps, 0.03, 0.7, t)
+                } else {
+                    bars(d)
+                })
+            };
+            let r = run_ex(fps, 2.0, &turning, &world, false, 1);
+            let name = format!("a field's square at {hz} Hz, looking about");
+            if hz >= 3.0 {
+                assert!(r.raw_world[0][0] >= 6, "the test flashes: {r:?}");
+                check(&name, &r, fps, true);
+            } else {
+                eprintln!("{name} at {fps} Hz: {r:?}");
+                assert!(r.engaged > 0, "{name} {fps}: not veiled");
+                for k in 0..2 {
+                    let (raw, shown) = (r.raw_world[k][0], r.shown_world[k][0]);
+                    assert!(raw <= 6, "the flash itself is within the rule: {r:?}");
+                    assert!(shown <= (raw + 1).max(6), "{name} {fps} eye {k}: {r:?}");
+                }
+            }
+        }
     }
 }
 

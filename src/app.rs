@@ -1151,6 +1151,10 @@ pub struct App {
     lod_debug: LodDebug,
     /// When the look last changed, and a change waiting for its turn.
     look_last: f32,
+    /// A headset's search pillars as shown, and when they last changed
+    /// (review 12 confirmation, L-4: [`App::step_pillars`]).
+    pillar_hits: Vec<(usize, NodeId)>,
+    pillar_last: f32,
     look_pending: Option<LookChange>,
     /// The viewer (a file opened in the city), its openings counted, when
     /// the last one was, one waiting for its turn (SWAP_GAP).
@@ -1455,6 +1459,8 @@ impl App {
             blend_held: 0.0,
             lod_debug: LodDebug::default(),
             look_last: -10.0,
+            pillar_hits: Vec::new(),
+            pillar_last: -10.0,
             look_pending: None,
             viewer: None,
             viewer_seq: 0,
@@ -4275,6 +4281,16 @@ impl App {
                         })
                 })
         });
+        if off && self.opts.headset {
+            // (a headset: the whole city's heights change at once - on the
+            // look's clock, as every other change of the heights; review 12
+            // confirmation, I-3)
+            let now = self.time();
+            if now - self.look_last < LOOK_GAP {
+                return;
+            }
+            self.look_last = now;
+        }
         if off {
             for isl in &mut self.islands {
                 if isl.hw.is_none() && isl.city.is_some() && !isl.layout_pending {
@@ -4695,13 +4711,43 @@ impl App {
         }
     }
 
-    /// The pillars of light over the search hits (the first 400 drawn).
+    /// A headset's pillars follow the search calmly (review 12
+    /// confirmation, L-4: each key typed replaced the search, every pillar
+    /// went out at once and came back as hits were found - a change of the
+    /// picture with every key): they change at most twice a second (the
+    /// look's gap), and a new search's take the old ones' place only once
+    /// it has found something or is done - never all gone between two
+    /// keys.
+    pub(crate) fn step_pillars(&mut self) {
+        let now = self.time();
+        if now - self.pillar_last < LOOK_GAP {
+            return;
+        }
+        let want: Vec<(usize, NodeId)> = match self.search.as_ref() {
+            None => Vec::new(),
+            Some(s) if s.hits.is_empty() && !s.done => return,
+            Some(s) => s.hits.iter().take(PILLARS).copied().collect(),
+        };
+        if want != self.pillar_hits {
+            self.pillar_hits = want;
+            self.pillar_last = now;
+            self.world_version += 1;
+        }
+    }
+
+    /// The pillars of light over the search hits (the first 400 drawn; a
+    /// headset's as [`App::step_pillars`] keeps them).
     fn pillars(&self) -> Vec<Instance> {
-        let Some(s) = self.search.as_ref() else {
-            return Vec::new();
+        let hits: &[(usize, NodeId)] = if self.opts.headset {
+            &self.pillar_hits
+        } else {
+            match self.search.as_ref() {
+                Some(s) => &s.hits,
+                None => return Vec::new(),
+            }
         };
         let mut out = Vec::new();
-        for &(i, n) in s.hits.iter().take(PILLARS) {
+        for &(i, n) in hits.iter().take(PILLARS) {
             let Some(b) = self.node_box(i, n) else {
                 continue;
             };
@@ -5728,11 +5774,20 @@ impl App {
                             .color(t.muted),
                     );
                     if let Some(ext) = unknown {
-                        // (only for a type nobody listed - never for one that runs)
-                        ui.checkbox(
-                            &mut self.trust_type,
-                            format!("Do not ask again for .{ext} files (Settings can undo it)"),
-                        );
+                        // (only for a type nobody listed - never for one that runs;
+                        // in a headset's settling time it takes no press either -
+                        // review 12 confirmation, I-6)
+                        let mut ticked = self.trust_type;
+                        if ui
+                            .checkbox(
+                                &mut ticked,
+                                format!("Do not ask again for .{ext} files (Settings can undo it)"),
+                            )
+                            .changed()
+                            && !settling
+                        {
+                            self.trust_type = ticked;
+                        }
                     }
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {

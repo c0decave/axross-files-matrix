@@ -144,6 +144,7 @@ impl App {
         self.show_waiting_preview();
         self.step_design();
         self.step_search(budget.saturating_sub(t0.elapsed()).max(search));
+        self.step_pillars();
         self.say_unsaved();
     }
 

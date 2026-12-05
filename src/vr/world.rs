@@ -26,6 +26,7 @@ use crate::render::{FrameData, Raise, Renderer};
 use crate::tree::NodeId;
 use eframe::wgpu;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// A trigger held, from its value and whether it was held: pressed above
 /// 0.7, let go below 0.4 - one resting near a threshold sends no press and
@@ -391,20 +392,42 @@ impl Guard {
             Guard::Inline(_) => 0,
         }
     }
+
+    /// Measures the guard has taken, so far (inline: every one handed).
+    fn taken(&self) -> Option<u64> {
+        match self {
+            Guard::Thread(t) => t.veil.lock().ok().map(|v| v.1),
+            Guard::Inline(_) => None,
+        }
+    }
 }
 
 /// The most measures waiting for the guard's thread: one more merges the
 /// oldest into the next (its time added, its motion kept) - a thread that
 /// falls behind never builds up an ever older veil.
 pub const GUARD_QUEUE: usize = 2;
+/// The head's travel (m/s) from which the view counts as moving for the
+/// guard: a step, a lean - not a seated head's sway (Monado's simulated
+/// head: 0.08 m/s at most).
+pub const WALK_SPEED: f32 = 0.2;
+/// How long the program's exit waits for the guard's thread.
+const JOIN_WAIT: Duration = Duration::from_secs(1);
+/// A guard that has taken no measure for this long while they wait is
+/// taken as gone (caught in a loop): as a dead one, the picture veiled
+/// and VR ended (review 12 confirmation, L-2).
+pub const HUNG_AFTER: f32 = 2.0;
 
 /// What the frames hand the guard's thread.
 #[derive(Default)]
 struct Inbox {
     queue: std::collections::VecDeque<(Meta, [EyeCells; 2])>,
     closed: bool,
-    /// Tests: the thread ends as if it had failed.
+    /// Tests: the thread ends as if it had failed; each measure takes this
+    /// much longer (a slow CPU); the thread stops answering (a guard
+    /// caught in a loop).
     poison: bool,
+    slow: Duration,
+    hang: bool,
 }
 
 /// The eyes' guard on a thread of its own: the frames hand it each
@@ -451,6 +474,20 @@ impl GuardThread {
                         }
                     };
                     let Some((meta, cells)) = next else { return };
+                    // (tests: slow, or caught for good - closing the inbox
+                    // does not end it)
+                    let (slow, hang) = inbox2
+                        .0
+                        .lock()
+                        .map_or((Duration::ZERO, false), |b| (b.slow, b.hang));
+                    if hang {
+                        loop {
+                            std::thread::sleep(Duration::from_secs(1));
+                        }
+                    }
+                    if !slow.is_zero() {
+                        std::thread::sleep(slow);
+                    }
                     guard.update([&cells[0], &cells[1]], meta.head, meta.moving, meta.dt);
                     done += 1;
                     if let Ok(mut v) = out.lock() {
@@ -514,6 +551,14 @@ impl GuardThread {
             cv.notify_one();
         }
     }
+
+    /// Tests: the thread slowed by `slow` a measure, or caught for good.
+    fn test_set(&self, slow: Duration, hang: bool) {
+        if let Ok(mut b) = self.inbox.0.lock() {
+            b.slow = slow;
+            b.hang = hang;
+        }
+    }
 }
 
 impl Drop for GuardThread {
@@ -526,8 +571,21 @@ impl Drop for GuardThread {
             }
             cv.notify_one();
         }
+        // (waited for a second at most, then left: a guard caught in a
+        // loop never hangs the program's exit - review 12 confirmation,
+        // L-2)
         if let Some(h) = self.handle.take() {
-            let _ = h.join();
+            let until = std::time::Instant::now() + JOIN_WAIT;
+            while !h.is_finished() && std::time::Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            if h.is_finished() {
+                let _ = h.join();
+            } else {
+                eprintln!(
+                    "axross-files-matrix --vr: the flash guard's thread did not end; left behind"
+                );
+            }
         }
     }
 }
@@ -585,6 +643,10 @@ pub struct Headset {
     aim_at: Option<Vec3>,
     pending_dt: f32,
     pending_moving: bool,
+    /// The eye's place in the world at the last frame, and how long the
+    /// head's travel still counts as the view moving.
+    last_eye: Option<Vec3>,
+    walk_hold: f32,
     /// Frames measured, and the guard's veil reached (frames).
     pub measured: u64,
     pub veiled_frames: u64,
@@ -681,6 +743,8 @@ impl Headset {
             aim_at: None,
             pending_dt: 0.0,
             pending_moving: false,
+            last_eye: None,
+            walk_hold: 0.0,
             measured: 0,
             veiled_frames: 0,
             written: None,
@@ -782,7 +846,7 @@ impl Headset {
         let Some((g, _)) = self.guard.as_ref() else {
             return GuardHealth::Well;
         };
-        if g.dead() {
+        if g.dead() || self.stale_for > HUNG_AFTER {
             if self.health != GuardHealth::Dead {
                 eprintln!(
                     "axross-files-matrix --vr: the flash guard stopped: the picture is veiled and VR ends"
@@ -800,7 +864,11 @@ impl Headset {
         self.merged_seen = merged;
         // (no measure taken for a while though they were handed over: the
         // veil grows old)
-        let taken = self.measured.saturating_sub(g.waiting());
+        // (what the guard itself says it has taken - a hung one takes
+        // nothing however many are merged meanwhile)
+        let taken = g
+            .taken()
+            .unwrap_or_else(|| self.measured.saturating_sub(g.waiting()));
         if g.waiting() > 0 && taken == self.taken_seen {
             self.stale_for += dt;
         } else {
@@ -841,6 +909,15 @@ impl Headset {
     pub fn test_fail_guard(&self) {
         if let Some((Guard::Thread(t), _)) = self.guard.as_ref() {
             t.poison();
+        }
+    }
+
+    /// Tests: the guard's thread slowed by `slow` a measure (zero: as it
+    /// is), or caught in a loop for good (`hang`).
+    #[doc(hidden)]
+    pub fn test_slow_guard(&self, slow: Duration, hang: bool) {
+        if let Some((Guard::Thread(t), _)) = self.guard.as_ref() {
+            t.test_set(slow, hang);
         }
     }
 
@@ -1289,6 +1366,23 @@ impl Headset {
         };
         let vp_joined = joined.projection(near).mul(&world_head.view_matrix());
         let moving = moved.travel || moved.cut;
+        // (the head travelling - a player stepping about, leaning: what the
+        // head's turn does not tell, as a flight - counts as the view
+        // moving for the guard, held a quarter of a second: only what
+        // changes in place at the same moment counts then, as in flight.
+        // Review 12 confirmation, L-1: walking about, near buildings' lit
+        // edges shifting by parallax were taken for changes in place and
+        // veiled. Flashes in flight are held as before: tests/vr_flash.rs)
+        let walked = self
+            .last_eye
+            .map_or(0.0, |p| (world_head.position - p).length());
+        self.last_eye = Some(world_head.position);
+        let walking = !moved.cut && dt > 0.0 && walked / dt > WALK_SPEED;
+        self.walk_hold = if walking {
+            super::guard::MOVING_HOLD
+        } else {
+            (self.walk_hold - dt.max(0.0)).max(0.0)
+        };
         let q = world_head.orientation;
         let raise = Raise {
             eye: world_head.position,
@@ -1467,7 +1561,7 @@ impl Headset {
         }
         // the measure, with the frame it measured
         self.pending_dt += dt;
-        self.pending_moving |= moving;
+        self.pending_moving |= moving || self.walk_hold > 0.0;
         let meta = Meta {
             head: world_head.orientation,
             dt: self.pending_dt,

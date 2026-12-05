@@ -999,6 +999,88 @@ fn the_controllers_do_only_what_is_asked() {
     assert!(!w.panel_button_down(), "let go as the ray left");
 }
 
+/// The player walking about (review 12 confirmation, L-1): the head
+/// swaying 0.3 m each way twice in four seconds (up to 0.94 m/s) through
+/// the script - near buildings' lit edges shifting by parallax, which the
+/// head's turn does not tell. Within the rule; the guard's engagements
+/// said (were 35, 284 frames veiled).
+#[test]
+fn walking_about_is_calm() {
+    whole_program_at(
+        90.0,
+        &still,
+        true,
+        SIZE,
+        wgpu::TextureFormat::Rgba8Unorm,
+        Variant {
+            walk: Some((0.3, 0.5)),
+            ..Variant::default()
+        },
+        &axross_files_matrix::vr::run::SCRIPT,
+    );
+}
+
+/// A search typed key by key, 4.5 keys a second (review 12 confirmation,
+/// L-4: each key replaced the search and every pillar of light went out
+/// at once, coming back as hits were found - unguarded C 4 / 6, 284
+/// engagements): the pillars change at most twice a second, a new
+/// search's only once it has found something. Within the rule.
+#[test]
+fn typing_a_search_is_calm() {
+    whole_program_at(
+        90.0,
+        &still,
+        true,
+        SIZE,
+        wgpu::TextureFormat::Rgba8Unorm,
+        Variant {
+            typing: true,
+            ..Variant::default()
+        },
+        &axross_files_matrix::vr::run::SCRIPT,
+    );
+}
+
+/// The guard's thread slow - each measure taking 0.25 s, longer than a
+/// frame here - for 120 frames of the script (review 12 confirmation,
+/// L-3): behind at once, the whole picture veiled, well again after it
+/// has kept up for a second; the display within the rule throughout.
+#[test]
+fn a_guard_behind_veils_the_whole_picture_until_it_keeps_up() {
+    whole_program_at(
+        90.0,
+        &still,
+        true,
+        SIZE,
+        wgpu::TextureFormat::Rgba8Unorm,
+        Variant {
+            slow_guard: Some((300, 420, std::time::Duration::from_millis(250))),
+            ..Variant::threaded()
+        },
+        &axross_files_matrix::vr::run::SCRIPT,
+    );
+}
+
+/// The guard's thread caught in a loop (review 12 confirmation, L-2):
+/// behind at once (the whole picture veiled), taken as gone after
+/// [`HUNG_AFTER`] - VR asked to end - and the program's exit not held up
+/// by it.
+#[test]
+fn a_hung_guard_ends_vr_and_never_holds_up_the_exit() {
+    whole_program_at(
+        90.0,
+        &still,
+        true,
+        SIZE,
+        wgpu::TextureFormat::Rgba8Unorm,
+        Variant {
+            hang_guard_at: Some(300),
+            ..Variant::threaded()
+        },
+        &axross_files_matrix::vr::run::SCRIPT,
+    );
+}
+
 /// How a whole-program run differs from a headset's usual one.
 #[derive(Clone, Copy, Debug, Default)]
 struct Variant {
@@ -1011,6 +1093,17 @@ struct Variant {
     /// Tracking flickering: some frames' position, or all of the pose, not
     /// valid ([`TrackingHold`]).
     gaps: bool,
+    /// The player walking about: the head swaying sideways this far (m)
+    /// this often (Hz).
+    walk: Option<(f32, f32)>,
+    /// The guard's thread slowed (each measure taking this long) over
+    /// these frames of the script.
+    slow_guard: Option<(usize, usize, std::time::Duration)>,
+    /// The guard's thread caught in a loop from this frame of the script.
+    hang_guard_at: Option<usize>,
+    /// A search typed key by key: from frame 300 of the script, every 20
+    /// frames (4.5 keys a second), 14 keys - each one a new search.
+    typing: bool,
 }
 
 impl Variant {
@@ -1131,6 +1224,9 @@ fn whole_program_at(
             head_turn(t)
         };
         let bob = if still_head { 0.0 } else { 1.0 };
+        let walk = variant.walk.map_or(0.0, |(amp, hz)| {
+            amp * (t * hz * std::f32::consts::TAU).sin()
+        });
         // (the head's height over the floor: 1.6 m; a runtime may put it
         // elsewhere - AFM_VR_HEAD_Y - and Monado's simulated headset bobs
         // it by 5 cm every 4 s and sways it 10 cm every 8 s)
@@ -1138,7 +1234,7 @@ fn whole_program_at(
         let head = Pose {
             orientation: turn.mul(pitch),
             position: vec3(
-                ((t / 4.0 * pi).sin() * 0.1 - 0.05) * bob,
+                ((t / 4.0 * pi).sin() * 0.1 - 0.05) * bob + walk,
                 head_y + (t / 2.0 * pi).sin() * 0.05 * bob,
                 0.0,
             ),
@@ -1281,6 +1377,7 @@ fn whole_program_at(
     let mut cuts = 0;
     let mut last_act = None;
     let mut engaged_said = 0;
+    let mut healths: Vec<GuardHealth> = Vec::new();
     let tail: u64 = std::env::var("AFM_VR_TAIL")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -1302,6 +1399,23 @@ fn whole_program_at(
         if variant.fail_guard_at == Some(i) {
             w.test_fail_guard();
         }
+        if let Some((a, b, slow)) = variant.slow_guard {
+            if i == a {
+                w.test_slow_guard(slow, false);
+            }
+            if i == b {
+                w.test_slow_guard(std::time::Duration::ZERO, false);
+            }
+        }
+        if variant.typing && i >= 300 && (i - 300) % 20 == 0 && (i - 300) / 20 < 14 {
+            let q = if (i - 300) / 20 % 2 == 0 { "a" } else { "b" };
+            w.desk.query = q.into();
+            w.app.run_search(q);
+        }
+        if variant.hang_guard_at == Some(i) {
+            w.test_slow_guard(std::time::Duration::ZERO, true);
+        }
+        healths.push(w.health);
         let before = w.engaged();
         let drawn_before = w.panel.drawn;
         let d = frame(&mut w, from + i, Some(&mut meters));
@@ -1390,6 +1504,43 @@ fn whole_program_at(
     if sync {
         assert!(w.measured as usize >= n + total - 2);
     }
+    if let Some((a, b, _)) = variant.slow_guard {
+        // behind soon after it slowed, veiled whole, well again a second or
+        // so after it kept up
+        let first = healths.iter().position(|h| *h == GuardHealth::Behind);
+        eprintln!("guard slowed at {a}, as before at {b}: first behind at {first:?}");
+        assert!(first.is_some_and(|f| f >= a && f < a + 30), "{first:?}");
+        assert!(w.veiled_whole > 0);
+        assert!(healths[a..].iter().all(|h| *h != GuardHealth::Dead));
+        assert_eq!(w.health, GuardHealth::Well, "well again");
+        let last = healths.iter().rposition(|h| *h == GuardHealth::Behind);
+        assert!(last.is_some_and(|l| l >= b && l < b + 200), "{last:?}");
+    }
+    if let Some(at) = variant.hang_guard_at {
+        // behind at once, gone (taken as dead) after HUNG_AFTER, VR asked
+        // to end; the program's exit never waits on it
+        let behind = healths.iter().position(|h| *h == GuardHealth::Behind);
+        let dead = healths.iter().position(|h| *h == GuardHealth::Dead);
+        eprintln!("guard hung at {at}: behind at {behind:?}, dead at {dead:?}");
+        assert!(behind.is_some_and(|f| f >= at && f < at + 30), "{behind:?}");
+        let after = (axross_files_matrix::vr::world::HUNG_AFTER * fps) as usize;
+        assert!(
+            dead.is_some_and(|d| d > at + after - 30 && d < at + after + 60),
+            "{dead:?}"
+        );
+        assert!(w.desk.leave, "VR asked to end");
+        let t = std::time::Instant::now();
+        drop(w);
+        assert!(
+            t.elapsed() < std::time::Duration::from_millis(2500),
+            "the exit waited {:?}",
+            t.elapsed()
+        );
+        if hold_display {
+            assert!(c[0] <= 6 && c[1] <= 6, "{c:?}");
+        }
+        return;
+    }
     if let Some(at) = variant.fail_guard_at {
         assert_eq!(w.health, GuardHealth::Dead, "the guard's end noticed");
         assert!(w.desk.leave, "VR asked to end");
@@ -1418,7 +1569,9 @@ fn whole_program_at(
         assert_eq!(w.app.teleport_filter, "a", "the Teleport menu's filter");
         assert!(w.app.settings.bloom, "bloom off and on again");
     }
-    assert_eq!(w.engaged(), 0, "never veiled");
+    if variant.walk.is_none() && !variant.typing {
+        assert_eq!(w.engaged(), 0, "never veiled");
+    }
     if hold_display {
         assert!(c[0] <= 6 && c[1] <= 6, "{c:?}");
     }

@@ -79,6 +79,29 @@ const SEEN: f32 = 0.5;
 /// scaled so its first is 95 %, its soft edges with them.
 const VEIL_SCALE: f32 = 0.95 / 0.85;
 const VEIL_MOST: f32 = 0.95;
+/// How far (cells, degrees) the veil laid reaches round what the guards
+/// veil while the view moves: half a field.
+const SPREAD: usize = 5;
+
+/// `v` on a grid `w` x `h`, each cell the most within `r` cells each way.
+fn spread(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+    let mut across = vec![0.0f32; v.len()];
+    for y in 0..h {
+        for x in 0..w {
+            let (a, b) = (x.saturating_sub(r), (x + r).min(w - 1));
+            across[y * w + x] = v[y * w + a..=y * w + b].iter().copied().fold(0.0, f32::max);
+        }
+    }
+    let mut out = vec![0.0f32; v.len()];
+    for y in 0..h {
+        let (a, b) = (y.saturating_sub(r), (y + r).min(h - 1));
+        for x in 0..w {
+            out[y * w + x] = (a..=b).map(|yy| across[yy * w + x]).fold(0.0, f32::max);
+        }
+    }
+    out
+}
+
 /// How fast a veil carried with the world goes (a second's share: as the
 /// guard's own veil goes, over about two seconds).
 const VEIL_FADE: f32 = 0.5;
@@ -91,6 +114,9 @@ pub struct StereoGuard {
     /// Per cell of the head's grid: the veil (0..0.95), the larger of the
     /// two eyes'.
     pub veil: Vec<f32>,
+    /// The veil before it is spread while the view moves: what is carried
+    /// with the world to the next frame.
+    base: Vec<f32>,
     /// The head's turn (in the world) at the frame last measured.
     measured: Option<Quat>,
     /// How many times a field reached the veil in either eye.
@@ -199,9 +225,11 @@ impl StereoGuard {
             eyes: [0, 1].map(|_| {
                 let mut g = FlashGuard::per_frame(grid);
                 g.keeps_history = true;
+
                 g
             }),
             veil: vec![0.0; head.n()],
+            base: vec![0.0; head.n()],
             measured: None,
             engaged: 0,
             cell_dirs: std::sync::Arc::new(head.cell_dirs()),
@@ -328,17 +356,28 @@ impl StereoGuard {
                 .known_motion_of(&self.cell_dirs, then, head)
                 .iter()
                 .map(|p| {
-                    p.and_then(|p| self.head.sample(&self.veil, p))
+                    p.and_then(|p| self.head.sample(&self.base, p))
                         .map_or(0.0, |v| (v - fade).max(0.0))
                 })
                 .collect()
         });
         for i in 0..n {
             let v = self.eyes[0].veil[i].max(self.eyes[1].veil[i]);
-            self.veil[i] = (v * VEIL_SCALE).min(VEIL_MOST);
+            self.base[i] = (v * VEIL_SCALE).min(VEIL_MOST);
             if let Some(c) = &carried {
-                self.veil[i] = self.veil[i].max(c[i]);
+                self.base[i] = self.base[i].max(c[i]);
             }
+        }
+        // (while the head turns, the veil laid reaches half a field
+        // further round what the guards veil: a flash the size of a field,
+        // its edges swept across the fields' grid by the head, engaged the
+        // fields it filled and flickered at its edges - review 12
+        // confirmation, L-5. Only more veil; the veil carried on is the
+        // guards' own, never grown frame by frame)
+        if turning && self.base.iter().any(|v| *v > 0.0) {
+            self.veil = spread(&self.base, self.head.w, self.head.h, SPREAD);
+        } else {
+            self.veil.copy_from_slice(&self.base);
         }
         self.measured = Some(head);
         self.past.push_back((head, 0.0));

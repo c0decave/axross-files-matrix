@@ -7,6 +7,19 @@ use ring::signature::{Ed25519KeyPair, KeyPair};
 use std::io::Cursor;
 use std::sync::{Arc, Mutex};
 
+/// The Linux program's file in the release (a build with VR fetches the
+/// build with VR), and its name's end.
+const BIN: &str = if cfg!(feature = "vr") {
+    "axross-files-matrix-99.0.0-linux-x86_64-vr"
+} else {
+    "axross-files-matrix-99.0.0-linux-x86_64"
+};
+const SUFFIX: &str = if cfg!(feature = "vr") {
+    "linux-x86_64-vr"
+} else {
+    "linux-x86_64"
+};
+
 const TAG: &str = "v99.0.0";
 const PROGRAM: &[u8] = b"the new axross-files-matrix\x7fELF...";
 
@@ -103,7 +116,7 @@ fn blob(name: &str) -> String {
 /// A release of 99.0.0 for the Linux binary, signed with *key*; its files
 /// redirect to release-assets as github.com's do.
 fn release(github: &FakeGitHub, key: &Ed25519KeyPair) -> Release {
-    let name = "axross-files-matrix-99.0.0-linux-x86_64";
+    let name = BIN;
     let sums = format!(
         "{}  {name}\n{}  axross-files-matrix-99.0.0-x86_64.AppImage\n",
         sha(PROGRAM),
@@ -198,10 +211,7 @@ fn happy_a_signed_release_replaces_the_program_and_keeps_the_old_one_until_the_n
     );
     // the signature is fetched and checked before the program
     let asked = github.asked();
-    let first_program = asked
-        .iter()
-        .position(|u| u.ends_with("linux-x86_64"))
-        .unwrap();
+    let first_program = asked.iter().position(|u| u.ends_with(SUFFIX)).unwrap();
     assert!(asked.iter().position(|u| u.ends_with(SIG_NAME)).unwrap() < first_program);
     let done = install(&got, |_, _| Ok(())).unwrap();
     assert_eq!(fs::read(&done.path).unwrap(), PROGRAM);
@@ -257,7 +267,7 @@ fn sad_a_bad_signature_is_refused_before_the_program_is_fetched() {
         err.contains("not signed with axross-files-matrix's release key"),
         "{err}"
     );
-    assert!(!github.asked().iter().any(|u| u.ends_with("linux-x86_64")));
+    assert!(!github.asked().iter().any(|u| u.ends_with(SUFFIX)));
     assert_eq!(leftovers(&dir), ["axross-files-matrix"]);
 }
 
@@ -384,7 +394,7 @@ fn sad_an_oversized_download_is_cut_off_and_removed() {
     let mut longer = PROGRAM.to_vec();
     longer.extend_from_slice(&[0u8; 100_000]);
     github.set(
-        &blob("axross-files-matrix-99.0.0-linux-x86_64"),
+        &blob(BIN),
         Canned {
             status: 200,
             location: None,
@@ -405,7 +415,7 @@ fn sad_an_oversized_download_is_cut_off_and_removed() {
     // a release that states a size over the cap is not fetched at all
     let mut huge = release.clone();
     huge.assets.iter_mut().for_each(|a| {
-        if a.name.ends_with("linux-x86_64") {
+        if a.name.ends_with(SUFFIX) {
             a.size = MAX_ASSET_BYTES + 1;
         }
     });
@@ -439,7 +449,7 @@ fn sad_a_file_whose_sha256_is_not_the_signed_one() {
     let release = release(&github, &key);
     let mut evil = PROGRAM.to_vec();
     evil[0] ^= 1;
-    github.set(&blob("axross-files-matrix-99.0.0-linux-x86_64"), ok(&evil));
+    github.set(&blob(BIN), ok(&evil));
     let err = run(
         &release,
         &linux(&dir),
@@ -456,10 +466,7 @@ fn sad_a_file_whose_sha256_is_not_the_signed_one() {
         .assets
         .iter_mut()
         .for_each(|a| a.digest = Some([7; 32]));
-    github.set(
-        &blob("axross-files-matrix-99.0.0-linux-x86_64"),
-        ok(PROGRAM),
-    );
+    github.set(&blob(BIN), ok(PROGRAM));
     let err = run(
         &other,
         &linux(&dir),
@@ -552,10 +559,7 @@ fn edge_a_folder_that_cannot_be_written_keeps_the_program_and_says_where_the_fil
     )
     .unwrap();
     assert!(!got.in_place);
-    assert_eq!(
-        got.path,
-        dir.join("cache/axross-files-matrix-99.0.0-linux-x86_64")
-    );
+    assert_eq!(got.path, dir.join("cache").join(BIN));
     assert_eq!(fs::read(&got.path).unwrap(), PROGRAM);
     assert!(install_err(&got).contains(&got.path.display().to_string()));
 }
@@ -575,10 +579,13 @@ fn edge_how_the_program_runs_picks_the_file() {
         None,
         None,
     );
-    assert_eq!(
-        name(&bin).as_deref(),
-        Some("axross-files-matrix-1.2.3-linux-x86_64")
-    );
+    // (a build with VR fetches the release's build with VR)
+    let want = if cfg!(feature = "vr") {
+        "axross-files-matrix-1.2.3-linux-x86_64-vr"
+    } else {
+        "axross-files-matrix-1.2.3-linux-x86_64"
+    };
+    assert_eq!(name(&bin).as_deref(), Some(want));
     let image = detect(
         "linux",
         "x86_64",

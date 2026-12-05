@@ -13,6 +13,7 @@
 //! | how it runs                    | the release's file                           |
 //! |--------------------------------|----------------------------------------------|
 //! | the Linux binary (x86-64)      | `axross-files-matrix-X.Y.Z-linux-x86_64`              |
+//! | the Linux binary with VR       | `axross-files-matrix-X.Y.Z-linux-x86_64-vr` (built with the `vr` feature: VR kept) |
 //! | the AppImage                   | `axross-files-matrix-X.Y.Z-x86_64.AppImage` (replaces the AppImage file itself) |
 //! | macOS (the .app or the binary) | `axross-files-matrix-X.Y.Z-macos-universal` (the program inside the .app) |
 //! | Windows x64                    | `axross-files-matrix-X.Y.Z-windows-x64.exe`           |
@@ -452,7 +453,12 @@ pub fn asset_name(install: &Install, version: Version) -> Option<String> {
         (Kind::Binary | Kind::MacApp, "macos") => {
             Some(format!("axross-files-matrix-{version}-macos-universal"))
         }
-        (Kind::Binary, "linux") => Some(format!("axross-files-matrix-{version}-linux-x86_64")),
+        // (the build with VR fetches the build with VR - never the
+        // window's, which would take VR away)
+        (Kind::Binary, "linux") => Some(format!(
+            "axross-files-matrix-{version}-linux-x86_64{}",
+            if cfg!(feature = "vr") { "-vr" } else { "" }
+        )),
         (Kind::Binary, "windows") => Some(format!("axross-files-matrix-{version}-windows-x64.exe")),
         _ => None,
     }
