@@ -232,7 +232,8 @@ jobs:
   # VR (the `vr` feature, off by default - src/vr/): no crate that sends
   # data off the machine in the lock; built and linted with the feature;
   # its tests (the math, the guard on the head's angular grid held to the
-  # meter at 72, 90 and 120 Hz in both eyes); then a session on Monado's
+  # meter at 72 to 144 Hz in both eyes, on the guard's own thread too);
+  # then a session on Monado's
   # simulated headset with its null compositor on Mesa's software Vulkan -
   # no GPU, no headset: the runtime makes the Vulkan instance and device
   # for wgpu (XR_KHR_vulkan_enable2: v1 needs extensions lavapipe lacks),
@@ -254,7 +255,7 @@ jobs:
       - name: Linux libraries (Mesa's software Vulkan, the Khronos loader, Monado)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 libopenxr-loader1 libopenxr1-monado monado-service openxr-layer-corevalidation
       - run: cargo clippy --locked --all-targets --features vr -- -D warnings
-      - name: Tests (the VR math and guard; both eyes drawn by the renderer on lavapipe; held to the meter at 72, 90 and 120 Hz)
+      - name: Tests (the VR math and guard; both eyes drawn by the renderer on lavapipe; held to the meter at 72 to 144 Hz)
         shell: bash
         env:
           AFM_REQUIRE_GPU: "1"
@@ -289,11 +290,14 @@ jobs:
           for _ in $(seq 120); do [ -S "$XDG_RUNTIME_DIR/monado_comp_ipc" ] && break; sleep 0.5; done
           [ -S "$XDG_RUNTIME_DIR/monado_comp_ipc" ] || { cat monado-service.log; exit 1; }
           # (the API's validation layer: misuse of OpenXR fails the run)
-          # The whole program, scripted as a player would use it: the
-          # biggest island seen whole, a teleport, the inspector, a search,
-          # another teleport - every frame drawn and measured, the guard
-          # never veiling, no panic, every step taken; its settings and
-          # cache in folders of its own.
+          # The whole program, scripted as a player would use it (--help:
+          # the biggest island, a teleport, the inspector, a search and its
+          # next hit, the heights, the colours, the legend, a spot, Home,
+          # the map, the world from above, an island framed, the Teleport
+          # menu, the Settings) - every frame drawn and measured on the
+          # guard's own thread, the guard's engagements counted and
+          # bounded, no panic, every step taken; its settings and cache in
+          # folders of its own.
           rc=0
           XDG_CONFIG_HOME="$RUNNER_TEMP/vr-config" XDG_CACHE_HOME="$RUNNER_TEMP/vr-cache" \
             XR_ENABLE_API_LAYERS=XR_APILAYER_LUNARG_core_validation \
@@ -311,10 +315,17 @@ jobs:
           # engagements are said here as warnings, with the veiled cell's
           # light. Whether the program flashes is held where an independent
           # meter can read the pictures: tests/vr_gpu.rs, at 72 to 120 Hz
-          # and realistic densities - never veiled, within the rule.)
-          grep -E '^vr frames drawn 1000 of 1000, measured [1-9][0-9]*, guard engaged [0-9]+, veiled frames [0-9]+, islands [1-9][0-9]*, cuts ([2-9]|[1-9][0-9]+), script steps [0-9]+ of [0-9]+, inspected true$' vr-script.log
-          engaged=$(sed -n 's/.*guard engaged \([0-9]*\), veiled frames \([0-9]*\).*/\1 engagements, \2 veiled frames/p' vr-script.log)
-          echo "::warning title=guard on a pixel a degree::$engaged (see the guard lines; FLASH_SAFETY.md, In VR)"
+          # and realistic densities - never veiled, within the rule. The
+          # warnings are bounded: more than 20 engagements or 200 veiled
+          # frames is no pixel-a-degree noise (13 engagements, 137 veiled
+          # frames at 98581aa) and fails - review 12, H-4. A guard gone
+          # ends the session with an error, above.)
+          grep -E '^vr frames drawn 1000 of 1000, measured [1-9][0-9]*, guard engaged [0-9]+, veiled frames [0-9]+, islands [1-9][0-9]*, cuts ([2-9]|[1-9][0-9]+), script steps [0-9]+ of [0-9]+, inspected true, unmeasured [0-9]+, merged [0-9]+, guard (Well|Behind), veiled whole [0-9]+$' vr-script.log
+          read -r engaged veiled < <(sed -n 's/.*guard engaged \([0-9]*\), veiled frames \([0-9]*\),.*/\1 \2/p' vr-script.log)
+          read -r unmeasured merged whole < <(sed -n 's/.*unmeasured \([0-9]*\), merged \([0-9]*\), guard [A-Za-z]*, veiled whole \([0-9]*\)$/\1 \2 \3/p' vr-script.log)
+          echo "::warning title=guard on a pixel a degree::$engaged engagements, $veiled veiled frames (bound: 20 and 200); unmeasured $unmeasured, merged $merged, veiled whole $whole (see the guard lines; FLASH_SAFETY.md, In VR)"
+          [ "$engaged" -le 20 ] || { echo "::error title=guard::$engaged engagements, more than 20"; exit 1; }
+          [ "$veiled" -le 200 ] || { echo "::error title=guard::$veiled veiled frames, more than 200"; exit 1; }
           # (every step of the script taken: the two counts the same)
           read -r taken all < <(sed -n 's/.*script steps \([0-9]*\) of \([0-9]*\).*/\1 \2/p' vr-script.log)
           [ "$taken" = "$all" ] || { echo "::error::script steps $taken of $all"; exit 1; }
