@@ -1,8 +1,19 @@
 # files-matrix in VR unter Linux – Kurzanleitung
 
-> **Stand:** Vorschau (Branch `vr-p0`), noch kein Release. Bisher nur auf
-> einem simulierten Headset (Monado) getestet – Rückmeldungen vom echten
-> Headset sind sehr willkommen.
+> **Stand:** Vorschau (Branch `vr-p0`), noch kein Release. **Noch nie auf
+> einem echten Headset gelaufen:** bisher nur in Tests – ohne Headset und
+> auf einem simulierten Headset (Monado) in der CI, beide mit
+> Software-Rendering. Gebaut und getestet nur unter Linux (Windows
+> ungetestet). Rückmeldungen vom echten Headset sind sehr willkommen.
+
+> **Bevor du das Headset aufsetzt:** Wenn du oder jemand, der zusieht,
+> Epilepsie hat oder dir unwohl wird: **Headset sofort absetzen.** Der
+> Flash-Schutz (Abschnitt 6) ist kein Versprechen für jedes Auge und jedes
+> Headset. VR kann Übelkeit auslösen (Motion Sickness): fang im Sitzen an,
+> mit Teleport und Drehen in Schritten (Standard), und hör beim ersten
+> Unwohlsein auf. Räum die Spielfläche frei – nichts zum Stolpern oder
+> Anstoßen – und richte die Begrenzung (Guardian/Chaperone) der Runtime
+> ein.
 
 files-matrix zeigt deine Dateien als Stadt – mit `--vr` im VR-Headset.
 Es nutzt nur den offenen Standard **OpenXR** (kein Meta-/Vendor-SDK) und
@@ -21,8 +32,8 @@ bleiben auf deinem Rechner.
 Pakete (die Namen können je nach Version leicht abweichen):
 
 ```sh
-# Debian / Ubuntu
-sudo apt install build-essential libopenxr-loader1 mesa-vulkan-drivers vulkan-tools
+# Debian / Ubuntu (libopenxr1-monado: Monados Runtime, siehe Schritt 3 B)
+sudo apt install build-essential libopenxr-loader1 libopenxr1-monado mesa-vulkan-drivers vulkan-tools
 
 # Fedora
 sudo dnf install gcc openxr-libs vulkan-loader mesa-vulkan-drivers vulkan-tools
@@ -69,8 +80,8 @@ Das ist der datensparsamste Weg zur Quest.
 ### B) Kabel-Headsets (Valve Index, HTC Vive, WMR, …) – **Monado**
 
 Monado ist eine freie OpenXR-Runtime und sendet nichts ins Netz.
-Installiere sie über deine Distribution (Paket `monado` bzw. `monado-service`)
-und starte sie:
+Installiere sie über deine Distribution (Debian/Ubuntu: `libopenxr1-monado`
+und `monado-service`; anderswo meist `monado`) und starte sie:
 
 ```sh
 monado-service
@@ -121,7 +132,8 @@ eigene Dateinamen im Headset (oder in einem Stream) auftauchen.
 | Zeigen / auswählen | **Trigger** |
 | Teleportieren | **rechten Stick nach vorn** drücken, zielen, loslassen |
 | Drehen (45°-Schritte) | rechten Stick **links/rechts** |
-| Menü-Panel ein/aus | **Menütaste am linken Controller** |
+| Menü-Panel ein/aus | **Menütaste am linken Controller** (Index: linkes **B**) |
+| Dorthin teleportieren, wohin die rechte Hand zeigt | **A** rechts (Index, Touch, Pico, HP); Klick aufs rechte **Trackpad** (WMR); rechte **Menütaste** (Vive-Controller – dort ist das Trackpad der Stick – und Khronos' einfacher Controller ohne Stick: Drehen dann über das Panel) |
 
 Im Panel findest du alles, was das Fenster auch hat. Alle Tabs bedienst
 du mit dem Trigger, auf jedem unterstützten Controller:
@@ -150,18 +162,33 @@ im Fenster.
 - **Standard:** Teleport und Drehen in Schritten. Das ist angenehm für den Magen.
   Weicher Flug lässt sich im Panel einschalten, am besten mit Vignette.
 - **Lichtempfindlichkeit:** Ein **Flash-Schutz** misst beide Augen und
-  dämpft schnelle Hell/Dunkel-Wechsel. Wenn du auf Flackern
-  empfindlich reagierst, nutze VR trotzdem nur mit Vorsicht.
+  dämpft schnelle Hell/Dunkel-Wechsel. Kann er ein Bild nicht messen
+  (überlastet oder ausgefallen), verschleiert er das ganze Bild, sagt es
+  und beendet VR. Gemessen ist er nur in Tests mit Software-Rendering,
+  nicht auf einem echten Headset. **Wenn du oder jemand, der zusieht,
+  Epilepsie hat oder dir unwohl wird: Headset absetzen.**
+- **Übelkeit (Motion Sickness):** im Sitzen anfangen, Teleport und
+  Drehen in Schritten lassen, Pausen machen, beim ersten Unwohlsein
+  aufhören. Weicher Flug erst später, und dann mit Vignette.
+- **Spielfläche:** frei räumen, die Begrenzung der Runtime einrichten,
+  Kabel aus dem Weg.
+- **Sitzen** (`--seated` oder Comfort-Tab) hebt den Blick um 0,45 m – wie
+  im Stehen –, auch nach jedem Teleport. Kennt die Runtime keinen Boden,
+  steht der Kopf schon auf 1,6 m, und Sitzen hebt nichts.
 - **Anonyme Namen** (Comfort-Tab) ersetzen alle angezeigten Namen. Das ist praktisch
   fürs Streamen oder Aufnehmen.
 - **Vivid Motion gibt es in VR nicht:** im Headset gemessen blitzt es über
   die Grenze hinaus. Die Einstellung des Fensters bleibt beim Fenster.
 - **Boost beim weichen Flug nur mit Vignette:** ohne Vignette bleibt der Flug
   bei 12 m/s.
-- **Höhen wechseln in VR sofort** (im Fenster wachsen die Gebäude über eine
-  Sekunde – direkt neben dir würde das flackern).
+- **Höhen wechseln in VR sofort** – über die Legende wie über den
+  Einstellungen-Tab (im Fenster wachsen die Gebäude über eine Sekunde –
+  direkt neben dir würde das flackern).
 - **Datenschutz:** files-matrix selbst sendet nichts. Die Runtime bekommt nur
-  die Bilder.
+  die Bilder. „Nichts ins Netz“ heißt: kein Socket dieses Programms. Ein
+  Laufwerk, das selbst im Netz liegt (NFS, SMB, sshfs), ist eine Insel wie
+  jede andere; es zu lesen ist Netzverkehr dieses Dateisystems. Unter
+  „Quellen“ lässt es sich entfernen.
 - **axross' entfernte Systeme (Opt-in):** Im Comfort-Tab „axross's remote
   systems“ (oder `--vr --axross`) redet VR mit axross' lokalem MCP-Server,
   der deine entfernten Systeme übers Netz erreicht – wie im Fenster.

@@ -486,6 +486,13 @@ second) runs on another grid, `src/vr/guard.rs`:
 - **One veil, the same in both eyes.** The veil is the larger of the two
   guards' and is laid on each eye at the same angles of the head - a
   veil on one eye only would set the eyes against each other.
+- **The veil goes with the world.** The guards keep their veil on the
+  head's cells; the veil made before is also carried with the world as
+  the head turns (read where that part of the world lay a frame before,
+  between its cells, going over two seconds as a veil goes) and the larger of the two laid. With the head looking about, a
+  veil fixed to the head swung off a patch 16 degrees wide flashing in the
+  world and showed its edges: C 6 - 7 in the world with the veil on, now
+  C 3 - 5. Only more veil, never less.
 - **The head's turn is told exactly.** The guard knows from the head's
   pose (and the turn of the place the player stands in) where each cell's
   picture was in the frame before, and tells a change against that, not
@@ -495,10 +502,46 @@ second) runs on another grid, `src/vr/guard.rs`:
   frame measured a frame or two before, is turned with the head to where
   that part of the world is now.
 - **Every frame, at the headset's rate.** There is no 60 Hz display to
-  stand in for: the guard takes every frame at 72, 90 or 120 Hz, and its
+  stand in for: the guard takes every frame at 72 to 144 Hz, and its
   40 ms of "at the same time" are counted at that rate. The window's
   60 Hz blend is off (blended against the head's motion it would smear the
   world), and so is the motion's blend with the slow average.
+- **A swing is told against the frame of its extreme.** A transition is
+  a cell swinging back by 0.1 from its last extreme; whether it happened
+  in place - not the head's turn sweeping the world across the cell - was
+  told against the last frame alone, and a flash that rises over several
+  frames changes a cell too little from one frame to the next for that:
+  with the head moving, a 4 Hz sine, a 4 Hz triangle or a 5 Hz square
+  with edges 9 frames long (C 8 - 10) was never veiled at 80 - 144 Hz
+  (review 12, H-1; against a frame a fixed 40 ms back, a swing that turned
+  at about half that time still slipped through at some rates). The guard
+  now keeps its last 40 frames (a quarter of a second at 144 Hz) and the
+  head's turn in each, and tells a swing against the frame of the extreme
+  it swung from, read where the cell's picture was then (a slower swing:
+  against the oldest frame kept), less the slack of reading between
+  cells - and against the frame 40 ms back, as before against the last.
+  It is only stricter: what counted before counts.
+- **It fails closed.** The guard runs on a thread of its own behind a
+  queue of two measures (a third is merged into the second: its time
+  added, its motion kept). Falling behind - a measure merged, the GPU's
+  ring of measures full, no veil made for a tenth of a second while
+  measures wait - veils the whole picture (held to its slow average,
+  95 %) until the guard has kept up for a second, and says so; the
+  guard's thread gone (a panic) veils the whole picture, says so and ends
+  VR. Frames not measured and measures merged are counted and said at the
+  end of a session (review 12, H-4: it failed open - the picture
+  unveiled for the rest of a session, silently). Its cost a frame at a
+  headset's field of view (108 x 100 cells, both eyes, a fifth of them
+  swinging every frame): 4.7 ms in the tests' build on a busy 4-CPU host,
+  from 8 - 10.6 ms - each field's counts are now read from sums over the
+  grid made once a frame, not counted over its hundred cells
+  (`the_guard_s_cost_a_frame_at_a_headset_s_field_of_view`).
+- **A tracking gap holds the last pose.** A frame whose head position (or
+  whole pose) the runtime marks not valid was ended with no picture: the
+  whole view blank at once, outside every clock and unmeasured (review 12,
+  H-3). Now the last valid position is held with the head turned as it
+  is, or the whole last pose; such a frame is drawn and measured as every
+  other.
 - **Nothing is drawn after it.** The panels (inspector, search, viewer,
   comfort) are egui drawn into a texture and shown on a quad in the world,
   in each eye's picture before the guard measures it; the pointer's ray,
@@ -562,7 +605,24 @@ Each test picture reads past the rule without the guard:
 | the head shaken (up to about 250 degrees a second) over still bars | C 24 - 26 | never veiled | C 0 |
 
 The same at each of 72, 90 and 120 Hz. The eyes' veils differ by at most
-0.05 at the same angles. The last row is the limit of the display's
+0.05 at the same angles.
+
+Flashes that rise over several frames (review 12, H-1), at each of 72,
+80, 90, 120 and 144 Hz - the world's reading held, the guard engaged in
+every run:
+
+| Scene (0.03 <-> 0.7, linear) | head | unguarded (world) | guarded (world) | before |
+|---|---|---|---|---|
+| a 4 Hz sine, the whole view | looking about; 6 and 30 degrees a second; in flight | C 8 - 9 | C 3 | C 8, never veiled from 80 Hz |
+| a 4 Hz triangle, the whole view | the same, and in flight looking about | C 8 | C 3 | C 8, never veiled |
+| a 5 Hz square, edges 9 frames long | looking about; 6 and 30 degrees a second; in flight | C 10 - 11 | C 3 | C 7 at 72 Hz, C 10 never veiled from 90 Hz |
+| sine, triangle, ramped square in a patch 16 degrees wide ahead | looking about | C 8 - 10 | C 3 - 5 | (a 5 Hz sine) C 5 at 72 - 90 Hz, C 10 never veiled at 120 Hz |
+| sine and triangle, every other measure dropped (the ring full) | looking about | C 8 | C 3 | - |
+
+(`tests/vr_flash.rs`: `a_slow_rising_*`, `slow_rising_flashes_*`,
+`a_square_with_ramped_edges_*`. The patch's display reads C 11 - 13 with
+the head looking about - its own sweep of the patch's edges across the
+display, as the head shaken over still bars reads.) The last row is the limit of the display's
 reading: high-contrast bars swept past by a fast turn of the head read far
 over the rule on the display, in any VR program; nothing changes in the
 world, the guard does not veil it, and an eye held on the world sees it
@@ -622,7 +682,9 @@ a search and its next hit, the heights changed, the colours changed, the
 legend, a spot saved, Home, the spot gone to, the map pointed at, the
 world from above, an island framed, the Teleport menu, bloom off and on in
 the Settings - eight cuts. **C 2 in each eye on the display, never
-veiled.** `the_window_s_tools_in_vr` adds a folder in the Sources, shows
+veiled, in the script** (mashed - the heights changed at once right after
+the world from above, again and again - the guard veils, on the safe
+side, while the meter reads C 4: within). `the_window_s_tools_in_vr` adds a folder in the Sources, shows
 a file in the PC's file manager (logged, not started), confirms vivid
 motion and opens the Teleport, Sources and Settings tabs with the
 window's windows in the panel: C 2, never veiled. CI runs the 17 steps
@@ -633,9 +695,15 @@ there the guard engages 13 to 16 times in a run, each time on a search
 hit's pillar of light (the veiled cell's light 0.6 - 0.85, changing by
 0.1 - 0.17 as the head drifts a tenth of a degree a frame): with a cell a
 pixel, it cannot line the pillar's sharp edge up with the head's motion
-and veils on the safe side. CI says these engagements as warnings; it
-does not hold them, as nothing on that runtime can read the pictures
-independently. The flash rule is held where the meter reads them - the
+and veils on the safe side. CI says these engagements as warnings - no
+meter on that runtime can read the pictures independently - and bounds
+them: more than 20 engagements or 200 veiled frames in a run fails it (13
+and 137 at the time of review 12), as does the guard's thread gone. The
+session runs the guard on its own thread, as a headset does; the headless
+script is held that way too
+(`the_whole_program_in_vr_on_the_guard_s_thread_is_calm`), and with the
+thread killed mid-script (`a_guard_gone_veils_the_whole_picture_and_ends_vr`)
+and with tracking flickering (`tracking_gaps_hold_the_last_pose_and_stay_calm`). The flash rule is held where the meter reads them - the
 headless runs above, at 72 to 120 Hz and 1.8 pixels a degree or more,
 and at Monado's own size, field and 20 Hz (never veiled there, C 2).
 
@@ -649,7 +717,11 @@ cause (the guard unchanged):
   the lower view - C 13 on the display *with* the guard's veil, 1688
   times engaged. In a headset the new heights now come at once, one change
   of the picture like a teleport's cut, on the look's clock (two a second
-  at most): C 2, never veiled.
+  at most): C 2, never veiled. The Settings tab's heights and "each
+  island its own scale" (and "sizes as allocated") still grew them over
+  1.2 s, off the look's clock - C 12 - 14 (review 12, H-2); they now go
+  the same way, held by the script with the heights changed through the
+  Settings tab (`the_whole_program_in_vr_with_the_settings_tab_is_calm`).
 - **The panel is filtered over its footprint.** A scroll bar that came and
   went changed the panel's layout every other frame (text flickering at
   half the frame rate), and the panel's texture shown smaller than itself
@@ -674,11 +746,13 @@ cause (the guard unchanged):
 - **The rain's glyphs give way to their mean light when tiny.** On
   Monado's simulated headset in CI (102 x 102 pixels an eye over 90
   degrees: about one pixel a degree) the guard engaged 4 to 16 times in a
-  run while the meter read C 1 - 2: a rain glyph's cell is 1.4 degrees, so
+  run, before this change, while the meter read C 1 - 2: a rain glyph's cell is 1.4 degrees, so
   its 5 x 7 dots lay far below a pixel, and each pixel picked a point of
   them - on a dot or not as the head bobbed by a hundredth of a degree.
   Now a cell under seven pixels gives way to its mean light (wholly below
-  three): never veiled, the meter's per-pixel strict share 0.11 -> 0.02.
+  three): the rain never veiled, the meter's per-pixel strict share 0.11
+  -> 0.02. What the guard still engages on there is the search hits'
+  pillars, above.
   From seven pixels a cell on - a city view 327 pixels tall or more, every
   window size the window is measured at - the rain is exactly as before.
 
@@ -689,8 +763,12 @@ held in VR - is **C 3 to 51** (the calm look: C 0); the head still and
 the flights read C 0 - 4. VR draws the calm look whatever the window's
 setting says; the guard is unchanged.
 
-**Not claimed in VR.** These are the eyes' pictures as the program draws
-them at test sizes, on a software renderer, not a headset: what the lenses
+**Not claimed in VR.** VR has not run on a real headset yet. These are
+the eyes' pictures as the program draws them at test sizes, on a software
+renderer, not a headset. The city, the designs and the whole program are
+measured at 72, 90 and 120 Hz; at the Quest's 80 Hz and the Index's 144
+Hz only the guard's own test pictures are (above), not the city or the
+designs. And: what the lenses
 do, a panel's brightness (a headset's nits) and its low-persistence
 strobing are not measured. What the runtime does after the program - its
 own menus and overlays, the boundary or passthrough shown when the player

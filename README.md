@@ -657,6 +657,20 @@ inspector, the viewer, the Teleport menu, the Sources, the Settings, the
 legend, the saved spots - and, asked for, axross's remote systems (see
 "Privacy in VR"). A short guide in German: [docs/VR-LINUX.de.md](docs/VR-LINUX.de.md).
 
+**Its state: a preview, not yet run on a real headset.** VR has run in
+tests only: headless (the program's own frames, no OpenXR runtime) and
+on Monado's simulated headset in CI, both on a software renderer
+(lavapipe). The headsets, runtimes and controllers named below are what
+it is written for, not what it was tried on. It is built and tested on
+Linux only (Windows untested, macOS has no runtime).
+
+**Before you put it on.** If you or anyone watching has epilepsy or feels
+unwell, take the headset off - the flash guard (below) is no promise for
+every eye and every headset. VR can make you motion sick: start seated,
+with teleports and snap turns (the defaults), keep smooth motion for
+later, and stop at the first discomfort. Clear the play area - nothing
+to trip over or hit - and set up the runtime's boundary.
+
 ```sh
 cargo build --release --features vr
 axross-files-matrix --vr                # what the window shows
@@ -688,21 +702,28 @@ through lenses), the headset sets the frame rate, Reduce motion turns
 smooth motion off, and the update check stays the window's.
 
 - **Runtimes and headsets.** Linux: Monado (Index, Vive, WMR headsets and
-  others) or WiVRn (Quest, Pico, streamed from the PC); SteamVR on Linux
-  and Windows. A Quest also through Steam Link, ALVR, Virtual Desktop or
-  Meta's Horizon Link. The runtime must offer Vulkan
+  others) or WiVRn (Quest, Pico, streamed from the PC); SteamVR on Linux.
+  A Quest also through Steam Link or ALVR. (Windows - SteamVR there,
+  Virtual Desktop, Meta's Horizon Link - is untested: the `vr` feature is
+  built for Linux alone today.) The runtime must offer Vulkan
   (`XR_KHR_vulkan_enable2`); the program asks for OpenXR 1.1 and takes 1.0.
   macOS has no OpenXR runtime.
 - **Controllers.** Khronos's simple controller everywhere; Index, Touch
   (Quest 2/3/3S/Pro), Pico 4 / Neo 3, WMR / HP Reverb G2 and the Vive wand
   with their own bindings (a vendor's profile only where the runtime has
   its extension). The trigger points and chooses, the right stick pushed
-  ahead aims a teleport, left or right turns 45 degrees, the left menu
-  button shows the panel (above).
+  ahead aims a teleport (let go: there), left or right turns 45 degrees.
+  The panel (above): the left menu button - on the Index the left B.
+  Teleport where the right hand points: A on the right (Index, Touch,
+  Pico, HP), the right trackpad's click (WMR), the right menu button (the
+  Vive wand - its trackpad is the stick - and Khronos's simple
+  controller, which has no stick: snap turns from the panel).
 - **Comfort.** Teleport and snap turns by default; smooth flight and
   smooth turns in the panel, with a vignette (its boost only with the
   vignette). Seated or standing (seated
-  sets the head 0.45 m higher: a standing player's view). The panel stays
+  sets the head 0.45 m higher: a standing player's view, kept across
+  teleports; with a runtime that knows no floor the head is put at 1.6 m
+  and seated lifts nothing). The panel stays
   where it was put; "The panel follows me" lets it glide back before you
   when you turn away, "Bring the panel here" once. Every teleport, snap
   turn, Go and height change is a cut on one clock - at most two a
@@ -714,7 +735,10 @@ smooth motion off, and the update check stays the window's.
   while running).
 - **Design.** Matrix, Datastream and Lightgrid, in the Comfort tab (the
   window's setting, shared): each measured in VR at 72, 90 and 120 Hz,
-  the guard off and on, in full and low detail.
+  the guard off and on, in full and low detail, on test-size eyes on a
+  software renderer. The guard itself is held at 72, 80, 90, 120 and 144
+  Hz; the designs are not measured at 80 or 144 Hz
+  ([docs/FLASH_SAFETY.md](docs/FLASH_SAFETY.md), "Not claimed in VR").
 - **Smooth flight's boost needs the vignette.** Without the vignette the
   flight stays at the stick's 12 m/s: boosted (48 m/s) it sweeps the
   edges of the view past the flash rule, within it only with the
@@ -737,7 +761,10 @@ What this program guarantees, in VR as in the window:
   server (the demo's never), no update check, no socket - nothing in the
   VR code talks to a network (a test reads its sources for it, another
   starts the window's core as a headset does and holds it to that,
-  whatever the options ask).
+  whatever the options ask). "No network" means no socket of this
+  program's: a mount that is itself on a network - NFS, SMB, sshfs - is
+  an island like any other (by default), and walking it is that
+  file system's network traffic; Sources removes it.
 - **axross's remote systems, asked for.** The Comfort tab's "axross's
   remote systems" (or `--vr --axross`) lets VR talk to axross's local MCP
   server, which reaches your remote systems over the network as it does
