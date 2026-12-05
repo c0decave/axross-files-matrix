@@ -5,6 +5,9 @@ its licence and the licence texts it carries (made by
 `scripts/third_party_licenses.py` - not edited by hand). axross-files-matrix itself:
 LICENSE (Apache-2.0).
 
+With the features `vr` (the release's `-vr` build): a build without them
+links fewer of these crates (VR's: openxr, openxr-sys and libloading 0.9.1).
+
 | Crate | Version | Licence |
 |---|---|---|
 | ab_glyph | 0.2.32 | Apache-2.0 |
@@ -135,6 +138,7 @@ LICENSE (Apache-2.0).
 | kurbo | 0.13.1 | Apache-2.0 OR MIT |
 | libc | 0.2.191 | MIT OR Apache-2.0 |
 | libloading | 0.8.9 | ISC |
+| libloading | 0.9.1 | ISC |
 | libm | 0.2.16 | MIT |
 | linebender_resource_handle | 0.1.1 | Apache-2.0 OR MIT |
 | linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
@@ -154,6 +158,8 @@ LICENSE (Apache-2.0).
 | nom | 8.0.0 | MIT |
 | num-traits | 0.2.19 | MIT OR Apache-2.0 |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 |
+| openxr | 0.22.0 | MIT OR Apache-2.0 |
+| openxr-sys | 0.14.0 | MIT OR Apache-2.0 |
 | option-ext | 0.2.0 | MPL-2.0 |
 | ordered-float | 5.5.1 | MIT |
 | ordered-stream | 0.2.0 | MIT OR Apache-2.0 |
@@ -499,7 +505,7 @@ Apache License
    END OF TERMS AND CONDITIONS
 ```
 
-### accesskit 0.25.2 (standard text: Apache-2.0), accesskit_atspi_common 0.21.1 (standard text: Apache-2.0), accesskit_consumer 0.39.2 (standard text: Apache-2.0), accesskit_unix 0.24.1 (standard text: Apache-2.0), accesskit_winit 0.34.2 (standard text: Apache-2.0), ecolor 0.37.0 (standard text: Apache-2.0), eframe 0.37.0 (standard text: Apache-2.0), egui 0.37.0 (standard text: Apache-2.0), egui-wgpu 0.37.0 (standard text: Apache-2.0), egui-winit 0.37.0 (standard text: Apache-2.0), egui_glow 0.37.0 (standard text: Apache-2.0), egui_system_font_provider 0.37.0 (standard text: Apache-2.0), emath 0.37.0 (standard text: Apache-2.0), epaint 0.37.0 (standard text: Apache-2.0), epaint_default_fonts 0.37.0 (standard text: Apache-2.0), profiling 1.0.18 (standard text: Apache-2.0), spirv 0.4.0+sdk-1.4.341.0 (standard text: Apache-2.0)
+### accesskit 0.25.2 (standard text: Apache-2.0), accesskit_atspi_common 0.21.1 (standard text: Apache-2.0), accesskit_consumer 0.39.2 (standard text: Apache-2.0), accesskit_unix 0.24.1 (standard text: Apache-2.0), accesskit_winit 0.34.2 (standard text: Apache-2.0), ecolor 0.37.0 (standard text: Apache-2.0), eframe 0.37.0 (standard text: Apache-2.0), egui 0.37.0 (standard text: Apache-2.0), egui-wgpu 0.37.0 (standard text: Apache-2.0), egui-winit 0.37.0 (standard text: Apache-2.0), egui_glow 0.37.0 (standard text: Apache-2.0), egui_system_font_provider 0.37.0 (standard text: Apache-2.0), emath 0.37.0 (standard text: Apache-2.0), epaint 0.37.0 (standard text: Apache-2.0), epaint_default_fonts 0.37.0 (standard text: Apache-2.0), openxr 0.22.0 (standard text: Apache-2.0), profiling 1.0.18 (standard text: Apache-2.0), spirv 0.4.0+sdk-1.4.341.0 (standard text: Apache-2.0)
 
 ```text
 Apache License
@@ -704,7 +710,7 @@ Apache License
    limitations under the License.
 ```
 
-### accesskit 0.25.2 (standard text: MIT), accesskit_atspi_common 0.21.1 (standard text: MIT), accesskit_consumer 0.39.2 (standard text: MIT), accesskit_unix 0.24.1 (standard text: MIT), color 0.3.3 (LICENSE-MIT), ecolor 0.37.0 (standard text: MIT), eframe 0.37.0 (standard text: MIT), egui 0.37.0 (standard text: MIT), egui-wgpu 0.37.0 (standard text: MIT), egui-winit 0.37.0 (standard text: MIT), egui_glow 0.37.0 (standard text: MIT), egui_system_font_provider 0.37.0 (standard text: MIT), emath 0.37.0 (standard text: MIT), epaint 0.37.0 (standard text: MIT), half 2.7.1 (LICENSE-MIT), linebender_resource_handle 0.1.1 (LICENSE-MIT), profiling 1.0.18 (standard text: MIT)
+### accesskit 0.25.2 (standard text: MIT), accesskit_atspi_common 0.21.1 (standard text: MIT), accesskit_consumer 0.39.2 (standard text: MIT), accesskit_unix 0.24.1 (standard text: MIT), color 0.3.3 (LICENSE-MIT), ecolor 0.37.0 (standard text: MIT), eframe 0.37.0 (standard text: MIT), egui 0.37.0 (standard text: MIT), egui-wgpu 0.37.0 (standard text: MIT), egui-winit 0.37.0 (standard text: MIT), egui_glow 0.37.0 (standard text: MIT), egui_system_font_provider 0.37.0 (standard text: MIT), emath 0.37.0 (standard text: MIT), epaint 0.37.0 (standard text: MIT), half 2.7.1 (LICENSE-MIT), linebender_resource_handle 0.1.1 (LICENSE-MIT), openxr 0.22.0 (standard text: MIT), profiling 1.0.18 (standard text: MIT)
 
 ```text
 MIT License
@@ -1483,7 +1489,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### as-raw-xcb-connection 1.0.1 (LICENSE-APACHE), atspi 0.29.0 (LICENSE-APACHE2.txt), atspi-common 0.13.0 (LICENSE-APACHE2.txt), atspi-proxies 0.13.0 (LICENSE-APACHE2.txt), codespan-reporting 0.13.1 (LICENSE), kurbo 0.13.1 (LICENSE-APACHE), nohash-hasher 0.2.0 (LICENSE-APACHE), peniko 0.6.1 (LICENSE-APACHE), polycool 0.4.0 (LICENSE-APACHE), self_cell 1.3.0 (LICENSE-APACHE), siphasher 1.0.4 (LICENSE-APACHE), static_assertions 1.1.0 (LICENSE-APACHE), sys-locale 0.3.2 (LICENSE-APACHE), ureq 3.5.1 (LICENSE-APACHE), ureq-proto 0.7.1 (LICENSE-APACHE.txt), utf8_iter 1.1.0 (LICENSE-APACHE), utf_types 1.0.0 (LICENSE-APACHE), x11rb 0.13.2 (LICENSE-APACHE), x11rb-protocol 0.13.2 (LICENSE-APACHE), zeroize 1.9.1 (LICENSE-APACHE), zune-core 0.5.3 (LICENSE-APACHE), zune-jpeg 0.5.15 (LICENSE-APACHE)
+### as-raw-xcb-connection 1.0.1 (LICENSE-APACHE), atspi 0.29.0 (LICENSE-APACHE2.txt), atspi-common 0.13.0 (LICENSE-APACHE2.txt), atspi-proxies 0.13.0 (LICENSE-APACHE2.txt), codespan-reporting 0.13.1 (LICENSE), kurbo 0.13.1 (LICENSE-APACHE), nohash-hasher 0.2.0 (LICENSE-APACHE), openxr-sys 0.14.0 (OpenXR-SDK/LICENSE), peniko 0.6.1 (LICENSE-APACHE), polycool 0.4.0 (LICENSE-APACHE), self_cell 1.3.0 (LICENSE-APACHE), siphasher 1.0.4 (LICENSE-APACHE), static_assertions 1.1.0 (LICENSE-APACHE), sys-locale 0.3.2 (LICENSE-APACHE), ureq 3.5.1 (LICENSE-APACHE), ureq-proto 0.7.1 (LICENSE-APACHE.txt), utf8_iter 1.1.0 (LICENSE-APACHE), utf_types 1.0.0 (LICENSE-APACHE), x11rb 0.13.2 (LICENSE-APACHE), x11rb-protocol 0.13.2 (LICENSE-APACHE), zeroize 1.9.1 (LICENSE-APACHE), zune-core 0.5.3 (LICENSE-APACHE), zune-jpeg 0.5.15 (LICENSE-APACHE)
 
 ```text
 Apache License
@@ -6112,7 +6118,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### libloading 0.8.9 (LICENSE)
+### libloading 0.8.9 (LICENSE), libloading 0.9.1 (LICENSE)
 
 ```text
 Copyright © 2015, Simonas Kazlauskas
@@ -7341,6 +7347,364 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
 LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### openxr-sys 0.14.0 (OpenXR-SDK/COPYING.adoc)
+
+```text
+= COPYING.adoc for the Khronos Group OpenXR projects
+
+// Copyright (c) 2020-2025 The Khronos Group Inc.
+//
+// SPDX-License-Identifier: CC-BY-4.0
+
+This document is shared across a number of OpenXR GitHub projects, as the
+set of files in those projects is partially overlapping.
+(There is a single "source of truth" internal Khronos GitLab monorepo these
+GitHub repositories interact with.)
+
+== Licenses
+
+The OpenXR GitHub projects use several licenses.
+In general, we work to maintain compliance with the
+https://reuse.software/spec/[REUSE 3.0 specification] with clear copyright
+holders and license identifier listed for each file, preferably in each
+file.
+Where this is not possible, or e.g. when we are using files unmodified from
+other open source projects, license data is listed:
+
+* in an adjacent file of the same name, with the additional extension
+  "`.license`"
+* in the repository-wide "`.reuse/dep5`" copyright description
+  https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/["DEP5"
+  machine-readable copyright data] file.
+
+The https://github.com/fsfe/reuse-tool["`reuse`" command line tool] can be
+used to create a software bill of materials in SPDX format from this data.
+Note that this tool will typically exclude the generated files, so if the
+BOM is important to you, you may consider using the
+https://github.com/KhronosGroup/OpenXR-SDK[OpenXR-SDK] repository that
+contains the API headers and the loader source with all generated files
+pre-generated.
+
+The data in/adjacent to each file is the authoritative license and copyright
+data.
+However, for ease of understanding, the following general practices can be
+observed.
+(If in doubt, or if the following summary conflicts with the per-file data,
+the per-file data remains authoritative.)
+
+* The source files (in asciidoctor and other formats) for the OpenXR
+  Specification, reference pages, and supporting documentation are licensed
+  under the Creative Commons Attribution 4.0 International License (SPDX
+  license identifier "`CC-BY-4.0`").
+* Header files, scripts, programs, XML files, and other tooling used or
+  generated as part of the build process is licensed under the Apache
+  License, Version 2.0.
+* For compatibility with external developers working in GPLed projects who
+  have requested it, the main OpenXR headers, XML registry, and loader
+  source are licensed under a dual license with the SPDX license identifier
+  "`Apache-2.0 OR MIT`" .
+  Relevant files include:
+** "`specification/registry/xr.xml`"
+** "`include/openxr/openxr_platform_defines.h`"
+** The generated OpenXR headers "`openxr.h`", "`openxr_platform.h`", and
+   "`openxr_reflection.h`".
+** Source files in "`src/loader/`", and a few files in "`src/common/`".
+** Generated source files used by the loader (including pre-generated in
+   OpenXR-SDK): "`common_config.h`", "`xr_generated_loader.cpp`", and
+   "`xr_generated_loader.hpp`".
+* There are a few files adopted from other open source projects.
+  Such files continue under their original licenses, and appropriately
+  annotated in accordance with REUSE.
+* Some generated, transient files produced during the course of building the
+  specification, headers, or other targets may not have copyrights.
+  These are typically very short asciidoc fragments describing parts of the
+  OpenXR API, and are incorporated by reference into specification or
+  reference page builds.
+
+Users outside Khronos who create and post OpenXR Specifications, whether
+modified or not, should use the CC-BY-4.0 license on the output documents
+(HTML, PDF, etc.) they generate.
+
+
+== Frequently Asked Questions
+
+Q: Why are the HTML and PDF Specifications posted on Khronos' website under
+a license which is neither CC-BY-4.0 nor Apache 2.0?
+
+A: The Specifications posted by Khronos in the OpenXR Registry are licensed
+under the proprietary Khronos Specification License.
+Only these Specifications are Ratified by the Khronos Board of Promoters,
+and therefore they are the only Specifications covered by the Khronos
+Intellectual Property Rights Policy.
+
+
+Q: Does Khronos allow the creation and distribution of modified versions of
+the OpenXR Specification, such as translations to other languages?
+
+A: Yes.
+Such modified Specifications, since they are not created by Khronos, should
+be placed under the CC-BY-4.0 license.
+If you believe your modifications are of general interest, consider
+contributing them back by making a pull request (PR) on the OpenXR-Docs
+project.
+
+
+Q: Can I contribute changes to the OpenXR Specification?
+
+A: Yes, by opening an Issue or Pull Request (PR) on the
+link:https://github.com/KhronosGroup/OpenXR-Docs/[OpenXR-Docs] GitHub
+project.
+You must execute a click-through Contributor License Agreement, which brings
+your changes under the umbrella of the Khronos IP policy.
+
+
+Q: Can you change the license on your files so they're compatible with my
+license?
+
+A: We are using a dual license license on `xr.xml`, the main API headers,
+and the loader source files, to make them compatible with GPL-2.0- and
+LGPL-2.0/2.1-licensed projects.
+This replaces earlier approaches of an MIT-like license on the XML and
+Apache 2.0 on all headers, and allows use of the SPDX license identifier
+"`Apache-2.0 OR MIT`" to denote the license.
+
+If you *require* this same compatibility for use of other Apache-2.0
+licensed files in our repository, please raise an issue identifying the
+files and we will consider changing those specific files to the dual license
+as well.
+```
+
+### openxr-sys 0.14.0 (OpenXR-SDK/LICENSES/LicenseRef-Khronos-Free-Use-License-for-Software-and-Documentation.txt)
+
+```text
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and/or associated documentation files (the
+"Materials"), to deal in the Materials without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Materials, and to
+permit persons to whom the Materials are furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Materials.
+
+THE MATERIALS ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+MATERIALS OR THE USE OR OTHER DEALINGS IN THE MATERIALS.
+```
+
+### openxr-sys 0.14.0 (OpenXR-SDK/LICENSES/LicenseRef-KhronosSpecCopyright-WithNormativeWording-v10.txt)
+
+```text
+Copyright (c) 2017-2025 The Khronos Group Inc.
+
+This Specification is protected by copyright laws and contains material
+proprietary to Khronos.
+Except as described by these terms, it or any components may not be
+reproduced, republished, distributed, transmitted, displayed, broadcast or
+otherwise exploited in any manner without the express prior written
+permission of Khronos.
+
+Khronos grants a conditional copyright license to use and reproduce the
+unmodified Specification for any purpose, without fee or royalty, EXCEPT no
+licenses to any patent, trademark or other intellectual property rights are
+granted under these terms.
+
+Khronos makes no, and expressly disclaims any, representations or
+warranties, express or implied, regarding this Specification, including,
+without limitation: merchantability, fitness for a particular purpose,
+non-infringement of any intellectual property, correctness, accuracy,
+completeness, timeliness, and reliability.
+Under no circumstances will Khronos, or any of its Promoters, Contributors
+or Members, or their respective partners, officers, directors, employees,
+agents or representatives be liable for any damages, whether direct,
+indirect, special or consequential damages for lost revenues, lost profits,
+or otherwise, arising from or in connection with these materials.
+
+The Khronos Intellectual Property Rights Policy defines the terms 'Scope',
+'Compliant Portion', and 'Necessary Patent Claims'.
+
+Some parts of this Specification are purely informative and so are EXCLUDED
+from the Scope of this Specification.
+The <<introduction-document-conventions,Document Conventions>> section of
+the <<introduction>> defines how these parts of the Specification are
+identified.
+
+Where this Specification uses technical terminology, defined in the
+<<glossary, Glossary>> or otherwise, that refer to enabling technologies
+that are not expressly set forth in this Specification, those enabling
+technologies are EXCLUDED from the Scope of this Specification.
+For clarity, enabling technologies not disclosed with particularity in this
+Specification (e.g. semiconductor manufacturing technology, hardware
+architecture, processor architecture or microarchitecture, memory
+architecture, compiler technology, object oriented technology, basic
+operating system technology, compression technology, algorithms, and so on)
+are NOT to be considered expressly set forth; only those application program
+interfaces and data structures disclosed with particularity are included in
+the Scope of this Specification.
+
+For purposes of the Khronos Intellectual Property Rights Policy as it
+relates to the definition of Necessary Patent Claims, all recommended or
+optional features, behaviors and functionality set forth in this
+Specification, if implemented, are considered to be included as Compliant
+Portions.
+```
+
+### openxr-sys 0.14.0 (OpenXR-SDK/LICENSES/LicenseRef-jsoncpp-public-domain.txt)
+
+```text
+The JsonCpp library's source code, including accompanying documentation,
+tests and demonstration applications, are licensed under the following
+conditions...
+
+The author (Baptiste Lepilleur) explicitly disclaims copyright in all
+jurisdictions which recognize such a disclaimer. In such jurisdictions,
+this software is released into the Public Domain.
+
+In jurisdictions which do not recognize Public Domain property (e.g. Germany as of
+2010), this software is Copyright (c) 2007-2010 by Baptiste Lepilleur, and is
+released under the terms of the MIT License (see below).
+
+In jurisdictions which recognize Public Domain property, the user of this
+software may choose to accept it either as 1) Public Domain, 2) under the
+conditions of the MIT License (see below), or 3) under the terms of dual
+Public Domain/MIT License conditions described here, as they choose.
+```
+
+### openxr-sys 0.14.0 (OpenXR-SDK/LICENSES/OFL-1.1-RFN.txt)
+
+```text
+Copyright (c) <dates>, <Copyright Holder> (<URL|email>),
+
+with Reserved Font Name <Reserved Font Name>. This Font Software is licensed
+under the SIL Open Font License, Version 1.1.
+
+This license is copied below, and is also available with a FAQ at: http://scripts.sil.org/OFL
+SIL OPEN FONT LICENSE
+
+Version 1.1 - 26 February 2007
+
+PREAMBLE
+
+The goals of the Open Font License (OFL) are to stimulate worldwide development
+of collaborative font projects, to support the font creation efforts of academic
+and linguistic communities, and to provide a free and open framework in which
+fonts may be shared and improved in partnership with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and redistributed
+freely as long as they are not sold by themselves. The fonts, including any
+derivative works, can be bundled, embedded, redistributed and/or sold with
+any software provided that any reserved names are not used by derivative works.
+The fonts and derivatives, however, cannot be released under any other type
+of license. The requirement for fonts to remain under this license does not
+apply to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+
+"Font Software" refers to the set of files released by the Copyright Holder(s)
+under this license and clearly marked as such. This may include source files,
+build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the copyright
+statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting, or
+substituting — in part or in whole — any of the components of the Original
+Version, by changing formats or by porting the Font Software to a new environment.
+
+"Author" refers to any designer, engineer, programmer, technical writer or
+other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of the Font Software, to use, study, copy, merge, embed, modify, redistribute,
+and sell modified and unmodified copies of the Font Software, subject to the
+following conditions:
+
+1) Neither the Font Software nor any of its individual components, in Original
+or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled, redistributed
+and/or sold with any software, provided that each copy contains the above
+copyright notice and this license. These can be included either as stand-alone
+text files, human-readable headers or in the appropriate machine-readable
+metadata fields within text or binary files as long as those fields can be
+easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font Name(s)
+unless explicit written permission is granted by the corresponding Copyright
+Holder. This restriction only applies to the primary font name as presented
+to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font Software
+shall not be used to promote, endorse or advertise any Modified Version, except
+to acknowledge the contribution(s) of the Copyright Holder(s) and the Author(s)
+or with their explicit written permission.
+
+5) The Font Software, modified or unmodified, in part or in whole, must be
+distributed entirely under this license, and must not be distributed under
+any other license. The requirement for fonts to remain under this license
+does not apply to any document created using the Font Software.
+
+TERMINATION
+
+This license becomes null and void if any of the above conditions are not met.
+
+DISCLAIMER
+
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT,
+TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE
+FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING ANY GENERAL, SPECIAL,
+INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF THE USE OR INABILITY TO USE THE FONT
+SOFTWARE OR FROM OTHER DEALINGS IN THE FONT SOFTWARE.
+```
+
+### openxr-sys 0.14.0 (OpenXR-SDK/LICENSES/Unlicense.txt)
+
+```text
+This is free and unencumbered software released into the public domain.
+
+Anyone is free to copy, modify, publish, use, compile, sell, or distribute
+this software, either in source code form or as a compiled binary, for any
+purpose, commercial or non-commercial, and by any means.
+
+In jurisdictions that recognize copyright laws, the author or authors of this
+software dedicate any and all copyright interest in the software to the public
+domain. We make this dedication for the benefit of the public at large and
+to the detriment of our heirs and successors. We intend this dedication to
+be an overt act of relinquishment in perpetuity of all present and future
+rights to this software under copyright law.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS
+BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH
+THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. For more information,
+please refer to <https://unlicense.org/>
+```
+
+### openxr-sys 0.14.0 (OpenXR-SDK/include/generated_header_list.txt.license)
+
+```text
+Copyright (c) 2017-2025 The Khronos Group Inc.
+
+SPDX-License-Identifier: Apache-2.0
+
+License is being kept in a separate file here because the txt file is parsed by multiple scripts.
 ```
 
 ### option-ext 0.2.0 (LICENSE.txt)

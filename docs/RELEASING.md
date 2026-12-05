@@ -1,6 +1,6 @@
 # Releasing axross-files-matrix
 
-Back to the [README](../README.md).
+Back to the [README](../README.md) (the full one: [README-full.md](README-full.md)).
 
 A release is built by CI and signed by the maintainer: the signing key never
 goes to CI, into a repository or into a package. The program's update
@@ -33,16 +33,31 @@ then checks for no update and only points to the releases page).
 
 ## Steps
 
-1. The version in `Cargo.toml`, a `## X.Y.Z - DATE` section in
-   `CHANGELOG.md`; the tests (`cargo test`) and the supply-chain gate
-   (`security/supply-chain-cargo.toml`: every crate of `Cargo.lock`
-   reviewed in `security/cargo_baseline/`) pass; `THIRD_PARTY_LICENSES.md`
-   made again (`scripts/third_party_licenses.py --target
-   x86_64-unknown-linux-gnu --output THIRD_PARTY_LICENSES.md`).
-2. Tag `vX.Y.Z` and push the tag: `.github/workflows/release.yml` runs the
-   tests and the gate again, builds Linux (a binary and an AppImage), macOS
-   (a universal binary and a DMG) and Windows, writes `SHA256SUMS` and the
-   provenance attestation, and makes a **draft** release.
+1. Before the tag, on `main`:
+   - the version in `Cargo.toml` and `Cargo.lock`, a `## X.Y.Z - DATE`
+     section in `CHANGELOG.md` (the release's notes are that section);
+   - the README (short) and `docs/README-full.md` say what the release has
+     (what is a preview, which file has VR), and `docs/VR-LINUX.de.md`
+     points at the release and the tag, not a branch;
+   - `cargo fmt --all --check`; `cargo clippy --all-targets -- -D warnings`
+     with and without `--features vr`; the tests (`cargo test`, and with
+     `--features vr` the lib, `--test vr_flash` and `--test vr_gpu`); the
+     flash suites that can run (CI runs all of them);
+   - the supply-chain gate (`security/supply-chain-cargo.toml`: every
+     crate of `Cargo.lock` reviewed in `security/cargo_baseline/`) and
+     `python3 -I scripts/no_telemetry.py`;
+   - `THIRD_PARTY_LICENSES.md` made again with VR's crates
+     (`scripts/third_party_licenses.py --target x86_64-unknown-linux-gnu
+     --features vr --output THIRD_PARTY_LICENSES.md`);
+   - `cargo package --list` (nothing stray) and `cargo publish --dry-run`;
+   - CI green on `main`.
+2. Tag `vX.Y.Z` on that commit and push the tag:
+   `.github/workflows/release.yml` checks that the tag, `Cargo.toml` and
+   the CHANGELOG name one version, runs the tests and the gate again,
+   builds Linux (a binary and an AppImage, and the same with VR: the
+   `-vr` archive and program), macOS (a universal binary and a DMG) and
+   Windows, writes `SHA256SUMS` and the provenance attestation, and makes
+   a **draft** release.
 3. On the maintainer's machine (Python 3 with `cryptography`, the GitHub
    CLI logged in):
 

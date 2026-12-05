@@ -1,5 +1,6 @@
 # A release: on a tag vX.Y.Z the program is built for Linux (x86_64: a
-# binary built in AlmaLinux 9 - glibc 2.34 as the floor - and an AppImage),
+# binary built in AlmaLinux 9 - glibc 2.34 as the floor - and an AppImage;
+# and the same with VR, the `vr` feature, a preview: `-vr`),
 # macOS (one universal binary, arm64 and x86_64, packed and as axross-files-matrix.app
 # in a DMG) and Windows (x64), the files'
 # SHA-256 sums written, their provenance attested, and a GitHub release made
@@ -87,8 +88,8 @@ jobs:
         run: cargo build --release --locked
       - name: It needs no newer glibc than 2.34
         run: python3 scripts/glibc_floor.py target/release/axross-files-matrix 2.34
-      - name: The third-party licences as checked in are Cargo.lock's
-        run: python3 scripts/third_party_licenses.py --target x86_64-unknown-linux-gnu --check THIRD_PARTY_LICENSES.md
+      - name: The third-party licences as checked in are Cargo.lock's (VR's crates listed too)
+        run: python3 scripts/third_party_licenses.py --target x86_64-unknown-linux-gnu --features vr --check THIRD_PARTY_LICENSES.md
       - name: Packed (the program, LICENSE, the third-party licences, the desktop entry and icon)
         run: |
           strip target/release/axross-files-matrix
@@ -97,6 +98,21 @@ jobs:
         run: scripts/build_appimage.sh target/release/axross-files-matrix "$VERSION" dist "$RUNNER_TEMP/appimage-tools"
       - name: The program alone (what the updater fetches - src/update.rs)
         run: install -m 0755 target/release/axross-files-matrix "dist/axross-files-matrix-$VERSION-linux-x86_64"
+      # (VR, a preview: the same program built with the `vr` feature - the
+      # OpenXR loader is opened at run time, so it needs nothing more on
+      # the build machine and no newer glibc; packed and alone (a build
+      # with VR updates to the build with VR - src/update.rs))
+      - name: Build with VR (the vr feature)
+        run: cargo build --release --locked --features vr
+      - name: With VR, too, it needs no newer glibc than 2.34
+        run: python3 scripts/glibc_floor.py target/release/axross-files-matrix 2.34
+      - name: With VR, packed and alone
+        run: |
+          strip target/release/axross-files-matrix
+          scripts/pack_release.sh target/release/axross-files-matrix "axross-files-matrix-$VERSION-linux-x86_64-vr" dist THIRD_PARTY_LICENSES.md linux
+          install -m 0755 target/release/axross-files-matrix "dist/axross-files-matrix-$VERSION-linux-x86_64-vr"
+          # (the VR build says it has VR; the window's says it has none)
+          target/release/axross-files-matrix --vr --help | grep -q 'OpenXR'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-linux
@@ -104,6 +120,7 @@ jobs:
             dist/*.tar.gz
             dist/*.AppImage
             dist/axross-files-matrix-*-linux-x86_64
+            dist/axross-files-matrix-*-linux-x86_64-vr
           if-no-files-found: error
 
   macos:
@@ -173,6 +190,7 @@ jobs:
           $name = "axross-files-matrix-$env:VERSION-windows-x64"
           New-Item -ItemType Directory -Force -Path dist, "pack/$name" | Out-Null
           Copy-Item target/release/axross-files-matrix.exe, LICENSE, README.md "pack/$name/"
+          Copy-Item docs/README-full.md "pack/$name/README-full.md"
           Copy-Item THIRD_PARTY_LICENSES-windows.md "pack/$name/THIRD_PARTY_LICENSES.md"
           Compress-Archive -Path "pack/$name" -DestinationPath "dist/$name.zip"
           $files = (Get-ChildItem "pack/$name").Name

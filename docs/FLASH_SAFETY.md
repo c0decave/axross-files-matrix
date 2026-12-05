@@ -492,7 +492,21 @@ second) runs on another grid, `src/vr/guard.rs`:
   between its cells, going over two seconds as a veil goes) and the larger of the two laid. With the head looking about, a
   veil fixed to the head swung off a patch 16 degrees wide flashing in the
   world and showed its edges: C 6 - 7 in the world with the veil on, now
-  C 3 - 5. Only more veil, never less.
+  C 3 - 5. Only more veil, never less. While the head turns the veil laid
+  also reaches half a field (5 degrees) further round what the guards
+  veil (the table below, a field-size flash).
+- **The head's travel counts as the view moving.** The head's turn is
+  told exactly; its travel - a step, a lean, from 0.2 m/s - is not (the
+  parallax of near buildings has no single shift), so it counts as the
+  view moving, as a flight does: only what changes in place at the same
+  moment counts then (review 12 confirmation, L-1: a player swaying
+  0.3 m at 0.5 Hz through the script, up to 0.94 m/s, was veiled 35
+  times, in 284 of 895 frames, while the meter read C 3; now 5 times -
+  each veil still held a second and going over two, so in 283 frames:
+  `walking_about_is_calm`, C 3 - 4). The rest - near buildings' parallax
+  changing a quarter of a field at once - is the guard's safe side; how
+  often a room-scale player sees it needs a headset. Flashes in flight
+  are held as before (the tables below).
 - **The head's turn is told exactly.** The guard knows from the head's
   pose (and the turn of the place the player stands in) where each cell's
   picture was in the frame before, and tells a change against that, not
@@ -530,7 +544,14 @@ second) runs on another grid, `src/vr/guard.rs`:
   guard's thread gone (a panic) veils the whole picture, says so and ends
   VR. Frames not measured and measures merged are counted and said at the
   end of a session (review 12, H-4: it failed open - the picture
-  unveiled for the rest of a session, silently). Its cost a frame at a
+  unveiled for the rest of a session, silently). A guard caught in a loop
+  - no measure taken for two seconds while they wait - is taken as gone:
+  the whole picture veiled, said, VR ended; the program's exit waits a
+  second for the guard's thread at most and then leaves it (review 12
+  confirmation, L-2: a hung thread held the exit for good). Both, and the
+  guard behind and well again, are held headless
+  (`a_guard_behind_veils_the_whole_picture_until_it_keeps_up`,
+  `a_hung_guard_ends_vr_and_never_holds_up_the_exit`). Its cost a frame at a
   headset's field of view (108 x 100 cells, both eyes, a fifth of them
   swinging every frame): 4.7 ms in the tests' build on a busy 4-CPU host,
   from 8 - 10.6 ms - each field's counts are now read from sums over the
@@ -605,24 +626,7 @@ Each test picture reads past the rule without the guard:
 | the head shaken (up to about 250 degrees a second) over still bars | C 24 - 26 | never veiled | C 0 |
 
 The same at each of 72, 90 and 120 Hz. The eyes' veils differ by at most
-0.05 at the same angles.
-
-Flashes that rise over several frames (review 12, H-1), at each of 72,
-80, 90, 120 and 144 Hz - the world's reading held, the guard engaged in
-every run:
-
-| Scene (0.03 <-> 0.7, linear) | head | unguarded (world) | guarded (world) | before |
-|---|---|---|---|---|
-| a 4 Hz sine, the whole view | looking about; 6 and 30 degrees a second; in flight | C 8 - 9 | C 3 | C 8, never veiled from 80 Hz |
-| a 4 Hz triangle, the whole view | the same, and in flight looking about | C 8 | C 3 | C 8, never veiled |
-| a 5 Hz square, edges 9 frames long | looking about; 6 and 30 degrees a second; in flight | C 10 - 11 | C 3 | C 7 at 72 Hz, C 10 never veiled from 90 Hz |
-| sine, triangle, ramped square in a patch 16 degrees wide ahead | looking about | C 8 - 10 | C 3 - 5 | (a 5 Hz sine) C 5 at 72 - 90 Hz, C 10 never veiled at 120 Hz |
-| sine and triangle, every other measure dropped (the ring full) | looking about | C 8 | C 3 | - |
-
-(`tests/vr_flash.rs`: `a_slow_rising_*`, `slow_rising_flashes_*`,
-`a_square_with_ramped_edges_*`. The patch's display reads C 11 - 13 with
-the head looking about - its own sweep of the patch's edges across the
-display, as the head shaken over still bars reads.) The last row is the limit of the display's
+0.05 at the same angles. The last row is the limit of the display's
 reading: high-contrast bars swept past by a fast turn of the head read far
 over the rule on the display, in any VR program; nothing changes in the
 world, the guard does not veil it, and an eye held on the world sees it
@@ -649,6 +653,50 @@ The display's readings with the head moving are the head's own sweep of
 the city across the display (the window calms a turn of its view with its
 60 Hz and motion blends, both off in VR: blended against the head they
 would smear the world).
+
+Flashes that rise over several frames (review 12, H-1), at each of 72,
+80, 90, 120 and 144 Hz - the world's reading held, the guard engaged in
+every run:
+
+| Scene (0.03 <-> 0.7, linear) | head | unguarded (world) | guarded (world) | before |
+|---|---|---|---|---|
+| a 4 Hz sine, the whole view | looking about; 6 and 30 degrees a second; in flight | C 8 - 9 | C 3 | C 8, never veiled from 80 Hz |
+| a 4 Hz triangle, the whole view | the same, and in flight looking about | C 8 | C 3 | C 8, never veiled |
+| a 5 Hz square, edges 9 frames long | looking about; 6 and 30 degrees a second; in flight | C 10 - 11 | C 3 | C 7 at 72 Hz, C 10 never veiled from 90 Hz |
+| sine, triangle, ramped square in a patch 16 degrees wide ahead | looking about | C 8 - 10 | C 3 - 5 | (a 5 Hz sine) C 5 at 72 - 90 Hz, C 10 never veiled at 120 Hz |
+| sine and triangle, every other measure dropped (the ring full) | looking about | C 8 | C 3 | - |
+
+(`tests/vr_flash.rs`: `a_slow_rising_*`, `slow_rising_flashes_*`,
+`a_square_with_ramped_edges_*`. The patch's display reads C 11 - 13 with
+the head looking about - its own sweep of the patch's edges across the
+display, as the head shaken over still bars reads.)
+
+A square flash the size of a field - a patch 10 degrees wide, half a
+field off the fields' grid - with the head looking about (review 12
+confirmation, L-5), at each of 72, 80, 90, 120 and 144 Hz, the world's
+reading, the worse eye:
+
+| Square | unguarded | guarded | before |
+|---|---|---|---|
+| 2.9 Hz | C 6 | C 5; C 7 in one eye at 80 Hz | C 5 |
+| 3.0 Hz | C 6 - 7 | C 5 | C 7 |
+| 3.3 Hz | C 7 | C 3 - 5 | C 5 |
+| 4 Hz | C 8 - 9 | C 3 - 5 | C 5 - 6 |
+| 5 Hz | C 10 - 11 | C 3 - 5 | C 5 |
+
+The flash's edges, swept across the fields' grid by the head, flickered
+beside the fields it filled: while the head turns the veil now reaches
+half a field further round what the guards veil (only more veil; the
+veil carried with the world is the guards' own, never grown frame by
+frame). The 2.9 Hz square is under three flashes a second - within WCAG
+itself, C 6 unguarded at most - and the guard veils it from its fourth
+transition in a second: the veil's arrival in the middle of a bright
+half is one change of the picture more, and the meter's one-second
+window counts it with the flash's own six in one eye at one rate. The
+test holds 3 Hz and above to the rule and 2.9 Hz to no more than the
+flash's own reading and one (`a_flash_the_size_of_a_field_is_held_while_the_head_looks_about`);
+it is the one reading over 6 with the guard on in the VR tests, and a
+picture that passes WCAG without the guard.
 
 **The designs in VR.** `tests/vr_gpu.rs`
 (`the_designs_in_vr_keep_the_rule_at_72_90_and_120_hz`) draws the same
@@ -708,7 +756,20 @@ headless runs above, at 72 to 120 Hz and 1.8 pixels a degree or more,
 and at Monado's own size, field and 20 Hz (never veiled there, C 2).
 
 Three things the whole program's run found and that were changed at their
-cause (the guard unchanged):
+cause (the guard unchanged) - and, after review 12's confirmation, two
+more:
+
+- **The search's pillars change calmly.** Each key typed on the panel's
+  keyboard replaced the search: every pillar of light went out at once and
+  came back as hits were found - typed at 4.5 keys a second, unguarded C
+  4 / 6 and 284 engagements (L-4). In a headset the pillars now change at
+  most twice a second, and a new search's take the old ones' place only
+  once it has found something or is done: never veiled, C 3
+  (`typing_a_search_is_calm`).
+- **The city's scale on the look's clock.** A walk growing an island's
+  largest file re-lays the whole city at once when the scale moves (true
+  size, logarithmic); in a headset that change now waits its turn on the
+  look's clock, as every change of the heights does (I-3).
 
 - **The heights change at once in a headset.** In the window a change of
   the heights (B) or of each island's own scale grows and shrinks the
@@ -778,7 +839,14 @@ table's last row) is not held. Detail finer than the guard's degree-cells
 is the meter's to find, not the guard's; and with the head turning, a
 pattern of checks a degree or two wide reversing can read as motion to it
 (each cell's last picture is read between cells, allowing what that can
-miss of an edge moving across). If you or anyone watching has epilepsy or
+miss of an edge moving across). With the head shaken fast (20 degrees each way twice a second, up to
+250 degrees a second) at 72 Hz over a flash, the two eyes' veils at the
+same angle can differ by up to 0.58 on a frame at a veil's soft edge (each
+eye's veil is laid from the head's pose of its own moment); binocular
+comfort under the veil is a headset's question (review 12 confirmation,
+I-2; as before review 12). Fine texture - stripes or checks finer than a
+degree or two - aliases at the tests' 2.7 pixels a degree, so a flash
+over it is held here only with the head still (I-1). If you or anyone watching has epilepsy or
 feels unwell, take the headset off.
 
 ## Not claimed

@@ -1,6 +1,6 @@
 # files-matrix in VR unter Linux – Kurzanleitung
 
-> **Stand:** Vorschau (Branch `vr-p0`), noch kein Release. **Noch nie auf
+> **Stand:** Vorschau seit Version 0.2.0 (nur Linux). **Noch nie auf
 > einem echten Headset gelaufen:** bisher nur in Tests – ohne Headset und
 > auf einem simulierten Headset (Monado) in der CI, beide mit
 > Software-Rendering. Gebaut und getestet nur unter Linux (Windows
@@ -27,7 +27,7 @@ bleiben auf deinem Rechner.
 - Linux mit funktionierendem **Vulkan** (Mesa für AMD/Intel oder der NVIDIA-Treiber).
 - Den **OpenXR-Loader** (eine kleine Bibliothek, die das Programm zur Laufzeit lädt).
 - Eine **OpenXR-Runtime**, die zu deinem Headset passt (siehe Schritt 3).
-- **Rust 1.95 oder neuer** und einen C-Compiler (zum Bauen).
+- Zum Selberbauen (Schritt 2 B): **Rust 1.95 oder neuer** und einen C-Compiler.
 
 Pakete (die Namen können je nach Version leicht abweichen):
 
@@ -48,15 +48,33 @@ Rust installieren oder aktualisieren: <https://rustup.rs>, danach `rustup update
 
 ---
 
-## 2. Bauen
+## 2. Programm holen
+
+### A) Fertig gebaut (empfohlen)
+
+Aus dem [neuesten Release](https://github.com/c0decave/axross-files-matrix/releases/latest)
+die Datei `axross-files-matrix-X.Y.Z-linux-x86_64-vr.tar.gz` (die Version
+mit VR) und `SHA256SUMS` laden, prüfen und entpacken:
 
 ```sh
-git clone -b vr-p0 https://github.com/c0decave/axross-files-matrix.git
+sha256sum --ignore-missing -c SHA256SUMS
+tar xzf axross-files-matrix-*-linux-x86_64-vr.tar.gz
+cd axross-files-matrix-*-linux-x86_64-vr
+```
+
+Die anderen Dateien des Releases (AppImage, `...-linux-x86_64.tar.gz`)
+haben **kein** VR.
+
+### B) Selbst bauen
+
+```sh
+git clone -b v0.2.0 https://github.com/c0decave/axross-files-matrix.git
 cd axross-files-matrix
 cargo build --release --features vr
 ```
 
-Das Programm liegt dann unter `./target/release/axross-files-matrix`.
+(oder `cargo install axross-files-matrix --features vr`). Das Programm
+liegt dann unter `./target/release/axross-files-matrix`.
 
 ---
 
@@ -102,22 +120,22 @@ cat ~/.config/openxr/1/active_runtime.json  ||  cat /etc/xdg/openxr/1/active_run
 Für einen einzelnen Start kannst du die Runtime auch gezielt wählen:
 
 ```sh
-XR_RUNTIME_JSON=/pfad/zur/runtime.json ./target/release/axross-files-matrix --vr
+XR_RUNTIME_JSON=/pfad/zur/runtime.json ./axross-files-matrix --vr
 ```
 
 ---
 
 ## 4. Starten
 
-Erst die Runtime starten (Schritt 3), das Headset aufsetzen, dann:
+Erst die Runtime starten (Schritt 3), das Headset aufsetzen, dann (im entpackten Ordner; selbst gebaut: `./target/release/axross-files-matrix` statt `./axross-files-matrix`):
 
 ```sh
-./target/release/axross-files-matrix --vr --demo      # erst mal eine ausgedachte Stadt (liest nichts von deinem Rechner)
-./target/release/axross-files-matrix --vr             # deine Laufwerke und Ordner wie im Fenster
-./target/release/axross-files-matrix --vr ~/Projekte  # nur diese Ordner
-./target/release/axross-files-matrix --vr --seated    # im Sitzen (Blickhöhe wie im Stehen)
-./target/release/axross-files-matrix --vr --full-detail  # volle Auflösung (braucht eine stärkere GPU)
-./target/release/axross-files-matrix --vr --axross       # auch axross' entfernte Systeme (siehe Abschnitt 6)
+./axross-files-matrix --vr --demo      # erst mal eine ausgedachte Stadt (liest nichts von deinem Rechner)
+./axross-files-matrix --vr             # deine Laufwerke und Ordner wie im Fenster
+./axross-files-matrix --vr ~/Projekte  # nur diese Ordner
+./axross-files-matrix --vr --seated    # im Sitzen (Blickhöhe wie im Stehen)
+./axross-files-matrix --vr --full-detail  # volle Auflösung (braucht eine stärkere GPU)
+./axross-files-matrix --vr --axross       # auch axross' entfernte Systeme (siehe Abschnitt 6)
 ```
 
 **Tipp:** Fang mit `--demo` an. So siehst du, ob alles läuft, ohne dass
@@ -212,4 +230,4 @@ im Fenster.
 | Ruckelt | Ohne `--full-detail` starten. Im Comfort-Tab eine niedrigere Detailstufe wählen. |
 | Bild bleibt schwarz | `vulkaninfo --summary` prüfen. Bei NVIDIA muss der proprietäre Treiber laufen. |
 
-Mehr Details (englisch) stehen in der [README](../README.md) im Abschnitt **„VR“** und in [FLASH_SAFETY.md](FLASH_SAFETY.md).
+Mehr Details (englisch) stehen in der [vollständigen README](README-full.md#vr) im Abschnitt **„VR“** und in [FLASH_SAFETY.md](FLASH_SAFETY.md).

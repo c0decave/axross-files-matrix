@@ -223,7 +223,7 @@ mod tests {
     #[test]
     fn the_readme_s_controls_say_what_help_says() {
         // (each Help row's keys stand in the README's table of controls)
-        let readme = include_str!("../README.md");
+        let readme = include_str!("../docs/README-full.md");
         let table = &readme[readme.find("### Controls").expect("the controls")..];
         for (keys, _) in HELP {
             let first = keys.split(" / ").next().unwrap_or(keys);

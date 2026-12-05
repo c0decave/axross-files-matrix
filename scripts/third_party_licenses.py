@@ -7,8 +7,12 @@ OFL, the Ubuntu Font Licence and the icon fonts' licences in
 epaint_default_fonts/fonts). A crate that carries no text gets the standard
 text of its licence from scripts/licenses/.
 
-    python3 scripts/third_party_licenses.py --target x86_64-unknown-linux-gnu --output THIRD_PARTY_LICENSES.md
-    python3 scripts/third_party_licenses.py --target x86_64-unknown-linux-gnu --check THIRD_PARTY_LICENSES.md
+    python3 scripts/third_party_licenses.py --target x86_64-unknown-linux-gnu --features vr --output THIRD_PARTY_LICENSES.md
+    python3 scripts/third_party_licenses.py --target x86_64-unknown-linux-gnu --features vr --check THIRD_PARTY_LICENSES.md
+
+--features: the program's features the list covers too (Linux: `vr`, the
+release's VR build - its crates are listed for both Linux builds, the
+window's links fewer).
 
 --check exits 1 when the file is not what Cargo.lock gives now (a crate
 added, updated or removed without the file made again).
@@ -29,8 +33,10 @@ NAMES = re.compile(r"(licen[cs]e|copying|notice|copyright|unlicense|^ofl|^ufl)",
 SKIP_DIRS = {"src", "tests", "benches", "examples", "target", ".git", ".github"}
 
 
-def metadata(target, offline):
+def metadata(target, offline, features=None):
     args = ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target]
+    if features:
+        args += ["--features", features]
     if offline:
         args.append("--offline")
     out = subprocess.run(args, cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8").stdout
@@ -105,7 +111,7 @@ def standard(expression, found):
     return out
 
 
-def render(target, packages):
+def render(target, packages, features=None):
     lines = [
         "# Third-party licences",
         "",
@@ -114,6 +120,14 @@ def render(target, packages):
         "`scripts/third_party_licenses.py` - not edited by hand). axross-files-matrix itself:",
         "LICENSE (Apache-2.0).",
         "",
+    ]
+    if features:
+        lines += [
+            f"With the features `{features}` (the release's `-vr` build): a build without them",
+            "links fewer of these crates (VR's: openxr, openxr-sys and libloading 0.9.1).",
+            "",
+        ]
+    lines += [
         "| Crate | Version | Licence |",
         "|---|---|---|",
     ]
@@ -145,15 +159,17 @@ def main():
     ap.add_argument("--check", metavar="FILE")
     ap.add_argument("--output", metavar="FILE", help="written as UTF-8 (else stdout)")
     ap.add_argument("--offline", action="store_true")
+    ap.add_argument("--features", help="the program's features covered too (comma-separated)")
     a = ap.parse_args()
-    text, missing = render(a.target, linked(metadata(a.target, a.offline)))
+    text, missing = render(a.target, linked(metadata(a.target, a.offline, a.features)), a.features)
     if missing:
         print("no licence text for: " + "; ".join(missing), file=sys.stderr)
         sys.exit(1)
     if a.check:
         if Path(a.check).read_text(encoding="utf-8") != text:
-            print(f"{a.check} is not what Cargo.lock gives for {a.target}: make it again with\n"
-                  f"  python3 scripts/third_party_licenses.py --target {a.target} --output {a.check}",
+            feat = f" --features {a.features}" if a.features else ""
+            print(f"{a.check} is not what Cargo.lock gives for {a.target}{feat}: make it again with\n"
+                  f"  python3 scripts/third_party_licenses.py --target {a.target}{feat} --output {a.check}",
                   file=sys.stderr)
             sys.exit(1)
         print(f"{a.check}: up to date")

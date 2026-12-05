@@ -3,12 +3,20 @@
 axross-files-matrix turns the data on your mountpoints into a 3D city you
 fly through, Matrix style, with real file access.
 
-## Unreleased
+## 0.2.0 - 2026-12-05
+
+VR as a preview, two new designs, low detail.
 
 ### Added
-- **VR, a preview** (the `vr` feature, off by default; Linux only,
-  Windows untested; **never yet run on a real headset** - headless and on
-  Monado's simulated headset in CI only, on a software renderer):
+- **VR, a preview** (Linux only, Windows untested; **never yet run on a
+  real headset** - headless and on Monado's simulated headset in CI only,
+  on a software renderer). In the release: the Linux build with VR,
+  `axross-files-matrix-0.2.0-linux-x86_64-vr.tar.gz` (and the program
+  alone, `...-linux-x86_64-vr`, which a VR build updates to); the other
+  files (the AppImage, `...-linux-x86_64.tar.gz`, macOS, Windows) have no
+  VR. From source: the `vr` feature (off by default), `cargo build
+  --release --features vr` or `cargo install axross-files-matrix
+  --features vr`.
   `--vr` shows the program in a headset through the desktop's OpenXR
   runtime (Khronos OpenXR 1.1 or 1.0 with `XR_KHR_vulkan_enable2`, no
   vendor SDK; crates `openxr` 0.22 with its loader found at run time, and
@@ -17,14 +25,20 @@ fly through, Matrix style, with real file access.
   menu, Sources, Settings, legend and spots, on a panel with its own
   keyboard; Open, Show in file manager and Open in axross on the PC's
   desktop with the window's questions first. Teleport and snap turns by
-  default, smooth motion with a vignette, seated or standing, the panel
-  following; every cut on one clock. `--seated`, `--full-detail`,
+  default, smooth motion with a vignette, seated or standing (kept for
+  the next start), the panel following; the moves on one clock and the
+  changes of look on another, at most twice a second each; the search's
+  pillars change at most twice a second. `--seated`, `--full-detail`,
   `--demo`, `--synthetic`.
 - **A flash guard for VR**: both eyes measured on 10-degree fields of the
   head's angles, one veil on both, the head's turn known from its pose
   and each swing told against the frame of its extreme; the guard on its
-  own thread, bounded - a guard behind or gone veils the whole picture,
-  says so and ends VR. Held at 72, 80, 90, 120 and 144 Hz
+  own thread, bounded - a guard behind veils the whole picture until it
+  keeps up; one gone or caught for two seconds veils it, says so and ends
+  VR (the program's exit never waits more than a second for it). The veil
+  goes with the world as the head turns and reaches half a field further
+  while it turns; the head's travel (a step, a lean) counts as the
+  view moving, as a flight does. Held at 72, 80, 90, 120 and 144 Hz
   (`tests/vr_flash.rs`, `tests/vr_gpu.rs`; docs/FLASH_SAFETY.md, "In VR").
   Vivid motion is not offered in VR.
 - **Privacy in VR**: no socket from the VR code - no axross MCP server,
@@ -36,6 +50,13 @@ fly through, Matrix style, with real file access.
   scripted session on Monado's simulated headset (its guard engagements
   reported, more than a bound failing).
 - A short German guide to VR on Linux: `docs/VR-LINUX.de.md`.
+- `THIRD_PARTY_LICENSES.md` lists the VR build's crates too (openxr,
+  openxr-sys, libloading 0.9.1).
+
+### Changed
+- The README is short - what it is, pictures, the downloads and a
+  quickstart; everything else is in `docs/README-full.md` (both are in
+  the release's archives).
 - **Two designs beside Matrix** (*Settings › Design*, kept in the
   settings, switched live): each a whole mode - its colours, how the
   city's shader draws buildings, floors, sea and sky, and how the camera
