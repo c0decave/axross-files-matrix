@@ -61,7 +61,7 @@ pictures, every feature, every setting: **[the full README](docs/README-full.md)
 3. **Fly:** W A S D, the mouse dragged with the right button to look; a
    click chooses (the inspector), T the Teleport menu, / search and N its
    next hit, B the heights (skyline, logarithmic, true size), P the colours
-   by access, H or F1 every key.
+   by access, H or F1 every key, Ctrl+Q (or the bar's *Quit*) quits.
 
 4. **With axross** installed (0.15.186 or newer), its remote systems are
    islands too, and *Open in axross* opens what you chose

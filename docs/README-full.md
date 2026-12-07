@@ -286,6 +286,7 @@ it found stays) and read again (*walk again*).
 | V | view the chosen file here: pictures, text, PDF pages, sounds, archives, SQLite (Esc closes; arrows scroll, Left/Right turn pages) |
 | H / F1 | help |
 | F9 | anonymous mode: every name made up or hidden (also `--anonymous[=hide\|replace]`, the bar's badge, Settings) |
+| Ctrl+Q | quit (⌘Q on macOS; also in a field or a dialog) - as the bar's *Quit* (the narrow window: *Menu → Quit*) and the window's close button; asked first while an update asked for in the Updates window is being downloaded or its new version's start watched. Q alone still turns: with Ctrl held it turns nothing |
 
 **Other systems.** The Teleport menu (T) lists every connection saved in
 axross's connection manager, with its protocol, host and state (not open,
@@ -699,7 +700,7 @@ trigger on any controller the program supports:
 | Map | the world from above; pointed at with the trigger: a teleport there |
 | Legend | the colour legend (L): its rows switch the heights (B) and the colours (P) and search the access view's terms |
 | Settings | the window's Settings, shared: heights (skyline, logarithmic, true size; each island its own scale), colours by type or access, rain, bloom, sizes on disk or by length, pseudo file systems, reduce motion, ... |
-| Comfort | smooth motion, vignette, blink, seated or standing, the panel following, the design, the low detail, anonymous names, axross's remote systems, Leave VR |
+| Comfort | smooth motion, vignette, blink, seated or standing, the panel following, the design, the low detail, anonymous names, axross's remote systems, Leave VR (asked once more; it ends the program: VR runs without the window) |
 
 What the pointer is on is said at the panel's foot (VR draws no labels
 over the city). In VR there are no scanlines (a display's rows, seen

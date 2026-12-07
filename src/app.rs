@@ -1050,6 +1050,10 @@ pub struct App {
     pub ask_mode_open: bool,
     /// Vivid motion's warning, waiting for its answer.
     pub vivid_ask: bool,
+    /// Quit asked while an update is written or its start watched: the
+    /// question shown; and the answer "quit" given (the next close goes).
+    pub quit_ask: bool,
+    allow_quit: bool,
     toast: Option<(String, Instant)>,
     pub times: FrameTimes,
     /// The last frame's parts (milliseconds): picking under the pointer,
@@ -1406,6 +1410,8 @@ impl App {
             help_open: false,
             ask_mode_open: false,
             vivid_ask: false,
+            quit_ask: false,
+            allow_quit: false,
             toast: None,
             times: FrameTimes::default(),
             parts: FrameParts::default(),
@@ -5101,7 +5107,101 @@ impl App {
 
     /// A dialog that takes the keys is open.
     fn modal_open(&self) -> bool {
-        self.open_ask.is_some() || self.ask_mode_open || self.vivid_ask
+        self.open_ask.is_some() || self.ask_mode_open || self.vivid_ask || self.quit_ask
+    }
+
+    /// Quit (the bar's button, the narrow window's Menu, Ctrl+Q / ⌘Q):
+    /// the window closes as by its close button - the walk caches and the
+    /// settings written in `on_exit`. While an update is written or its
+    /// start watched, the question comes first.
+    pub fn request_quit(&mut self, ctx: &egui::Context) {
+        if self.updater.quit_cuts_off().is_some() && !self.allow_quit {
+            self.ask_quit(ctx);
+        } else {
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+        }
+    }
+
+    /// The question before quitting (the window brought up: it may be
+    /// minimised).
+    fn ask_quit(&mut self, ctx: &egui::Context) {
+        self.quit_ask = true;
+        ctx.send_viewport_cmd_to(
+            egui::ViewportId::ROOT,
+            egui::ViewportCommand::Minimized(false),
+        );
+        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+        ctx.request_repaint();
+    }
+
+    /// The window's close (its button, the desktop) while an update is
+    /// written or its start watched: asked first - a SIGTERM's never (a
+    /// logout is not held up by a question).
+    pub(crate) fn hold_close(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.updater.quit_cuts_off().is_some()
+            && !self.allow_quit
+            && !window::ended_by_signal()
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.ask_quit(ctx);
+        }
+    }
+
+    /// A download asked for in the Updates window under way (tests).
+    #[doc(hidden)]
+    pub fn pretend_update_download(&mut self) {
+        self.updater.pretend_downloading();
+    }
+
+    /// "Quit now?" while an update is written: Keep waiting (the focus on
+    /// it: Enter or Escape keep the window), or Quit now.
+    fn quit_dialog(&mut self, ctx: &egui::Context) {
+        if !self.quit_ask {
+            return;
+        }
+        // (done meanwhile: nothing left to ask)
+        let Some(what) = self.updater.quit_cuts_off() else {
+            self.quit_ask = false;
+            return;
+        };
+        let t = self.theme;
+        let mut answer = None;
+        egui::Modal::new(egui::Id::unique("afm-quit-ask")).show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            ui.label(
+                RichText::new("An update is under way")
+                    .strong()
+                    .color(t.warn),
+            );
+            ui.add_space(6.0);
+            ui.label(what);
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let keep = ui.button("Keep waiting");
+                if ui.memory(|m| m.focused().is_none()) {
+                    keep.request_focus();
+                }
+                if keep.clicked() {
+                    answer = Some(false);
+                }
+                if ui.button("Quit now").clicked() {
+                    answer = Some(true);
+                }
+            });
+            if ui.input(|i| i.key_pressed(Key::Escape)) {
+                answer = Some(false);
+            }
+        });
+        match answer {
+            Some(true) => {
+                self.quit_ask = false;
+                self.allow_quit = true;
+                ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+            }
+            Some(false) => self.quit_ask = false,
+            None => {}
+        }
     }
 
     /// Vivid motion in effect: the setting on, and Reduce motion off (it
@@ -5177,6 +5277,14 @@ impl App {
     }
 
     fn keys(&mut self, ctx: &egui::Context) {
+        // Ctrl+Q (⌘Q on macOS): Quit, also from the search box or a dialog
+        // (no field takes Ctrl+Q; Q alone is typed there, and turns the
+        // camera everywhere else - with Ctrl held it turns nothing: see
+        // camera_input)
+        if ctx.input_mut(|i| i.consume_shortcut(&crate::keys::QUIT)) {
+            self.request_quit(ctx);
+            return;
+        }
         // F9 (anonymous mode) works wherever the keyboard is - in a dialog,
         // typing in the search box: a screen about to be shared is hidden
         // at once
@@ -7375,6 +7483,7 @@ impl App {
         let mut toggle_help = false;
         let mut toggle_anonymous = false;
         let mut overview = false;
+        let mut quit = false;
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // the write mode: visibly off (file operations come later)
@@ -7417,6 +7526,11 @@ impl App {
                     let mut write = false;
                     ui.add_enabled(false, egui::Checkbox::new(&mut write, "write mode")).on_disabled_hover_text("Not available yet: this release only reads.");
                     ui.separator();
+                    let keys = ui.ctx().format_shortcut(&crate::keys::QUIT);
+                    if ui.add(egui::Button::new("Quit").shortcut_text(keys)).on_hover_text("Close the program - asked first while an update is being downloaded").clicked() {
+                        quit = true;
+                    }
+                    ui.separator();
                     if ui.button("?").on_hover_text("Keys and mouse (H)").clicked() {
                         toggle_help = true;
                     }
@@ -7450,6 +7564,12 @@ impl App {
                         }
                         if ui.button("Keys and mouse (H)").clicked() {
                             toggle_help = true;
+                            ui.close();
+                        }
+                        ui.separator();
+                        let keys = ui.ctx().format_shortcut(&crate::keys::QUIT);
+                        if ui.add(egui::Button::new("Quit").shortcut_text(keys)).on_hover_text("Close the program - asked first while an update is being downloaded").clicked() {
+                            quit = true;
                             ui.close();
                         }
                     });
@@ -7524,6 +7644,9 @@ impl App {
         if toggle_anonymous {
             let on = !crate::anon::on();
             self.set_anonymous(on);
+        }
+        if quit {
+            self.request_quit(&ui.ctx().clone());
         }
     }
 

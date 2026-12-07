@@ -64,6 +64,8 @@ impl App {
                 Err(e) => eprintln!("axross-files-matrix: could not start again: {e}"),
             }
         }
+        // (the new copy is up: this close asks nothing, an update or not)
+        self.allow_quit = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 

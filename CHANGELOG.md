@@ -3,6 +3,21 @@
 axross-files-matrix turns the data on your mountpoints into a 3D city you
 fly through, Matrix style, with real file access.
 
+## Unreleased
+
+### Added
+- **Quit** on the desktop: a *Quit* button in the bar (the narrow window:
+  *Menu → Quit*) and **Ctrl+Q** (⌘Q on macOS), also from the search box
+  or a dialog - before, only the window's close button ended the program.
+  It closes the window the same way: the walk caches and the settings are
+  written. While an update asked for in the Updates window is being
+  downloaded, or the new version's start is watched after *Restart now*, it
+  asks first (*Keep waiting* / *Quit now*), and so does the window's close
+  button then; SIGTERM and the restart after a lost GPU never ask. Q alone
+  still turns left - with Ctrl held it turns nothing. The Help window and
+  the README's controls list Ctrl+Q. In VR, *Comfort → Leave VR* already
+  ended the program.
+
 ## 0.2.0 - 2026-12-05
 
 VR as a preview, two new designs, low detail.

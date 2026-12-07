@@ -37,6 +37,12 @@ impl eframe::App for App {
         }
     }
 
+    /// Also while the window is minimised (`ui` is not called then): its
+    /// close is held while an update is written.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.hold_close(ctx);
+    }
+
     fn on_exit(&mut self) {
         self.save_all();
     }
@@ -182,6 +188,7 @@ impl App {
         self.sources_window(&ctx);
         self.settings_window(&ctx);
         self.vivid_dialog(&ctx);
+        self.quit_dialog(&ctx);
         self.help_window(&ctx);
         self.ask_mode_window(&ctx);
         self.open_ask_window(&ctx);
@@ -250,6 +257,15 @@ impl App {
             // the window draws anyway - an idle window stays idle)
         }
     }
+}
+
+/// Whether SIGTERM or SIGINT asked the program to end (its close then
+/// asks nothing).
+pub(crate) fn ended_by_signal() -> bool {
+    #[cfg(unix)]
+    return ASKED_TO_END.load(std::sync::atomic::Ordering::SeqCst);
+    #[cfg(not(unix))]
+    false
 }
 
 #[cfg(unix)]

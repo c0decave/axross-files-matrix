@@ -34,6 +34,11 @@ pub const MOVES: [(Move, &[Key]); 8] = [
     (Move::TurnRight, &[Key::E]),
 ];
 
+/// Quit: Ctrl+Q (⌘Q on macOS). Q alone turns left ([`MOVES`]); with
+/// Ctrl (or ⌘) held it is this shortcut's and turns nothing.
+pub const QUIT: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, Key::Q);
+
 /// Ctrl held alone is [`Move::Down`].
 pub const CTRL_IS_DOWN: bool = true;
 
@@ -143,6 +148,10 @@ pub const HELP: &[(&str, &str)] = &[
         "let the mouse go, close the menu and windows, give a connect up, then clear the choice",
     ),
     ("H / F1", "this help"),
+    (
+        "Ctrl+Q",
+        "quit (⌘Q on macOS; also the bar's Quit or the Menu's) - asked first while an update is being downloaded",
+    ),
     (
         "F9",
         "anonymous mode: every name made up or hidden (screenshots, showing the program)",
