@@ -14,8 +14,9 @@ fly through, Matrix style, with real file access.
   downloaded, or the new version's start is watched after *Restart now*, it
   asks first (*Keep waiting* / *Quit now*), and so does the window's close
   button then; SIGTERM and the restart after a lost GPU never ask. Q alone
-  still turns left - with Ctrl held it turns nothing. The Help window and
-  the README's controls list Ctrl+Q. In VR, *Comfort → Leave VR* already
+  still turns left - with Ctrl held it turns nothing. The README's
+  controls list Ctrl+Q; the Help window names it in the H row (a row of
+  its own changed what the flash tests' random input saw). In VR, *Comfort → Leave VR* already
   ended the program.
 
 ## 0.2.0 - 2026-12-05

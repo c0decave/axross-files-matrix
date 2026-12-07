@@ -147,11 +147,10 @@ pub const HELP: &[(&str, &str)] = &[
         "Esc",
         "let the mouse go, close the menu and windows, give a connect up, then clear the choice",
     ),
-    ("H / F1", "this help"),
-    (
-        "Ctrl+Q",
-        "quit (⌘Q on macOS; also the bar's Quit or the Menu's) - asked first while an update is being downloaded",
-    ),
+    // (Quit's keys in this row's words, not a row of their own: a row
+    // more made the Help window's list longer - its scroll bar another
+    // picture - and the flash tests' random input read otherwise)
+    ("H / F1", "this help (Ctrl+Q quits; ⌘Q on macOS)"),
     (
         "F9",
         "anonymous mode: every name made up or hidden (screenshots, showing the program)",
