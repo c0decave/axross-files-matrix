@@ -43,6 +43,20 @@ REPO = "c0decave/axross-files-matrix"
 SUMS = "SHA256SUMS"
 SIG = "SHA256SUMS.sig"
 _LINE = re.compile(r"([0-9a-f]{64}) [ *]([A-Za-z0-9][A-Za-z0-9._-]{0,199})")
+#: The field prime of Ed25519.
+P = 2**255 - 19
+#: The small-order points of Ed25519 (orders 1, 2, 4 and 8), encoded with
+#: the sign bit cleared (axross-shared release-spec, SPEC.md R6; the same
+#: list as src/update.rs SMALL_ORDER): a key whose encoding, sign bit
+#: masked, is one of these lets anyone forge a signature (R a small-order
+#: point, S = 0). Encodings with y >= P (non-canonical) are weak too.
+SMALL_ORDER = frozenset(bytes.fromhex(h) for h in (
+    "0000000000000000000000000000000000000000000000000000000000000000",  # order 4
+    "0100000000000000000000000000000000000000000000000000000000000000",  # identity
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",  # order 8
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",  # order 8
+    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",  # order 2
+))
 
 
 def _crypto():
@@ -74,9 +88,23 @@ def public_raw(key) -> bytes:
                                          serialization.PublicFormat.Raw)
 
 
+def weak_key(key: bytes) -> bool:
+    """Whether *key* must never be used to verify (SPEC.md R6, as
+    src/update.rs weak_key): not 32 bytes, a non-canonical encoding
+    (y >= p), or a point of small order (the all-zero placeholder among
+    them), whatever its sign bit."""
+    if len(key) != 32:
+        return True
+    if int.from_bytes(key, "little") & ((1 << 255) - 1) >= P:
+        return True
+    return key[:31] + bytes([key[31] & 0x7F]) in SMALL_ORDER
+
+
 def pinned_keys(source: Path = UPDATE_RS) -> list[bytes]:
     """The keys src/update.rs pins (UPDATE_PUBLIC_KEY's and TRUSTED_KEYS'
-    32-byte arrays; the all-zero placeholder is no key)."""
+    32-byte arrays; a weak key - the all-zero placeholder, a small-order
+    point or a non-canonical encoding - is no key: the updater skips it,
+    so nothing is signed for it)."""
     text = source.read_text(encoding="utf-8")
     keys = []
     for const in ("pub const UPDATE_PUBLIC_KEY", "pub const TRUSTED_KEYS"):
@@ -85,7 +113,7 @@ def pinned_keys(source: Path = UPDATE_RS) -> list[bytes]:
         block = text.split(const, 1)[1].split("];", 1)[0] + "]"
         for array in re.findall(r"\[([0-9a-fx,\s]+)\]", block):
             values = [int(v, 16) for v in re.findall(r"0x([0-9a-f]{2})", array)]
-            if len(values) == 32 and any(values) and bytes(values) not in keys:
+            if len(values) == 32 and not weak_key(bytes(values)) and bytes(values) not in keys:
                 keys.append(bytes(values))
     return keys
 
