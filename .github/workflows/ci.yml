@@ -118,7 +118,10 @@ jobs:
         run: |
           set -o pipefail
           PYTHON=$(command -v python3 || command -v python)
-          cargo test --locked --no-fail-fast --lib --bins --test viewer --test viewer_hostile --test viewer_child --test cache 2>&1 | tee target/test-output.log \
+          # (and on macOS the program's event loop as it is built: no menu
+          # item takes ⌘Q from the window - tests/macos_menu.rs, empty
+          # elsewhere)
+          cargo test --locked --no-fail-fast --lib --bins --test viewer --test viewer_hostile --test viewer_child --test cache --test macos_menu 2>&1 | tee target/test-output.log \
             || { "$PYTHON" scripts/test_failures.py target/test-output.log; exit 1; }
       - name: The crate as crates.io would take it (packaged, its size checked)
         if: runner.os == 'Linux'
