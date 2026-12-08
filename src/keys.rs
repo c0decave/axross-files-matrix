@@ -39,6 +39,24 @@ pub const MOVES: [(Move, &[Key]); 8] = [
 pub const QUIT: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, Key::Q);
 
+/// Quit's keys pressed this frame, taken from the events: Ctrl+Q (⌘Q)
+/// exactly - not with Shift or Alt as well (egui's `consume_shortcut`
+/// takes those too, and Ctrl+Alt+Q is how "@" is typed on a German
+/// keyboard under Windows: review of quit-menu, L1).
+pub fn take_quit(i: &mut egui::InputState) -> bool {
+    let mut found = false;
+    i.events.retain(|e| {
+        let quit = matches!(
+            e,
+            egui::Event::Key { key: Key::Q, pressed: true, modifiers, .. }
+                if modifiers.matches_exact(QUIT.modifiers)
+        );
+        found |= quit;
+        !quit
+    });
+    found
+}
+
 /// Ctrl held alone is [`Move::Down`].
 pub const CTRL_IS_DOWN: bool = true;
 

@@ -286,7 +286,7 @@ it found stays) and read again (*walk again*).
 | V | view the chosen file here: pictures, text, PDF pages, sounds, archives, SQLite (Esc closes; arrows scroll, Left/Right turn pages) |
 | H / F1 | help |
 | F9 | anonymous mode: every name made up or hidden (also `--anonymous[=hide\|replace]`, the bar's badge, Settings) |
-| Ctrl+Q | quit (⌘Q on macOS; also in a field or a dialog) - as the bar's *Quit* (the narrow window: *Menu → Quit*) and the window's close button; asked first while an update asked for in the Updates window is being downloaded or its new version's start watched. Q alone still turns: with Ctrl held it turns nothing |
+| Ctrl+Q | quit (⌘Q on macOS; also in a field or a dialog) - as the bar's *Quit* (where the bar is too narrow for every button: *Menu → Quit*) and the window's close button; asked first while an update asked for in the Updates window is being downloaded or its new version's start watched, and the quit goes on when the update ends meanwhile. Exactly Ctrl+Q: with Shift or Alt it is nothing. Q alone still turns: with Ctrl held it turns nothing. On macOS the window has no app menu (winit's default one took ⌘Q past the question); the Dock's Quit and logging out end the program without asking, its caches and settings written all the same |
 
 **Other systems.** The Teleport menu (T) lists every connection saved in
 axross's connection manager, with its protocol, host and state (not open,

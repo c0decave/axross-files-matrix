@@ -6,18 +6,33 @@ fly through, Matrix style, with real file access.
 ## Unreleased
 
 ### Added
-- **Quit** on the desktop: a *Quit* button in the bar (the narrow window:
-  *Menu → Quit*) and **Ctrl+Q** (⌘Q on macOS), also from the search box
+- **Quit** on the desktop: a *Quit* button in the bar (its keys in its
+  tooltip; where the bar is too narrow for every button: *Menu → Quit*,
+  with its keys) and **Ctrl+Q** (⌘Q on macOS), also from the search box
   or a dialog - before, only the window's close button ended the program.
   It closes the window the same way: the walk caches and the settings are
   written. While an update asked for in the Updates window is being
   downloaded, or the new version's start is watched after *Restart now*, it
   asks first (*Keep waiting* / *Quit now*), and so does the window's close
-  button then; SIGTERM and the restart after a lost GPU never ask. Q alone
-  still turns left - with Ctrl held it turns nothing. The README's
-  controls list Ctrl+Q; the Help window names it in the H row (a row of
-  its own changed what the flash tests' random input saw). In VR, *Comfort → Leave VR* already
-  ended the program.
+  button then; an update that ends while the question is open lets the
+  quit go on. SIGTERM and the restart after a lost GPU never ask. Exactly
+  Ctrl+Q: with Shift or Alt it is nothing (Ctrl+Alt+Q types "@" on a
+  German keyboard under Windows). Q alone still turns left - with Ctrl
+  held it turns nothing. The README's controls list Ctrl+Q; the Help
+  window names it in the H row (a row of its own changed what the flash
+  tests' random input saw). In VR, *Comfort → Leave VR* already ended the
+  program.
+- **The bar's buttons go into Menu by the room they need**, not below a
+  fixed 1000 points: the badges (DEMO, VIVID), a search's hits and a
+  design's wider font widen the bar, and at 1000 - 1100 points buttons lay
+  over each other (Quit under Teleport, Sources over Overview).
+- **macOS: ⌘Q is the window's.** The window starts without winit's default
+  app menu, whose "Quit axross-files-matrix" took ⌘Q before the window saw
+  it and ended the program past the question; now ⌘Q asks like Ctrl+Q
+  elsewhere. The app menu's Hide and Services are gone with it. The Dock's
+  Quit and logging out still end the program without asking (the caches
+  and settings are written on the way out); tests/macos_menu.rs checks the
+  menu on the CI's Mac.
 
 ## 0.2.0 - 2026-12-05
 

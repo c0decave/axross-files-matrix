@@ -90,6 +90,21 @@ fn main() -> eframe::Result {
     }
     #[cfg(windows)]
     attach_to_the_terminal();
+    // (macOS: the window's event loop looked at - no menu item takes ⌘Q;
+    // tests/macos_menu.rs)
+    #[cfg(target_os = "macos")]
+    if std::env::var_os(axross_files_matrix::macos_menu::CHECK_ENV).is_some() {
+        match axross_files_matrix::macos_menu::items_with_cmd_q() {
+            Ok(n) => {
+                println!("menu items with cmd-Q: {n}");
+                std::process::exit(if n == 0 { 0 } else { 1 });
+            }
+            Err(e) => {
+                println!("the menu could not be looked at: {e}");
+                std::process::exit(2);
+            }
+        }
+    }
     // (an empty WGPU_BACKEND is "no API at all" to wgpu - no window, no
     // adapter: taken as unset, and said)
     if axross_files_matrix::gpu::empty_backend(std::env::var_os("WGPU_BACKEND").as_deref()) {
@@ -286,6 +301,9 @@ fn main() -> eframe::Result {
         wgpu_options: axross_files_matrix::gpu::configuration(
             axross_files_matrix::gpu::Preference::from_key(&saved.gpu),
         ),
+        // (macOS: no default app menu - its Quit took ⌘Q past the
+        // question; src/macos_menu.rs)
+        event_loop_builder: axross_files_matrix::macos_menu::event_loop_hook(),
         ..Default::default()
     };
     let result = eframe::run_native(

@@ -52,6 +52,13 @@ egui_kittest = { version = "0.37.0", features = ["wgpu", "snapshot", "eframe"] }
 # to the background, as axross-amp does)
 libc = "0.2.191"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# (both already in the lock through eframe: the window's event loop without
+# winit's default app menu, whose Quit took ⌘Q past the window's question,
+# and the check that no menu item has it - src/macos_menu.rs)
+winit = { version = "0.30.13", default-features = false }
+objc2 = "0.5.3"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # (already in the tree through accesskit: NetworkManager's word on a metered
 # or missing network before an update check - src/update.rs)

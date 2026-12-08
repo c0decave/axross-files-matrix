@@ -1304,6 +1304,10 @@ impl App {
         mut opts: StartOptions,
         render_stats: Option<Arc<Mutex<Stats>>>,
     ) -> App {
+        // (egui's own Quit keys off: Ctrl+Q - with Shift or Alt as well -
+        // closed the window there, past the question and the exact keys;
+        // Quit's keys are the window's: `keys::take_quit`)
+        ctx.options_mut(|o| o.quit_shortcuts.clear());
         if opts.demo {
             demo_options(&mut opts);
         }
@@ -5154,15 +5158,37 @@ impl App {
         self.updater.pretend_downloading();
     }
 
+    /// The new version's start watched after *Restart now* (tests).
+    #[doc(hidden)]
+    pub fn pretend_restart_watch(&mut self) {
+        self.updater.pretend_restarting();
+    }
+
+    /// The update's work over (done, failed): nothing left to cut off
+    /// (tests).
+    #[doc(hidden)]
+    pub fn pretend_update_over(&mut self) {
+        self.updater.pretend_idle();
+    }
+
+    /// Whether the question before quitting is shown (tests).
+    #[doc(hidden)]
+    pub fn quit_asked(&self) -> bool {
+        self.quit_ask
+    }
+
     /// "Quit now?" while an update is written: Keep waiting (the focus on
     /// it: Enter or Escape keep the window), or Quit now.
     fn quit_dialog(&mut self, ctx: &egui::Context) {
         if !self.quit_ask {
             return;
         }
-        // (done meanwhile: nothing left to ask)
+        // (the update over meanwhile - done or failed - while the question
+        // stood: nothing is cut off any more, and the quit asked for goes
+        // on - never dropped: review of quit-menu, L2)
         let Some(what) = self.updater.quit_cuts_off() else {
             self.quit_ask = false;
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
             return;
         };
         let t = self.theme;
@@ -5281,7 +5307,7 @@ impl App {
         // (no field takes Ctrl+Q; Q alone is typed there, and turns the
         // camera everywhere else - with Ctrl held it turns nothing: see
         // camera_input)
-        if ctx.input_mut(|i| i.consume_shortcut(&crate::keys::QUIT)) {
+        if ctx.input_mut(crate::keys::take_quit) {
             self.request_quit(ctx);
             return;
         }
@@ -7470,13 +7496,98 @@ impl App {
         }
     }
 
-    /// The bar above: below about 1000 points the buttons go into a menu,
-    /// below 720 the title goes too; the READ-ONLY badge always stays.
+    /// The bar's parts as drawn, by their words: the right group's width
+    /// (the badges and, `wide`, the buttons), the left group's before its
+    /// search field (the title) and after it (a search's hits, Fly / Orbit
+    /// and, `wide`, Overview and Teleport) - each with its gaps. DEMO, VIVID, a
+    /// search's hits or a design's wider font widen them (review of
+    /// quit-menu, fm M1: at a fixed 1000 points Quit and Teleport, Sources
+    /// and Overview lay over each other).
+    fn bar_parts(&self, ui: &Ui, tiny: bool, wide: bool) -> (f32, f32, f32) {
+        let s = ui.spacing();
+        let gap = s.item_spacing.x;
+        let pad = 2.0 * s.button_padding.x;
+        let width = |text: &str, style: egui::TextStyle| {
+            ui.painter()
+                .layout_no_wrap(text.to_owned(), style.resolve(ui.style()), Color32::WHITE)
+                .size()
+                .x
+        };
+        let mono = |text: &str| width(text, egui::TextStyle::Monospace);
+        let body = |text: &str| width(text, egui::TextStyle::Body);
+        let button = |text: &str| width(text, egui::TextStyle::Button) + pad;
+        // (a separator's room: egui's 6 points)
+        let separator = 6.0;
+        let mut right = vec![mono(" READ-ONLY ")];
+        right.push(
+            if crate::anon::on() {
+                mono(" ANONYMOUS ")
+            } else {
+                body("anonymous")
+            } + pad,
+        );
+        if self.opts.demo {
+            right.push(mono(" DEMO "));
+        }
+        if self.vivid() {
+            right.push(mono(" VIVID ") + pad);
+        }
+        if wide {
+            right
+                .push(s.icon_width + s.icon_spacing + width("write mode", egui::TextStyle::Button));
+            right.push(separator);
+            right.push(button("Quit"));
+            right.push(separator);
+            for b in ["?", "Settings", "Sources"] {
+                right.push(button(b));
+            }
+        } else {
+            right.push(button("Menu"));
+        }
+        let mut before = Vec::new();
+        if !tiny {
+            before.push(mono("axross files matrix"));
+            before.push(separator);
+        }
+        let mut left = Vec::new();
+        if let Some(found) = &self.search {
+            let state = if found.done { "" } else { " …" };
+            left.push(body(&format!(
+                "{}{state}",
+                count(found.hits.len() as u64, "hit", "hits")
+            )));
+            left.push(button("next"));
+        }
+        left.push(separator);
+        left.push(button("Fly"));
+        left.push(button("Orbit"));
+        if wide {
+            left.push(button("Overview"));
+            left.push(button("Teleport"));
+        }
+        let sum = |v: &[f32]| v.iter().sum::<f32>() + gap * v.len() as f32;
+        // (the field's own gap counted with what follows it)
+        (sum(&right), sum(&before), sum(&left) + gap)
+    }
+
+    /// The width the bar needs with every button in it (not in Menu): both
+    /// groups, the search field at its least (110 points), a few points to
+    /// spare (the words' widths as counted here come out a little wider
+    /// than as laid out: tests/bar.rs holds the bar free of overlaps).
+    fn bar_wide_width(&self, ui: &Ui, tiny: bool) -> f32 {
+        let (right, before, after) = self.bar_parts(ui, tiny, true);
+        right + before + after + 110.0 + 4.0
+    }
+
+    /// The bar above: where it is narrower than every button needs
+    /// ([`App::bar_wide_width`], at least 1000 points) the buttons go into
+    /// a menu, below 720 the title goes too; the READ-ONLY badge always
+    /// stays.
     fn top_bar(&mut self, ui: &mut Ui) {
         let t = self.theme;
         let width = ui.available_width();
-        let narrow = width < 1000.0;
         let tiny = width < 720.0;
+        let narrow = width < 1000.0 || width < self.bar_wide_width(ui, tiny);
         let mut toggle_teleport = false;
         let mut toggle_sources = false;
         let mut toggle_settings = false;
@@ -7526,8 +7637,10 @@ impl App {
                     let mut write = false;
                     ui.add_enabled(false, egui::Checkbox::new(&mut write, "write mode")).on_disabled_hover_text("Not available yet: this release only reads.");
                     ui.separator();
+                    // (its keys in its tooltip: beside it they made the bar
+                    // wider than its default window - Menu → Quit shows them)
                     let keys = ui.ctx().format_shortcut(&crate::keys::QUIT);
-                    if ui.add(egui::Button::new("Quit").shortcut_text(keys)).on_hover_text("Close the program - asked first while an update is being downloaded").clicked() {
+                    if ui.button("Quit").on_hover_text(format!("Close the program ({keys}) - asked first while an update is being downloaded")).clicked() {
                         quit = true;
                     }
                     ui.separator();
@@ -7579,9 +7692,19 @@ impl App {
                         ui.label(RichText::new("axross files matrix").monospace().strong().color(t.accent));
                         ui.separator();
                     }
-                    let field = (ui.available_width() * 0.4).clamp(110.0, 240.0);
+                    // (0.4 of what is left, 110 - 240 points - never more
+                    // than what the rest of the row leaves it: a wider
+                    // field pushed Fly, Orbit, Overview and Teleport under
+                    // the buttons at the right)
+                    let rest = self.bar_parts(ui, tiny, !narrow).2;
+                    let room = ui.available_width();
+                    let field = (room * 0.4).min(room - rest).clamp(110.0, 240.0);
                     let search = ui.add(
+                        // (an id of its own: the bar's buttons going into
+                        // Menu as a search's hits widen it must not take
+                        // the keyboard from the field being typed in)
                         egui::TextEdit::singleline(&mut self.search_text)
+                            .id(egui::Id::unique("afm-bar-search"))
                             .hint_text(if tiny { "search ( / )" } else { "search names or *.glob  ( / )" })
                             .desired_width(field),
                     );

@@ -2,8 +2,12 @@
 //! Quit*) and Ctrl+Q (⌘Q on macOS), also from the search box - the window
 //! closes as by its close button. While a download asked for in the
 //! Updates window runs, the question comes first and nothing closes until
-//! "Quit now". Q alone still turns the camera; with Ctrl held it turns
-//! nothing; typed in the search box it is a letter.
+//! "Quit now" - also for the window's close button, and while the new
+//! version's start is watched after *Restart now*; an ask whose update ends
+//! while it is open goes on to quit. Q alone still turns the camera; with
+//! Ctrl held it turns nothing; typed in the search box it is a letter;
+//! Ctrl+Shift+Q and Ctrl+Alt+Q ("@" on a German keyboard under Windows)
+//! are not Quit.
 
 mod support;
 
@@ -65,11 +69,37 @@ fn q(pressed: bool, modifiers: Modifiers) -> egui::Event {
 
 /// Ctrl+Q (⌘Q on macOS) as the desktop sends it; whether it closed.
 fn ctrl_q(h: &mut Harness<'static, App>) -> bool {
-    let down = send(h, egui::Event::ModifiersChanged(Modifiers::COMMAND));
-    let pressed = send(h, q(true, Modifiers::COMMAND));
-    let released = send(h, q(false, Modifiers::COMMAND));
+    q_with(h, Modifiers::COMMAND)
+}
+
+/// Q pressed and let go with `m` held; whether it closed.
+fn q_with(h: &mut Harness<'static, App>, m: Modifiers) -> bool {
+    let down = send(h, egui::Event::ModifiersChanged(m));
+    let pressed = send(h, q(true, m));
+    let released = send(h, q(false, m));
     let up = send(h, egui::Event::ModifiersChanged(Modifiers::NONE));
     down | pressed | released | up | closes_within(h, 2)
+}
+
+/// Whether the last frame held the window's close (the question instead).
+fn close_held(h: &Harness<'static, App>) -> bool {
+    h.output().viewport_output.values().any(|v| {
+        v.commands
+            .iter()
+            .any(|c| matches!(c, egui::ViewportCommand::CancelClose))
+    })
+}
+
+/// The window's close button (or the desktop) asks the window to close:
+/// the frame that sees it.
+fn close_button(h: &mut Harness<'static, App>) {
+    h.input_mut()
+        .viewports
+        .entry(egui::ViewportId::ROOT)
+        .or_default()
+        .events
+        .push(egui::ViewportEvent::Close);
+    h.step();
 }
 
 /// A click on the middle of `rect`, a frame per event; whether it closed.
@@ -87,8 +117,9 @@ fn click(h: &mut Harness<'static, App>, rect: egui::Rect) -> bool {
         | closes_within(h, 2)
 }
 
-/// The button whose name starts with Quit (its keys follow: "Quit Ctrl+Q").
-fn quit_button(h: &Harness<'static, App>) -> egui::Rect {
+/// The button whose name starts with Quit; `keys`: its keys follow ("Quit
+/// Ctrl+Q", Menu's - the bar's has them in its tooltip).
+fn quit_button(h: &Harness<'static, App>, keys: bool) -> egui::Rect {
     let node = h
         .query_all_by_role(egui::accesskit::Role::Button)
         .find(|n| {
@@ -98,7 +129,7 @@ fn quit_button(h: &Harness<'static, App>) -> egui::Rect {
         .expect("no Quit");
     let label = node.accesskit_node().label().unwrap_or_default();
     assert!(
-        label.contains("Ctrl+Q") || label.contains("⌘Q") || label.contains("Cmd+Q"),
+        !keys || label.contains("Ctrl+Q") || label.contains("⌘Q") || label.contains("Cmd+Q"),
         "Quit shows no keys: {label}"
     );
     node.rect()
@@ -107,9 +138,9 @@ fn quit_button(h: &Harness<'static, App>) -> egui::Rect {
 #[test]
 fn the_bars_quit_closes_the_window() {
     let s = Scratch::new("quit-bar");
-    let mut h = window(&s, 1100.0);
+    let mut h = window(&s, 1280.0);
     assert!(!closes_within(&mut h, 2), "closed by itself");
-    let at = quit_button(&h);
+    let at = quit_button(&h, false);
     assert!(click(&mut h, at), "Quit closed nothing");
     assert!(!h.state_mut().quit_ask);
 }
@@ -120,7 +151,7 @@ fn the_narrow_windows_menu_has_quit() {
     let mut h = window(&s, 900.0);
     h.get_by_label("Menu").click();
     h.run_steps(3);
-    let at = quit_button(&h);
+    let at = quit_button(&h, true);
     assert!(click(&mut h, at), "Menu → Quit closed nothing");
 }
 
@@ -181,7 +212,7 @@ fn q_typed_in_the_search_box_is_a_letter_and_ctrl_q_still_quits() {
 #[test]
 fn quitting_during_an_update_download_asks_first() {
     let s = Scratch::new("quit-update");
-    let mut h = window(&s, 1100.0);
+    let mut h = window(&s, 1280.0);
     h.state_mut().pretend_update_download();
     // Ctrl+Q: the question, nothing closed
     assert!(!ctrl_q(&mut h), "closed during the download");
@@ -192,9 +223,73 @@ fn quitting_during_an_update_download_asks_first() {
     assert!(!click(&mut h, at));
     assert!(!h.state_mut().quit_ask);
     // the bar's Quit: asked again; Quit now closes
-    let at = quit_button(&h);
+    let at = quit_button(&h, false);
     assert!(!click(&mut h, at), "Quit closed during the download");
     assert!(h.state_mut().quit_ask);
     let at = h.get_by_label("Quit now").rect();
     assert!(click(&mut h, at), "Quit now closed nothing");
+}
+
+#[test]
+fn ctrl_shift_q_and_ctrl_alt_q_are_not_quit() {
+    let s = Scratch::new("quit-exact");
+    let mut h = window(&s, 1280.0);
+    for (what, m) in [
+        ("Ctrl+Shift+Q", Modifiers::COMMAND | Modifiers::SHIFT),
+        ("Ctrl+Alt+Q", Modifiers::COMMAND | Modifiers::ALT),
+    ] {
+        assert!(!q_with(&mut h, m), "{what} closed the window");
+        assert!(!h.state_mut().quit_asked(), "{what} asked");
+    }
+    assert!(ctrl_q(&mut h), "Ctrl+Q itself closed nothing");
+}
+
+#[test]
+fn the_close_button_is_held_while_an_update_is_written_or_its_start_watched() {
+    for watched in [false, true] {
+        let s = Scratch::new(&format!("quit-close-{watched}"));
+        let mut h = window(&s, 1280.0);
+        // (nothing under way: the close goes as it is)
+        close_button(&mut h);
+        assert!(!close_held(&h), "a close held with nothing under way");
+        h.run_steps(2);
+        if watched {
+            h.state_mut().pretend_restart_watch();
+        } else {
+            h.state_mut().pretend_update_download();
+        }
+        close_button(&mut h);
+        assert!(close_held(&h), "watched {watched}: the close was not held");
+        assert!(h.state_mut().quit_asked(), "watched {watched}: no question");
+        h.run_steps(2);
+        let at = h.get_by_label("Quit now").rect();
+        assert!(
+            click(&mut h, at),
+            "watched {watched}: Quit now closed nothing"
+        );
+        close_button(&mut h);
+        assert!(!close_held(&h), "watched {watched}: held after Quit now");
+    }
+}
+
+#[test]
+fn ctrl_q_while_the_new_version_s_start_is_watched_asks_first() {
+    let s = Scratch::new("quit-restart");
+    let mut h = window(&s, 1280.0);
+    h.state_mut().pretend_restart_watch();
+    assert!(!ctrl_q(&mut h), "closed while the start is watched");
+    assert!(h.state_mut().quit_asked());
+    h.get_by_label_contains("The new version is starting");
+}
+
+#[test]
+fn a_quit_asked_goes_on_when_the_update_ends_meanwhile() {
+    let s = Scratch::new("quit-goes-on");
+    let mut h = window(&s, 1280.0);
+    h.state_mut().pretend_update_download();
+    assert!(!ctrl_q(&mut h));
+    assert!(h.state_mut().quit_asked());
+    h.state_mut().pretend_update_over();
+    assert!(closes_within(&mut h, 4), "the quit asked for was dropped");
+    assert!(!h.state_mut().quit_asked());
 }

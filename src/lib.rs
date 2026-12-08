@@ -19,6 +19,7 @@ pub mod gpu;
 pub mod hw;
 pub mod keys;
 pub mod layout;
+pub mod macos_menu;
 pub mod math;
 pub mod mcp;
 #[doc(hidden)]
