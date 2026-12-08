@@ -245,7 +245,9 @@ impl Updater {
     }
 
     pub fn check(&mut self, ctx: &egui::Context) {
-        if self.busy() {
+        // (no usable release key pinned - none, or only weak ones,
+        // update::weak_key: nothing could be verified, nothing is fetched)
+        if self.busy() || !update::usable_key(&self.source.keys) {
             return;
         }
         self.stage = Stage::Checking;

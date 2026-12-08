@@ -1,20 +1,22 @@
 //! The weak Ed25519 keys (0.2.1, axross-shared release-spec SPEC.md R6):
 //! the updater's verifier (`update::verify_signature`) skips a weak key and
 //! refuses when none is left; the updater does not check at all with no
-//! usable key pinned (`update::usable_key`), and the signer
-//! (`scripts/sign_release.py`) takes no weak key from the pins. With such a
+//! usable key pinned (`update::usable_key`) and its window offers none, and
+//! the signer (`scripts/sign_release.py`) refuses pins holding a weak or a
+//! release-spec test key. With such a
 //! key anyone can forge a signature without a private key (`R` a
 //! small-order point, `S` = 0), and ring accepts it: only all-zero was
 //! skipped before.
 //!
 //! The vectors are release-spec's (tests/data/release-spec/vectors.json,
-//! copied byte for byte from axross-shared 99e14e8): the forged signature
-//! of each weak key is refused - alone ("no usable key") and beside a real
-//! key (that one does not verify the forgery). No pinned key is weak.
+//! copied byte for byte from axross-shared 99e14e8): every signature
+//! vector and every Ed25519 vector, among them the forged signature of each
+//! weak key - refused alone ("no usable key") and beside a real key (that
+//! one does not verify the forgery). No pinned key is weak.
 
 use axross_files_matrix::update::{
-    self, TRUSTED_KEYS, UPDATE_PUBLIC_KEY, UpdateMode, Version, signing_key_set, usable_key,
-    verify_signature, weak_key,
+    self, TRUSTED_KEYS, UPDATE_PUBLIC_KEY, UpdateMode, Version, usable_key, verify_signature,
+    weak_key,
 };
 use axross_files_matrix::update_ui::{Source, Stage, Updater};
 use serde_json::Value;
@@ -112,103 +114,230 @@ fn the_real_pin_is_accepted_and_no_pinned_key_is_weak_or_a_test_key() {
     }
     assert!(!weak_key(&UPDATE_PUBLIC_KEY));
     assert!(usable_key(TRUSTED_KEYS));
-    assert!(signing_key_set());
+}
+
+/// GitHub as no test may reach it: every fetch fails.
+struct Never;
+impl update::Fetch for Never {
+    fn get(&self, url: &str) -> Result<update::Reply, String> {
+        Err(format!("not fetched here: {url}"))
+    }
+}
+
+/// An updater for a Linux program in *dir* pinning *keys*.
+fn updater(dir: &std::path::Path, keys: Vec<[u8; 32]>) -> Updater {
+    Updater::with_source(
+        update::detect(
+            "linux",
+            "x86_64",
+            &dir.join("bin/axross-files-matrix"),
+            None,
+            None,
+        ),
+        Source {
+            web: Arc::new(Never),
+            keys,
+            cache: dir.join("cache"),
+            self_test: |_, _| Ok(()),
+            network: update::Network::default,
+            current: Version(0, 0, 1),
+        },
+    )
+}
+
+fn scratch(name: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("afm-weak-keys-{name}-{}", std::process::id()))
 }
 
 /// Pin-load: a weak key pinned is no key - the updater checks nothing with
-/// only weak keys (a usable one beside it: the check starts).
+/// only weak keys, neither by itself nor asked (a usable one beside them:
+/// the check starts).
 #[test]
 fn only_weak_keys_pinned_the_updater_checks_nothing() {
-    struct Never;
-    impl update::Fetch for Never {
-        fn get(&self, url: &str) -> Result<update::Reply, String> {
-            Err(format!("not fetched here: {url}"))
-        }
-    }
-    let dir = std::env::temp_dir().join(format!("afm-weak-keys-{}", std::process::id()));
-    let updater = |keys: Vec<[u8; 32]>| {
-        Updater::with_source(
-            update::detect(
-                "linux",
-                "x86_64",
-                &dir.join("bin/axross-files-matrix"),
-                None,
-                None,
-            ),
-            Source {
-                web: Arc::new(Never),
-                keys,
-                cache: dir.join("cache"),
-                self_test: |_, _| Ok(()),
-                network: update::Network::default,
-                current: Version(0, 0, 1),
-            },
-        )
-    };
+    let dir = scratch("tick");
     let ctx = egui::Context::default();
     let all: Vec<[u8; 32]> = FOURTEEN.iter().map(|h| hex(h)).collect();
     assert!(!usable_key(&all));
+    assert!(!usable_key(&[]));
     for h in FOURTEEN {
         assert!(!usable_key(&[hex(h)]), "{h}");
-        let mut u = updater(vec![hex(h)]);
+        let mut u = updater(&dir, vec![hex(h)]);
         u.tick(&ctx, UpdateMode::Notify);
         assert!(matches!(u.stage, Stage::Idle), "{h}: {:?}", u.stage);
+        // (asked from the menu: nothing fetched either)
+        u.check(&ctx);
+        assert!(matches!(u.stage, Stage::Idle), "{h}: {:?}", u.stage);
     }
-    let mut u = updater(all.clone());
+    let mut u = updater(&dir, all.clone());
     u.tick(&ctx, UpdateMode::Notify);
     assert!(matches!(u.stage, Stage::Idle), "{:?}", u.stage);
+    u.check(&ctx);
+    assert!(matches!(u.stage, Stage::Idle), "{:?}", u.stage);
+    let mut keys = all;
+    keys.push([1u8; 32]);
+    assert!(usable_key(&keys));
     // (the contrast: a usable key beside them starts the check - unless
     // checks are turned off where the test runs)
     if std::env::var_os(update::NO_CHECK_ENV).is_none() {
-        let mut keys = all;
-        keys.push([1u8; 32]);
-        assert!(usable_key(&keys));
-        let mut u = updater(keys);
+        let mut u = updater(&dir, keys.clone());
         u.tick(&ctx, UpdateMode::Notify);
         assert!(
             !matches!(u.stage, Stage::Idle),
             "no check with a usable key"
         );
     }
+    let mut u = updater(&dir, keys);
+    u.check(&ctx);
+    assert!(
+        !matches!(u.stage, Stage::Idle),
+        "no check asked with a usable key"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// release-spec's forgeries: each weak key's alone is "no usable key",
-/// beside a real key "sig-invalid"; the zero key beside a real key that
-/// signed is skipped and the signature verifies.
+/// The texts the Updates window paints for an updater pinning *keys*.
+fn window_texts(keys: Vec<[u8; 32]>) -> Vec<String> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let dir = scratch("window");
+    let mut u = updater(&dir, keys);
+    u.open = true;
+    let ctx = egui::Context::default();
+    let mut mode = UpdateMode::Notify;
+    let mut out = Vec::new();
+    // (a window's first frame only measures it: the third is painted)
+    for _ in 0..3 {
+        let mut full = ctx.run_pass(egui::RawInput::default(), |ctx| {
+            u.window(ctx, &mut mode);
+        });
+        full.textures_delta.clear();
+        out.clear();
+        for c in &full.shapes {
+            walk(&c.shape, &mut out);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    out
+}
+
+/// The Updates window: only weak keys pinned, it says the build cannot
+/// check and offers no check; a usable key beside them, it does not say so.
 #[test]
-fn the_vectors_forged_signatures_are_refused() {
+fn only_weak_keys_pinned_the_updates_window_offers_no_check() {
+    const NO_KEY: &str = "no release-signing key";
+    let all: Vec<[u8; 32]> = FOURTEEN.iter().map(|h| hex(h)).collect();
+    for keys in FOURTEEN.iter().map(|h| vec![hex(h)]).chain([all.clone()]) {
+        let shown = window_texts(keys);
+        assert!(
+            shown.iter().any(|t| t.contains(NO_KEY)),
+            "a weak key taken for usable: {shown:?}"
+        );
+        assert!(
+            !shown.iter().any(|t| t.contains("Check")),
+            "a check offered: {shown:?}"
+        );
+    }
+    let mut keys = all;
+    keys.push([1u8; 32]);
+    let shown = window_texts(keys);
+    assert!(
+        shown
+            .iter()
+            .any(|t| t.contains("This is axross-files-matrix")),
+        "the window not painted: {shown:?}"
+    );
+    assert!(
+        !shown.iter().any(|t| t.contains(NO_KEY)),
+        "a usable key taken for none: {shown:?}"
+    );
+}
+
+fn keys_of(v: &Value, case: &Value) -> Vec<[u8; 32]> {
+    case["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| key_named(v, n.as_str().unwrap()))
+        .collect()
+}
+
+/// Every signature vector of release-spec through the updater's verifier:
+/// the signature classes (sig-length, no-usable-key, sig-invalid) as the
+/// spec says, among them each weak key's forgery - alone "no usable key",
+/// beside a real key "sig-invalid" - and every other case's signature
+/// verifies (its class is a later check: the size bound before it,
+/// MAX_SUMS_BYTES at the download, and the content after it).
+#[test]
+fn every_signature_vector_is_classed_as_the_spec_says() {
     let v = vectors();
-    let mut seen = 0;
+    let (mut sig_cases, mut weak_cases, mut verified) = (0, 0, 0);
     for c in v["sums_cases"].as_array().unwrap() {
         let id = c["id"].as_str().unwrap();
-        if !(id.starts_with("sig-weak-") || id.starts_with("sig-zero-")) {
-            continue;
-        }
-        seen += 1;
-        let keys: Vec<[u8; 32]> = c["keys"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|n| key_named(&v, n.as_str().unwrap()))
-            .collect();
+        let keys = keys_of(&v, c);
         let sums = base64_decode(c["sums"].as_str().unwrap()).unwrap();
         let sig = base64_decode(c["sig"].as_str().unwrap()).unwrap();
         let r = verify_signature(&sums, &sig, &keys);
-        match c["expect"].as_str().unwrap() {
-            "ok" => assert!(r.is_ok(), "{id}: {r:?}"),
+        let expect = c["expect"].as_str().unwrap();
+        if id.starts_with("sig-weak-") || id.starts_with("sig-zero-") {
+            weak_cases += 1;
+        }
+        match expect {
+            "sig-length" => {
+                sig_cases += 1;
+                let e = r.expect_err(id);
+                assert!(e.contains("not an Ed25519 signature"), "{id}: {e}");
+            }
             "no-usable-key" => {
+                sig_cases += 1;
                 let e = r.expect_err(id);
                 assert!(e.contains("no usable release key"), "{id}: {e}");
             }
             "sig-invalid" => {
+                sig_cases += 1;
                 let e = r.expect_err(id);
                 assert!(e.contains("is not signed"), "{id}: {e}");
             }
-            other => panic!("{id}: unexpected class {other}"),
+            "too-large" => {
+                assert!(sums.len() as u64 > update::MAX_SUMS_BYTES, "{id}");
+            }
+            _ => {
+                verified += 1;
+                assert!(r.is_ok(), "{id} ({expect}): {r:?}");
+            }
         }
     }
-    assert!(seen >= 25, "only {seen} weak-key vectors");
+    // (99e14e8: 3 sig-length, 14 no-usable-key, 19 sig-invalid; 27 of the
+    // weak and zero keys; 89 whose signature verifies, 15 of them "ok")
+    assert!(sig_cases >= 36, "only {sig_cases} signature vectors");
+    assert!(weak_cases >= 27, "only {weak_cases} weak-key vectors");
+    assert!(verified >= 89, "only {verified} vectors verified");
+}
+
+/// release-spec's Ed25519 cases (RFC 8032, S + L, non-canonical R, ...):
+/// the updater's verifier takes exactly the valid ones.
+#[test]
+fn the_ed25519_vectors_verify_as_the_spec_says() {
+    let v = vectors();
+    let cases = v["ed25519_cases"].as_array().unwrap();
+    assert!(cases.len() >= 10, "only {} Ed25519 vectors", cases.len());
+    let bytes = |s: &Value| -> Vec<u8> {
+        let s = s.as_str().unwrap();
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    };
+    for c in cases {
+        let id = c["id"].as_str().unwrap();
+        let public: [u8; 32] = bytes(&c["public"]).try_into().unwrap();
+        let r = verify_signature(&bytes(&c["msg"]), &bytes(&c["sig"]), &[public]);
+        assert_eq!(r.is_ok(), c["valid"].as_bool().unwrap(), "{id}: {r:?}");
+    }
 }
 
 /// Each of the 14: a forgery with `R` a small-order point and `S` = 0 is
@@ -262,10 +391,11 @@ fn a_forged_signature_for_each_of_the_fourteen_is_refused() {
     }
 }
 
-/// The signer: `scripts/sign_release.py`'s pinned keys leave every weak
-/// key out (nothing is ever signed for one) and keep a real one.
+/// The signer (SPEC.md R6): `scripts/sign_release.py` refuses pins holding
+/// any of the 14 weak keys or a release-spec TEST key - beside the real key
+/// too - and takes the real key alone.
 #[test]
-fn the_signer_takes_no_weak_key_from_the_pins() {
+fn the_signer_refuses_pins_with_a_weak_or_a_test_key() {
     let python = ["/usr/bin/python3", "/usr/local/bin/python3"]
         .into_iter()
         .find(|p| std::path::Path::new(p).exists());
@@ -278,40 +408,83 @@ fn the_signer_takes_no_weak_key_from_the_pins() {
         let bytes: Vec<String> = k.iter().map(|b| format!("0x{b:02x}")).collect();
         format!("[{}]", bytes.join(", "))
     };
-    let mut pins = String::from("pub const TRUSTED_KEYS: &[[u8; 32]] = &[\n");
+    let pins = |keys: &[[u8; 32]]| {
+        let mut text = String::from("pub const TRUSTED_KEYS: &[[u8; 32]] = &[\n");
+        for k in keys {
+            text += &format!("    {},\n", rust_array(k));
+        }
+        text + "];\n"
+    };
+    let v = vectors();
+    let mut cases: Vec<(String, Vec<[u8; 32]>, &str)> = Vec::new();
     for h in FOURTEEN {
-        pins += &format!("    {},\n", rust_array(&hex(h)));
+        cases.push((format!("{h} alone"), vec![hex(h)], "weak key"));
+        cases.push((
+            format!("{h} beside the real key"),
+            vec![UPDATE_PUBLIC_KEY, hex(h)],
+            "weak key",
+        ));
     }
-    pins += &format!("    {},\n];\n", rust_array(&UPDATE_PUBLIC_KEY));
-    let file = std::env::temp_dir().join(format!("afm-weak-pins-{}.rs", std::process::id()));
-    std::fs::write(&file, pins).unwrap();
+    for name in ["test", "other"] {
+        let k = key_named(&v, name);
+        cases.push((
+            format!("test key {name}"),
+            vec![UPDATE_PUBLIC_KEY, k],
+            "TEST key",
+        ));
+    }
+    cases.push(("the real key".into(), vec![UPDATE_PUBLIC_KEY], ""));
+    let dir = scratch("signer");
+    std::fs::create_dir_all(&dir).unwrap();
+    let files: Vec<std::path::PathBuf> = cases
+        .iter()
+        .enumerate()
+        .map(|(i, (_, keys, _))| {
+            let f = dir.join(format!("pins-{i}.rs"));
+            std::fs::write(&f, pins(keys)).unwrap();
+            f
+        })
+        .collect();
+    // (one line per pins file: "refused <why>" or "keys <hex> ...")
     let code = "import importlib.util, sys\n\
+                from pathlib import Path\n\
                 spec = importlib.util.spec_from_file_location('sign_release', sys.argv[1])\n\
                 m = importlib.util.module_from_spec(spec)\n\
                 spec.loader.exec_module(m)\n\
-                from pathlib import Path\n\
-                print(' '.join(k.hex() for k in m.pinned_keys(Path(sys.argv[2]))))\n\
-                print(' '.join(h for h in sys.argv[3:] if not m.weak_key(bytes.fromhex(h))))\n";
+                for f in sys.argv[2:]:\n\
+                \x20   try:\n\
+                \x20       print('keys', *(k.hex() for k in m.pinned_keys(Path(f))))\n\
+                \x20   except SystemExit as e:\n\
+                \x20       print('refused', e)\n";
     let out = std::process::Command::new(python)
         .args(["-I", "-c", code, script])
-        .arg(&file)
-        .args(FOURTEEN)
+        .args(&files)
         .output()
         .unwrap();
-    let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_dir_all(&dir);
     assert!(
         out.status.success(),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
     let text = String::from_utf8(out.stdout).unwrap();
-    let mut lines = text.lines();
-    assert_eq!(lines.next(), Some(update::hex(&UPDATE_PUBLIC_KEY).as_str()));
-    assert_eq!(
-        lines.next(),
-        Some(""),
-        "the signer takes a weak key for usable"
-    );
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), cases.len(), "{text}");
+    for ((what, _, why), line) in cases.iter().zip(&lines) {
+        if why.is_empty() {
+            assert_eq!(
+                *line,
+                format!("keys {}", update::hex(&UPDATE_PUBLIC_KEY)),
+                "{what}"
+            );
+        } else {
+            assert!(line.starts_with("refused "), "{what}: {line}");
+            assert!(
+                line.contains(why) && line.contains("refused"),
+                "{what}: {line}"
+            );
+        }
+    }
 }
 
 fn base64_decode(text: &str) -> Option<Vec<u8>> {

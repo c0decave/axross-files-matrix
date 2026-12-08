@@ -101,12 +101,6 @@ pub const UPDATE_PUBLIC_KEY: [u8; 32] = [
 /// RELEASING.md.)
 pub const TRUSTED_KEYS: &[[u8; 32]] = &[UPDATE_PUBLIC_KEY];
 
-/// Whether a real release key is pinned (not the placeholder, nor any
-/// other weak key).
-pub fn signing_key_set() -> bool {
-    usable_key(TRUSTED_KEYS)
-}
-
 /// Whether one of *keys* can verify at all: one that is not weak
 /// ([`weak_key`]).
 pub fn usable_key(keys: &[[u8; 32]]) -> bool {

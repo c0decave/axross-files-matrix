@@ -13,12 +13,14 @@ fly through, Matrix style, with real file access.
   not only the all-zero placeholder. ring accepts a forged signature
   (`R` a small-order point, `S` = 0) for such a key. `SHA256SUMS.sig` is
   verified with the usable pinned keys only; none left: refused ("no
-  usable release key"), and the updater does not check at all.
-  `scripts/sign_release.py` takes no weak key from the pins either. Today's
+  usable release key"), and the updater does not check at all, neither
+  by itself nor from the menu, its window saying so.
+  `scripts/sign_release.py` refuses pins holding a weak key or a
+  release-spec TEST key. Today's
   pin is a real key: this was not exploitable, the refusal is now
-  complete. Tests: `tests/weak_keys.rs`, with release-spec's vectors
-  (`tests/data/release-spec/vectors.json`, byte for byte axross-shared
-  99e14e8's).
+  complete. Tests: `tests/weak_keys.rs`, with every signature and
+  Ed25519 vector of release-spec (`tests/data/release-spec/vectors.json`,
+  byte for byte axross-shared 99e14e8's).
 
 ## 0.2.0 - 2026-12-05
 
