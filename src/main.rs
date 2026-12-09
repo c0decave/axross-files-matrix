@@ -291,21 +291,19 @@ fn main() -> eframe::Result {
         axross_files_matrix::settings::config_dir().join(axross_files_matrix::settings::FILE);
     let saved = axross_files_matrix::settings::load(&settings_path).0;
     let size = saved.window.unwrap_or([1280.0, 800.0]);
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
+    // (macOS: no default app menu - its Quit took ⌘Q past the question;
+    // src/macos_menu.rs)
+    let mut options = axross_files_matrix::macos_menu::window_options(
+        egui::ViewportBuilder::default()
             .with_title("axross files matrix")
             .with_app_id("axross-files-matrix")
             .with_inner_size(size)
             .with_min_inner_size([640.0, 420.0]),
-        // (the dedicated GPU unless the settings say otherwise)
-        wgpu_options: axross_files_matrix::gpu::configuration(
-            axross_files_matrix::gpu::Preference::from_key(&saved.gpu),
-        ),
-        // (macOS: no default app menu - its Quit took ⌘Q past the
-        // question; src/macos_menu.rs)
-        event_loop_builder: axross_files_matrix::macos_menu::event_loop_hook(),
-        ..Default::default()
-    };
+    );
+    // (the dedicated GPU unless the settings say otherwise)
+    options.wgpu_options = axross_files_matrix::gpu::configuration(
+        axross_files_matrix::gpu::Preference::from_key(&saved.gpu),
+    );
     let result = eframe::run_native(
         "axross-files-matrix",
         options,

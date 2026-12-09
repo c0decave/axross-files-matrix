@@ -29,7 +29,8 @@ fly through, Matrix style, with real file access.
 - **macOS: ⌘Q is the window's.** The window starts without winit's default
   app menu, whose "Quit axross-files-matrix" took ⌘Q before the window saw
   it and ended the program past the question; now ⌘Q asks like Ctrl+Q
-  elsewhere. The app menu's Hide and Services are gone with it. The Dock's
+  elsewhere. Gone with it: the app menu (the program's name in the menu bar) with its About, Services, Hide (⌘H), Hide Others (⌥⌘H), Show All and Quit (there was no Edit or
+  Window menu: copy and paste are unchanged). The Dock's
   Quit and logging out still end the program without asking (the caches
   and settings are written on the way out); tests/macos_menu.rs checks the
   menu on the CI's Mac.
