@@ -68,7 +68,7 @@ haben **kein** VR.
 ### B) Selbst bauen
 
 ```sh
-git clone -b v0.2.0 https://github.com/c0decave/axross-files-matrix.git
+git clone -b v0.2.1 https://github.com/c0decave/axross-files-matrix.git
 cd axross-files-matrix
 cargo build --release --features vr
 ```

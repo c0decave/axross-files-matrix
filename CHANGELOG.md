@@ -3,7 +3,10 @@
 axross-files-matrix turns the data on your mountpoints into a 3D city you
 fly through, Matrix style, with real file access.
 
-## Unreleased
+## 0.2.1 - 2026-12-09
+
+Quit and Ctrl+Q (⌘Q), the updater refusing every weak release key,
+serde_json 1.0.157 and serde 1.0.228.
 
 ### Added
 - **Quit** on the desktop: a *Quit* button in the bar (its keys in its
@@ -51,6 +54,19 @@ fly through, Matrix style, with real file access.
   complete. Tests: `tests/weak_keys.rs`, with every signature and
   Ed25519 vector of release-spec (`tests/data/release-spec/vectors.json`,
   byte for byte axross-shared 99e14e8's).
+- **serde_json 1.0.157** (RUSTSEC-2026-0649, RUSTSEC-2026-0650): 1.0.154
+  let a `RawValue` built from a map hold text that is not one JSON value,
+  and a crafted `$serde_json::private::RawValue` input overflow the stack
+  past the 128-level limit (`raw_value` is on here). 1.0.157 checks every
+  `RawValue` when it is made. The requirement is 1.0.157, so
+  `cargo install` gets the fix too. A young release, taken into the
+  supply-chain gate after a review of the whole 1.0.154..1.0.157 diff.
+
+### Changed
+- **serde 1.0.228** (with serde_core and serde_derive): 1.0.229 was
+  yanked on crates.io on 2026-12-08, and the gate refuses a yanked crate;
+  1.0.228 is the last release reviewed in the axross family. No change to
+  the program.
 
 ## 0.2.0 - 2026-12-05
 
