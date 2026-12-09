@@ -1214,7 +1214,7 @@ fn the_release_key_is_pinned() {
         "7Q1+QXpJXtHCjQa9yR65Ht9Bk/AURDLu7vfeJYN1kT4="
     );
     assert!(TRUSTED_KEYS.contains(&UPDATE_PUBLIC_KEY));
-    assert!(signing_key_set());
+    assert!(usable_key(TRUSTED_KEYS));
 }
 
 #[test]

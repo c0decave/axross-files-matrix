@@ -152,8 +152,9 @@ impl Updater {
     /// turns them off.
     pub fn tick(&mut self, ctx: &egui::Context, mode: UpdateMode) {
         self.mode = mode;
-        // (no release key pinned yet: nothing could be verified - no check)
-        if self.source.keys.iter().all(|k| *k == [0u8; 32]) {
+        // (no usable release key pinned: nothing could be verified - no
+        // check; a weak key is none - update::weak_key)
+        if !update::usable_key(&self.source.keys) {
             return;
         }
         // (by themselves no more: a download of theirs under way stops)
@@ -295,7 +296,9 @@ impl Updater {
     }
 
     pub fn check(&mut self, ctx: &egui::Context) {
-        if self.busy() {
+        // (no usable release key pinned - none, or only weak ones,
+        // update::weak_key: nothing could be verified, nothing is fetched)
+        if self.busy() || !update::usable_key(&self.source.keys) {
             return;
         }
         self.stage = Stage::Checking;
@@ -571,9 +574,9 @@ impl Updater {
                     ui.hyperlink_to("The releases on GitHub", update::RELEASES_PAGE);
                     return;
                 }
-                if self.source.keys.iter().all(|k| *k == [0u8; 32]) {
-                    // (the release key is not pinned yet: nothing could be
-                    // verified, so nothing is fetched)
+                if !update::usable_key(&self.source.keys) {
+                    // (no usable release key is pinned - none, or only weak
+                    // ones: nothing could be verified, so nothing is fetched)
                     ui.label("This build has no release-signing key yet: it cannot check updates. Get new releases from GitHub.");
                     ui.hyperlink_to("The releases on GitHub", update::RELEASES_PAGE);
                     return;

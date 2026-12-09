@@ -35,6 +35,23 @@ fly through, Matrix style, with real file access.
   and settings are written on the way out); tests/macos_menu.rs checks the
   menu on the CI's Mac.
 
+### Security
+- **The updater skips every weak release key**, as the shared release
+  spec (axross-shared release-spec, SPEC.md R6) asks: all 14 weak Ed25519
+  public keys of the reviewed list - the 8 small-order points and the 6
+  non-canonical encodings - and every other non-canonical one (y >= p),
+  not only the all-zero placeholder. ring accepts a forged signature
+  (`R` a small-order point, `S` = 0) for such a key. `SHA256SUMS.sig` is
+  verified with the usable pinned keys only; none left: refused ("no
+  usable release key"), and the updater does not check at all, neither
+  by itself nor from the menu, its window saying so.
+  `scripts/sign_release.py` refuses pins holding a weak key or a
+  release-spec TEST key. Today's
+  pin is a real key: this was not exploitable, the refusal is now
+  complete. Tests: `tests/weak_keys.rs`, with every signature and
+  Ed25519 vector of release-spec (`tests/data/release-spec/vectors.json`,
+  byte for byte axross-shared 99e14e8's).
+
 ## 0.2.0 - 2026-12-05
 
 VR as a preview, two new designs, low detail.

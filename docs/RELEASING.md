@@ -15,8 +15,13 @@ its Ed25519 public half (base64
 `7Q1+QXpJXtHCjQa9yR65Ht9Bk/AURDLu7vfeJYN1kT4=`), and `TRUSTED_KEYS` lists
 it. Its private half stays on the maintainer's machine, outside every
 checkout, in a folder of mode 0700; CI never sees it. A test checks the
-pinned key; another that an all-zero key verifies nothing (the program
-then checks for no update and only points to the releases page).
+pinned key; others (`tests/weak_keys.rs`) that no weak key verifies
+anything - the all-zero placeholder, the other small-order points and the
+non-canonical encodings (`update::weak_key`, axross-shared release-spec
+R6; the program, with only such keys pinned, checks for no update and
+only points to the releases page) - and that none is pinned;
+`scripts/sign_release.py` refuses pins holding a weak key or a
+release-spec TEST key.
 
 - A new key (only to replace or rotate this one) is made on the
   maintainer's machine: `scripts/sign_release.py keygen --key
