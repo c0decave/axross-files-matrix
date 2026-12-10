@@ -295,7 +295,8 @@ axross-files-matrix -- -odd-name    # after `--` every argument is a folder
 ```
 
 `--help` lists every option. Started from a terminal it goes to the
-background (`--foreground` keeps it there).
+background (`--foreground` keeps it there, and so do `--debug`, `--frame-stats` and
+`--debug-lod`, which write to the terminal).
 
 **Sources** (the bar's button) lists the islands with what their walks
 found. A folder is added there by its path (`~` is the home folder): it is

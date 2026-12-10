@@ -44,7 +44,8 @@ a name that starts with a dash.
                     every name made up (replace, the default) or hidden
                     (hide) - for screenshots and showing the program (F9 in
                     the window; --dump-city takes it too)
-  --foreground, -F  stay in the terminal (else it goes to the background)
+  --foreground, -F  stay in the terminal (else it goes to the background;
+                    --debug, --frame-stats and --debug-lod stay there too)
   --debug           more in the log file, and on stderr. The log, and
                     crash.log beside it: ~/.local/state/axross-files-matrix/
                     logs (macOS ~/Library/Logs/axross-files-matrix, Windows

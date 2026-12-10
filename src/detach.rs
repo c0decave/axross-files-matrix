@@ -51,15 +51,34 @@ pub fn is_child() -> bool {
     std::env::var_os(CHILD).is_some()
 }
 
+/// The options that keep a start in the terminal: --foreground / -F, and
+/// the ones that write to stderr - --debug (the log), --frame-stats and
+/// --debug-lod.
+pub const STAY: &[&str] = &[
+    "--foreground",
+    "-F",
+    "--debug",
+    "--frame-stats",
+    "--debug-lod",
+];
+
+/// Whether `args` ask to stay in the terminal ([`STAY`]; after `--` every
+/// argument is a folder).
+pub fn stays(args: &[String]) -> bool {
+    args.iter()
+        .take_while(|a| *a != "--")
+        .any(|a| STAY.contains(&a.as_str()))
+}
+
 /// Whether a start with `args` goes to the background: on Unix, from a
 /// terminal (stdin, stdout or stderr one; AXROSS_FILES_MATRIX_ASSUME_TTY in the
-/// tests), not with --foreground / -F, not as the child itself.
+/// tests), not with an option of [`STAY`], not as the child itself.
 pub fn wanted(args: &[String]) -> bool {
     use std::io::IsTerminal;
     if !cfg!(unix) || is_child() {
         return false;
     }
-    if args.iter().any(|a| a == "--foreground" || a == "-F") {
+    if stays(args) {
         return false;
     }
     std::env::var_os("AXROSS_FILES_MATRIX_ASSUME_TTY").is_some()
@@ -292,5 +311,30 @@ impl ReadyPipe {
 
     pub fn wait(self, _wait: std::time::Duration) -> Readiness {
         Readiness::Starting
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stays;
+
+    fn args(s: &str) -> Vec<String> {
+        s.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn foreground_and_the_stderr_options_stay_in_the_terminal() {
+        for a in [
+            "--foreground /data",
+            "-F",
+            "--debug",
+            "--frame-stats",
+            "--debug-lod /x",
+        ] {
+            assert!(stays(&args(a)), "{a}");
+        }
+        assert!(!stays(&args("/data --no-mcp")));
+        // (after `--` every argument is a folder)
+        assert!(!stays(&args("-- --debug")));
     }
 }
