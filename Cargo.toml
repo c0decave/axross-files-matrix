@@ -17,6 +17,8 @@ dirs = "7.0.0"
 eframe = "0.37.0"
 egui = "0.37"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+# (already in the lock through eframe and wgpu: the log file - src/diag.rs)
+log = "0.4.35"
 # (already in the lock through png: the viewer inflates PDF streams and
 # gzip archives with it, each to a bound - src/viewer.rs)
 miniz_oxide = "0.8.9"

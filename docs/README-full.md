@@ -165,6 +165,9 @@ start is left after five tries, said in Sources (*try again*).
 
 ## Troubleshooting
 
+- **The window hangs**: `kill -USR1 <pid>` writes every thread's stack to
+  `crash.log` (see [Logs and crash reports](#logs-and-crash-reports)); attach
+  it to the bug report.
 - **No window, or a slow one**: `axross-files-matrix --adapters` lists
   every GPU adapter and API found and the one used; paste it into a bug
   report (see [GPU](#gpu)).
@@ -193,6 +196,49 @@ start is left after five tries, said in Sources (*try again*).
   and send 10 s of its output.
 - **The picture dims for a moment**: the flash guard veiled a part of the
   picture that was about to flash ([docs/FLASH_SAFETY.md](FLASH_SAFETY.md)).
+
+## Logs and crash reports
+
+The log files are in
+
+| | |
+|---|---|
+| Linux | `~/.local/state/axross-files-matrix/logs/` (`$XDG_STATE_HOME/axross-files-matrix/logs/` when that is set) |
+| macOS | `~/Library/Logs/axross-files-matrix/` |
+| Windows | `%LOCALAPPDATA%\axross-files-matrix\logs\` |
+
+- `axross-files-matrix.log` - what the program does; `--debug` writes more, also to the terminal. Five
+  files of at most 5 MB (`axross-files-matrix.log.1` … `.4`).
+- `crash.log` - a line for every start (version, process id, time, platform), every panic with
+  its place and stack, and the thread dumps below. It moves to `crash.log.1` at 1 MB.
+
+The files are readable by you only (0600). They hold no file contents, typed text, messages or
+passwords: thread names, the program's own step names and code addresses. The home folder is
+written as `~`.
+
+**The window hangs?** Write every thread's stack into `crash.log`, and the program goes on:
+
+```sh
+kill -USR1 <pid>        # Linux, macOS; the pid is in crash.log's last start line
+```
+
+On Windows, in PowerShell, with the pid from crash.log (it lists every thread by name, without
+stacks):
+
+```powershell
+[System.Threading.EventWaitHandle]::OpenExisting('Local\axross-files-matrix-diag-<pid>').Set()
+```
+
+When the window stops answering for 5 seconds (a frame that does not end, or a frame asked for
+that does not come), the program writes one such dump by itself and a warning to the log; once
+per hang. `AXROSS_DIAG_STALL_SECS=N` changes the 5 seconds (`0`: off).
+
+The release programs carry no symbol names, so a stack shows `axross-files-matrix+0x1a2b3c`. Those offsets
+match a build of the same version with `CARGO_PROFILE_RELEASE_STRIP=false`; `addr2line -f -C -e
+<that build> 0x1a2b3c` (Linux) or `atos` (macOS) names the functions. The step names
+(`phases: frame > ui > …`) usually say enough without that. Please attach `crash.log` to a bug
+report about a hang or a crash.
+
 
 ## GPU
 
