@@ -352,14 +352,14 @@ change at a time.
 - **Matrix** (the default): green glass towers with lit windows, code
   running down the tallest, the digital rain in the sky, scanlines.
   Flights go up, across and down.
-- **Datastream** - a 90s film cyberspace: every building (and every far
+- **Datastream** - a 90s film cyberspace in the style of *Hackers* (1995): every building (and every far
   folder standing as one block) is a dark blue glass tower carrying lines
   of glowing text in its type's colour; now and then a soft stream of
   light rises slowly through a few columns of text; deep blue-black
   space with faint vertical streams of light all round. Flights are
   curved fly-throughs: the way bends aside between the structures, the
   view leans into the curve and banks a few degrees.
-- **Lightgrid** - a neon grid world: dark matte blocks traced by crisp
+- **Lightgrid** - a neon grid world in the style of *Tron*: dark matte blocks traced by crisp
   lines of light (their edges, a band under the top, a rim on the roof)
   in cyan, orange and white by type, a dark glossy floor with an emissive
   grid, a teal haze and a still line of light on the horizon, a soft

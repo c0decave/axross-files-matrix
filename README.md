@@ -1,9 +1,9 @@
 # axross-files-matrix
 
 The data on your mountpoints as a 3D city you fly through - Matrix style,
-with real file access: folders are districts, files are buildings, every
+or *Hackers* style (Datastream), or *Tron* style (Lightgrid) - with real file access: folders are districts, files are buildings, every
 mount (and, with [axross](https://github.com/c0decave/axross), every remote
-system) an island. Linux, macOS and Windows; VR as a preview.
+system) an island. Linux, macOS and Windows; VR (OpenXR) as a preview.
 
 ![Flying over a city of 200 000 files under the digital rain](https://raw.githubusercontent.com/c0decave/axross-files-matrix/main/docs/matrix.png)
 
@@ -19,6 +19,14 @@ system) an island. Linux, macOS and Windows; VR as a preview.
   <tr>
     <td><img src="https://raw.githubusercontent.com/c0decave/axross-files-matrix/main/docs/design-datastream.png" alt="The Datastream design: towers of glowing text in deep blue space"></td>
     <td><img src="https://raw.githubusercontent.com/c0decave/axross-files-matrix/main/docs/design-lightgrid.png" alt="The Lightgrid design: edge-lit blocks on a glossy neon grid"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Datastream</b> - a <i>Hackers</i>-style 90s cyberspace</td>
+    <td align="center"><b>Lightgrid</b> - a <i>Tron</i>-style neon grid world</td>
+  </tr>
+  <tr>
+    <td><img src="https://raw.githubusercontent.com/c0decave/axross-files-matrix/main/docs/design-datastream-street.png" alt="Datastream among the towers: their lines of text near by"></td>
+    <td><img src="https://raw.githubusercontent.com/c0decave/axross-files-matrix/main/docs/design-lightgrid-street.png" alt="Lightgrid among the blocks: their traced lines and roof rims"></td>
   </tr>
 </table>
 
