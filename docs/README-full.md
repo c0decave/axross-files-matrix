@@ -214,18 +214,18 @@ The log files are in
 
 The files are readable by you only (0600). They hold no file contents, typed text, messages or
 passwords: thread names, the program's own step names and code addresses. The home folder is
-written as `~`.
+written as `~`. (`~/.cache/axross-files-matrix/detached.log` is another file: what a start from a terminal said while it went to the background. `--vr` writes the log and crash.log too.)
 
 **The window hangs?** Write every thread into `crash.log`, and the program goes on. The program's own threads come
 with their stacks; threads of libraries (audio, graphics drivers) are never interrupted, only
 listed with their state:
 
 ```sh
-kill -USR1 <pid>        # Linux, macOS; the pid is in crash.log's last start line
+kill -USR1 <pid>        # Linux, macOS; pgrep -f axross-files-matrix lists the pids
 ```
 
-On Windows, in PowerShell, with the pid from crash.log (it lists every thread by name, without
-stacks):
+On Windows, in PowerShell, the line from crash.log's start line of that run (it lists every
+thread by name, without stacks):
 
 ```powershell
 [System.Threading.EventWaitHandle]::OpenExisting('Local\axross-files-matrix-diag-<pid>').Set()
@@ -233,7 +233,8 @@ stacks):
 
 When the window stops answering for 5 seconds (a frame that does not end, or a frame asked for
 that does not come), the program writes one such dump by itself and a warning to the log; once
-per hang. `AXROSS_DIAG_STALL_SECS=N` changes the 5 seconds (`0`: off).
+per hang. `AXROSS_DIAG_STALL_SECS=N` changes the 5 seconds (`0`: off). A program stopped
+(Ctrl+Z, a debugger) is not taken for a hang, and watching ends when the window closes.
 
 The release programs carry no symbol names, so a stack shows `axross-files-matrix+0x1a2b3c`. Those offsets
 match a build of the same version with `CARGO_PROFILE_RELEASE_STRIP=false`; `addr2line -f -C -e

@@ -182,6 +182,9 @@ impl App {
         let _ = std::thread::Builder::new()
             .name("afm-viewer".into())
             .spawn(move || {
+                crate::diag::register_thread();
+                let _phase = crate::diag::phase("view a file");
+
                 let r = viewer::open(&*source, &name, &progress);
                 let _ = tx.send(Bg::Viewer(seq, Box::new(r)));
                 wake();

@@ -16,6 +16,9 @@ fly through, Matrix style, with real file access.
   Rust tools (axross-shared `diag/diag.rs`, kept by `kit.lock`); no new dependency.
 - `--debug`, `--frame-stats` and `--debug-lod` keep the window's start in the terminal, as
   `--foreground` does: they write to it (src/detach.rs).
+- The log of a start from a terminal (what it said while going to the background) is now
+  `~/.cache/axross-files-matrix/detached.log`, not to be taken for the program's log; `--vr`
+  writes the log and crash.log too.
 
 ## 0.2.1 - 2026-12-09
 

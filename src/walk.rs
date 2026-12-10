@@ -178,27 +178,31 @@ impl Walker {
         let c = cancel.clone();
         let _ = std::thread::Builder::new()
             .name(format!("afm-walk-{island:x}"))
-            .spawn(move || match source {
-                Source::Local {
-                    root,
-                    skip,
-                    auto_depth,
-                } => walk_local(root, skip, auto_depth, limits, out, req_rx, c),
-                Source::Mcp {
-                    client,
-                    backend,
-                    root,
-                    lazy,
-                } => walk_mcp(client, backend, root, lazy, limits, out, req_rx, c),
-                Source::Synthetic { files, seed } => synthetic(files, seed, out),
-                Source::Demo { place, seed, scale } => {
-                    let now = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0, |d| d.as_secs() as i64);
-                    emit_demo(crate::demo::entries(place, seed, scale, now), out)
-                }
-                Source::System { kind, root } => {
-                    emit_system(crate::systree::read(kind, &root), out)
+            .spawn(move || {
+                crate::diag::register_thread();
+                let _phase = crate::diag::phase("walk a folder tree");
+                match source {
+                    Source::Local {
+                        root,
+                        skip,
+                        auto_depth,
+                    } => walk_local(root, skip, auto_depth, limits, out, req_rx, c),
+                    Source::Mcp {
+                        client,
+                        backend,
+                        root,
+                        lazy,
+                    } => walk_mcp(client, backend, root, lazy, limits, out, req_rx, c),
+                    Source::Synthetic { files, seed } => synthetic(files, seed, out),
+                    Source::Demo { place, seed, scale } => {
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |d| d.as_secs() as i64);
+                        emit_demo(crate::demo::entries(place, seed, scale, now), out)
+                    }
+                    Source::System { kind, root } => {
+                        emit_system(crate::systree::read(kind, &root), out)
+                    }
                 }
             });
         Walker {
@@ -988,6 +992,9 @@ fn walk_local(
         let _ = std::thread::Builder::new()
             .name(format!("afm-read-{k}"))
             .spawn(move || {
+                crate::diag::register_thread();
+                let _phase = crate::diag::phase("read a folder");
+
                 loop {
                     let job = {
                         let guard = rx.lock().unwrap_or_else(|p| p.into_inner());

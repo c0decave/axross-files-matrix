@@ -87,6 +87,9 @@ opens in axross, L the legend, H the help. Read-only: nothing on any disk
 is changed.";
 
 fn main() -> eframe::Result {
+    // (first, before any thread: SIGUSR1 - the thread dump - goes to diag's
+    // own thread only, never to a library's: src/diag.rs)
+    axross_files_matrix::diag::early();
     // (the viewer's readers in a process of their own: no window, no
     // terminal, its limits set there)
     if std::env::args_os()
@@ -125,7 +128,19 @@ fn main() -> eframe::Result {
     // GPU the headset is on)
     if all.first().is_some_and(|a| a == "--vr") {
         #[cfg(feature = "vr")]
-        std::process::exit(axross_files_matrix::vr::run::main(&all[1..]));
+        {
+            // (the log, crash.log and kill -USR1 for the VR loop too; it
+            // draws no egui frames, so the stall watchdog stays idle)
+            let mut diag = axross_files_matrix::diag::Config::new(
+                "axross-files-matrix",
+                env!("CARGO_PKG_VERSION"),
+            );
+            diag.targets = vec!["axross_files_matrix"];
+            axross_files_matrix::diag::init(diag);
+            let code = axross_files_matrix::vr::run::main(&all[1..]);
+            axross_files_matrix::diag::gui_closed();
+            std::process::exit(code);
+        }
         #[cfg(not(feature = "vr"))]
         {
             eprintln!(
@@ -337,6 +352,8 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     );
+    // (the window is gone: a slow end is no stall)
+    axross_files_matrix::diag::gui_closed();
     if result.is_err() && offloaded {
         // (the dedicated GPU asked for, and no window came of it: once
         // more without asking - never no window at all)

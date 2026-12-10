@@ -1033,6 +1033,9 @@ impl Sampler {
         let _ = std::thread::Builder::new()
             .name("afm-hw-sample".into())
             .spawn(move || {
+                crate::diag::register_thread();
+                let _phase = crate::diag::phase("sample the hardware");
+
                 #[cfg(target_os = "linux")]
                 {
                     let root = std::path::Path::new("/");

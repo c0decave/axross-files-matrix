@@ -50,6 +50,8 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        // (the window closes: the stall watchdog stops - src/diag.rs)
+        crate::diag::gui_closed();
         self.save_all();
     }
 }

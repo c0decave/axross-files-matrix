@@ -33,7 +33,7 @@ pub const CHILD: &str = "AXROSS_FILES_MATRIX_DETACHED";
 pub(crate) const READY_FD: &str = "AXROSS_FILES_MATRIX_READY_FD";
 
 /// Where a detached program writes what it says: `~/.cache/axross-files-matrix/
-/// axross-files-matrix.log` (macOS: `~/Library/Caches/axross-files-matrix/axross-files-matrix.log`; or
+/// detached.log` (macOS: `~/Library/Caches/axross-files-matrix/detached.log`; or
 /// a folder of the user's own in the temporary directory).
 pub fn log_path() -> PathBuf {
     // (no cache folder: the user's own under the temporary one - a log in
@@ -43,7 +43,7 @@ pub fn log_path() -> PathBuf {
             || crate::cache::private_temp("axross-files-matrix"),
             |d| d.join("axross-files-matrix"),
         )
-        .join("axross-files-matrix.log")
+        .join("detached.log")
 }
 
 /// Whether this process is the detached child.
