@@ -49,7 +49,7 @@ a name that starts with a dash.
                     crash.log beside it: ~/.local/state/axross-files-matrix/
                     logs (macOS ~/Library/Logs/axross-files-matrix, Windows
                     %LOCALAPPDATA%\\axross-files-matrix\\logs). kill -USR1
-                    <pid> writes every thread's stack to crash.log; a window
+                    <pid> writes every thread (its own with stacks) to crash.log; a window
                     that stops answering for 5 s writes one by itself
   --dump-city DIR   walk DIR, lay it out, print the city (text, or --json),
                     down to --depth N levels (default 3); no window

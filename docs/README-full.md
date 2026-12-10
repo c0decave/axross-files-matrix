@@ -165,7 +165,7 @@ start is left after five tries, said in Sources (*try again*).
 
 ## Troubleshooting
 
-- **The window hangs**: `kill -USR1 <pid>` writes every thread's stack to
+- **The window hangs**: `kill -USR1 <pid>` writes every thread (its own with stacks) to
   `crash.log` (see [Logs and crash reports](#logs-and-crash-reports)); attach
   it to the bug report.
 - **No window, or a slow one**: `axross-files-matrix --adapters` lists
@@ -216,7 +216,9 @@ The files are readable by you only (0600). They hold no file contents, typed tex
 passwords: thread names, the program's own step names and code addresses. The home folder is
 written as `~`.
 
-**The window hangs?** Write every thread's stack into `crash.log`, and the program goes on:
+**The window hangs?** Write every thread into `crash.log`, and the program goes on. The program's own threads come
+with their stacks; threads of libraries (audio, graphics drivers) are never interrupted, only
+listed with their state:
 
 ```sh
 kill -USR1 <pid>        # Linux, macOS; the pid is in crash.log's last start line
