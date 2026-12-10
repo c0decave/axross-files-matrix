@@ -41,7 +41,8 @@ release-spec TEST key.
 1. Before the tag, on `main`:
    - the version in `Cargo.toml` and `Cargo.lock`, a `## X.Y.Z - DATE`
      section in `CHANGELOG.md` (the release's notes are that section);
-   - the README (short) and `docs/README-full.md` say what the release has
+   - the README (short), `docs/README-full.md` and its topic files
+     (`docs/INSTALL.md`, `docs/VR.md`, ...) say what the release has
      (what is a preview, which file has VR), and `docs/VR-LINUX.de.md`
      points at the release and the tag, not a branch;
    - `cargo fmt --all --check`; `cargo clippy --all-targets -- -D warnings`

@@ -1,7 +1,7 @@
 //! The keys, in one table: what moves the camera, and what every key and
 //! mouse gesture does. The camera's input is read from [`MOVES`]; the
 //! first-start hint and the Help window are made from [`HINT`] and
-//! [`HELP`]; a test holds the README's table of controls to [`HELP`].
+//! [`HELP`]; a test holds the table of controls (docs/KEYS.md) to [`HELP`].
 
 use egui::Key;
 
@@ -105,7 +105,7 @@ pub fn axes(held: [bool; 8]) -> ([f32; 3], f32) {
 pub const HINT: &str =
     "WASD fly · Q/E turn · Space/C up/down · F orbit · / search · T teleport · Home back · H help";
 
-/// The Help window's rows: the keys, what they do (the README's table of
+/// The Help window's rows: the keys, what they do (docs/KEYS.md's table of
 /// controls says the same).
 pub const HELP: &[(&str, &str)] = &[
     ("W A S D", "fly forward, left, back, right (arrows too)"),
@@ -248,9 +248,9 @@ mod tests {
 
     #[test]
     fn the_readme_s_controls_say_what_help_says() {
-        // (each Help row's keys stand in the README's table of controls)
-        let readme = include_str!("../docs/README-full.md");
-        let table = &readme[readme.find("### Controls").expect("the controls")..];
+        // (each Help row's keys stand in the table of controls, docs/KEYS.md)
+        let readme = include_str!("../docs/KEYS.md");
+        let table = &readme[readme.find("## Controls").expect("the controls")..];
         for (keys, _) in HELP {
             let first = keys.split(" / ").next().unwrap_or(keys);
             assert!(
