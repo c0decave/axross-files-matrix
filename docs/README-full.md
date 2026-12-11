@@ -216,9 +216,11 @@ The files are readable by you only (0600). They hold no file contents, typed tex
 passwords: thread names, the program's own step names and code addresses. The home folder is
 written as `~`. (`~/.cache/axross-files-matrix/detached.log` is another file: what a start from a terminal said while it went to the background. `--vr` writes the log and crash.log too.)
 
-**The window hangs?** Write every thread into `crash.log`, and the program goes on. The program's own threads come
-with their stacks; threads of libraries (audio, graphics drivers) are never interrupted, only
-listed with their state:
+**The window hangs?** Write every thread into `crash.log`, and the program goes on. The
+window's thread comes with its stack; the program's other threads with their names, their steps
+(`phases:`) and what the system says they wait on; threads of libraries likewise. Only the
+window's thread is interrupted for its stack, so no other thread's work is disturbed (macOS:
+every thread's stack, read while it is held for a moment):
 
 ```sh
 kill -USR1 <pid>        # Linux, macOS; pgrep -f axross-files-matrix lists the pids
