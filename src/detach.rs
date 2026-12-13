@@ -33,7 +33,7 @@ pub const CHILD: &str = "AXROSS_FILES_MATRIX_DETACHED";
 pub(crate) const READY_FD: &str = "AXROSS_FILES_MATRIX_READY_FD";
 
 /// Where a detached program writes what it says: `~/.cache/axross-files-matrix/
-/// axross-files-matrix.log` (macOS: `~/Library/Caches/axross-files-matrix/axross-files-matrix.log`; or
+/// detached.log` (macOS: `~/Library/Caches/axross-files-matrix/detached.log`; or
 /// a folder of the user's own in the temporary directory).
 pub fn log_path() -> PathBuf {
     // (no cache folder: the user's own under the temporary one - a log in
@@ -43,7 +43,7 @@ pub fn log_path() -> PathBuf {
             || crate::cache::private_temp("axross-files-matrix"),
             |d| d.join("axross-files-matrix"),
         )
-        .join("axross-files-matrix.log")
+        .join("detached.log")
 }
 
 /// Whether this process is the detached child.
@@ -51,15 +51,34 @@ pub fn is_child() -> bool {
     std::env::var_os(CHILD).is_some()
 }
 
+/// The options that keep a start in the terminal: --foreground / -F, and
+/// the ones that write to stderr - --debug (the log), --frame-stats and
+/// --debug-lod.
+pub const STAY: &[&str] = &[
+    "--foreground",
+    "-F",
+    "--debug",
+    "--frame-stats",
+    "--debug-lod",
+];
+
+/// Whether `args` ask to stay in the terminal ([`STAY`]; after `--` every
+/// argument is a folder).
+pub fn stays(args: &[String]) -> bool {
+    args.iter()
+        .take_while(|a| *a != "--")
+        .any(|a| STAY.contains(&a.as_str()))
+}
+
 /// Whether a start with `args` goes to the background: on Unix, from a
 /// terminal (stdin, stdout or stderr one; AXROSS_FILES_MATRIX_ASSUME_TTY in the
-/// tests), not with --foreground / -F, not as the child itself.
+/// tests), not with an option of [`STAY`], not as the child itself.
 pub fn wanted(args: &[String]) -> bool {
     use std::io::IsTerminal;
     if !cfg!(unix) || is_child() {
         return false;
     }
-    if args.iter().any(|a| a == "--foreground" || a == "-F") {
+    if stays(args) {
         return false;
     }
     std::env::var_os("AXROSS_FILES_MATRIX_ASSUME_TTY").is_some()
@@ -292,5 +311,30 @@ impl ReadyPipe {
 
     pub fn wait(self, _wait: std::time::Duration) -> Readiness {
         Readiness::Starting
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stays;
+
+    fn args(s: &str) -> Vec<String> {
+        s.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn foreground_and_the_stderr_options_stay_in_the_terminal() {
+        for a in [
+            "--foreground /data",
+            "-F",
+            "--debug",
+            "--frame-stats",
+            "--debug-lod /x",
+        ] {
+            assert!(stays(&args(a)), "{a}");
+        }
+        assert!(!stays(&args("/data --no-mcp")));
+        // (after `--` every argument is a folder)
+        assert!(!stays(&args("-- --debug")));
     }
 }

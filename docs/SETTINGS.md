@@ -17,7 +17,10 @@ axross-files-matrix --benchmark          # frame times on this machine (see GPU.
 
 - `--help` lists every option.
 - Started from a terminal it goes to the background (`--foreground` or `-F`
-  keeps it there).
+  keeps it there, and so do `--debug`, `--frame-stats` and `--debug-lod`, which write to it);
+  what it says meanwhile goes to `~/.cache/axross-files-matrix/detached.log` (macOS
+  `~/Library/Caches/axross-files-matrix/detached.log`). The program's own log:
+  [LOGS.md](LOGS.md).
 - An unknown option is an error, with the one likely meant.
 
 | Option | |

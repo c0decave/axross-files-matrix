@@ -1,7 +1,7 @@
 .\" SPDX-License-Identifier: Apache-2.0
 .\" The options are those of `axross-files-matrix --help` (src/main.rs);
 .\" tests/packaging.rs checks that every one of them is here.
-.TH AXROSS-FILES-MATRIX 1 "2026-12-13" "axross-files-matrix 0.2" "User Commands"
+.TH AXROSS-FILES-MATRIX 1 "2026-12-13" "axross-files-matrix 0.2.2" "User Commands"
 .SH NAME
 axross-files-matrix \- the data on your mountpoints as a 3D city you fly through
 .SH SYNOPSIS
@@ -86,6 +86,11 @@ screenshots; F9 in the window.
 .BR \-F ", " \-\-foreground
 Stay in the terminal (else it goes to the background).
 .TP
+.B \-\-debug
+More in the log file, and on stderr; stays in the terminal as
+\fB\-\-foreground\fR does (so do \fB\-\-frame\-stats\fR and
+\fB\-\-debug\-lod\fR).
+.TP
 .BI \-\-dump\-city " DIR"
 Walk \fIDIR\fR, lay it out and print the city (text, or
 .BR \-\-json ),
@@ -134,7 +139,17 @@ Up/Page Down), Shift faster, the wheel a speed factor, right drag or M
 looks around, F free flight or orbit, / search, N the next hit, T teleport,
 1\-9 saved spots (Ctrl saves), Home the first view, Z frames the chosen
 island, O opens in axross, L the legend, H the help, Ctrl+Q quit.
+.SH SIGNALS
+.TP
+.B SIGUSR1
+Writes every thread into \fIcrash.log\fR (the window's thread with its
+stack) and the window goes on. The same dump is written by itself when the
+window stops answering for 5 seconds.
 .SH ENVIRONMENT
+.TP
+.B AXROSS_DIAG_STALL_SECS
+Seconds without an answer from the window before the dump above (default
+5; 0 turns the watchdog off).
 .TP
 .BR WGPU_ADAPTER_NAME ", " WGPU_BACKEND ", " WGPU_POWER_PREF
 The GPU by a part of its name, the API (vulkan, metal, dx12, gl), the
@@ -147,6 +162,17 @@ Set to 1, true, yes or on: no check for new releases in the background.
 In a build with the Cargo feature \fBsystem-certs\fR: the certificate
 bundle and folders https connections trust (else the system's bundle).
 .SH FILES
+.TP
+.I ~/.local/state/axross-files-matrix/logs/axross-files-matrix.log
+The program's log (\fB$XDG_STATE_HOME\fR/axross-files-matrix/logs when
+that is set; five files of at most 5 MB, mode 0600).
+.TP
+.I ~/.local/state/axross-files-matrix/logs/crash.log
+A line for every start, every panic with its stack, and the thread dumps
+(see \fBSIGNALS\fR).
+.TP
+.I ~/.cache/axross-files-matrix/detached.log
+What a start from a terminal said while it went to the background.
 .TP
 .I /etc/axross-files-matrix/no-update-check
 When it exists, the program never checks GitHub for new releases (a

@@ -2,6 +2,12 @@
 
 Back to the [full README](README-full.md#troubleshooting).
 
+## The window hangs
+
+`kill -USR1 <pid>` (Linux, macOS) writes every thread, the window's with its stack, to
+`crash.log` and the window goes on; a window that stops answering for 5 s writes one by itself.
+Attach `crash.log` to the bug report ([LOGS.md](LOGS.md)).
+
 ## No window, or a slow one
 
 Run `axross-files-matrix --adapters` and paste it into the bug report

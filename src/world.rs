@@ -366,6 +366,9 @@ impl LayoutWorker {
         let _ = std::thread::Builder::new()
             .name("afm-layout".into())
             .spawn(move || {
+                crate::diag::register_thread();
+                let _phase = crate::diag::phase("lay the city out");
+
                 while let Ok(first) = jobs.recv() {
                     // the newest per island (and kind of work)
                     let mut layouts: HashMap<u64, Job> = HashMap::new();
@@ -468,6 +471,9 @@ pub fn load_cache(
     let _ = std::thread::Builder::new()
         .name("afm-cache".into())
         .spawn(move || {
+            crate::diag::register_thread();
+            let _phase = crate::diag::phase("read the walk cache");
+
             let got = cache::load(&dir, &key).map(|(h, t)| (h.saved, t));
             let _ = tx.send((id, got));
             wake();

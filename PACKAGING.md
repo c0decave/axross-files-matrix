@@ -57,6 +57,20 @@ The window's Wayland app id and X11 class are `axross-files-matrix`, as
 the desktop entry's `StartupWMClass`. Check the files with
 `appstreamcli validate --pedantic` and `desktop-file-validate` (the CI does).
 
+## Logs and crash reports
+
+In the user's own folders; nothing system-wide (no `/var/log`, no daemon):
+
+- the log `~/.local/state/axross-files-matrix/logs/axross-files-matrix.log` (`$XDG_STATE_HOME`
+  when set; five files of 5 MB) and `crash.log` beside it (starts, panics, thread dumps), both
+  mode 0600;
+- `~/.cache/axross-files-matrix/detached.log`: what a start from a terminal said in the
+  background.
+
+`kill -USR1 <pid>` writes a thread dump into `crash.log` (the program goes on); a hung window
+writes one by itself after 5 s (`AXROSS_DIAG_STALL_SECS`, `0` off). A package needs no
+configuration for either: [Logs and crash reports](docs/LOGS.md).
+
 ## Tests
 
 No test reaches the internet: the updater's tests use a fake GitHub, the

@@ -64,6 +64,12 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.2.2" date="2026-12-13">
+      <description>
+        <p>A log file and crash.log with thread dumps (kill -USR1, and by itself when the window stops answering); Cargo features, a man page and AppStream metainfo for distributions; owned_ttf_parser 0.25.3.</p>
+      </description>
+      <url type="details">https://github.com/c0decave/axross-files-matrix/releases/tag/v0.2.2</url>
+    </release>
     <release version="0.2.1" date="2026-12-09">
       <description>
         <p>Quit and Ctrl+Q (Command+Q on macOS), the updater refusing every weak release key, serde_json 1.0.157 and serde 1.0.228.</p>

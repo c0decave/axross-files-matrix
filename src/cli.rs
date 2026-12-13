@@ -90,6 +90,8 @@ pub struct Window {
     /// The level of detail's state over the view and on stderr
     /// (`--debug-lod`: what a flicker on another GPU is made of).
     pub debug_lod: bool,
+    /// More in the log file, and on stderr (`--debug`; src/diag.rs).
+    pub debug: bool,
 }
 
 impl Default for Window {
@@ -107,6 +109,7 @@ impl Default for Window {
             demo: false,
             demo_scale: 1.0,
             debug_lod: false,
+            debug: false,
         }
     }
 }
@@ -151,6 +154,7 @@ const WINDOW: &[(&str, bool)] = &[
     ("--demo", false),
     ("--demo-scale", true),
     ("--debug-lod", false),
+    ("--debug", false),
 ];
 const MODES: &[&str] = &[
     "--help",
@@ -445,6 +449,7 @@ fn window(raw: &[OsString], args: &[String], rest: &[OsString]) -> Result<Window
             "--foreground" | "-F" | "--after-update" => w.foreground = true,
             "--demo" => w.demo = true,
             "--debug-lod" => w.debug_lod = true,
+            "--debug" => w.debug = true,
             "--demo-scale" => {
                 w.demo_scale = number::<f32>(args, k)?.clamp(0.01, 20.0);
                 w.demo = true;
@@ -538,7 +543,11 @@ mod tests {
         let Ok(Command::Window(w)) = p("--debug-lod") else {
             panic!()
         };
-        assert!(w.debug_lod);
+        assert!(w.debug_lod && !w.debug);
+        let Ok(Command::Window(w)) = p("--debug /data") else {
+            panic!()
+        };
+        assert!(w.debug && !w.debug_lod);
         let e = p("--debuglod").unwrap_err().0;
         assert!(e.contains("did you mean --debug-lod?"), "{e}");
         assert!(p("--frobnicate").is_err());

@@ -44,7 +44,14 @@ a name that starts with a dash.
                     every name made up (replace, the default) or hidden
                     (hide) - for screenshots and showing the program (F9 in
                     the window; --dump-city takes it too)
-  --foreground, -F  stay in the terminal (else it goes to the background)
+  --foreground, -F  stay in the terminal (else it goes to the background;
+                    --debug, --frame-stats and --debug-lod stay there too)
+  --debug           more in the log file, and on stderr. The log, and
+                    crash.log beside it: ~/.local/state/axross-files-matrix/
+                    logs (macOS ~/Library/Logs/axross-files-matrix, Windows
+                    %LOCALAPPDATA%\\axross-files-matrix\\logs). kill -USR1
+                    <pid> writes every thread (the window's with its stack) to crash.log; a window
+                    that stops answering for 5 s writes one by itself
   --dump-city DIR   walk DIR, lay it out, print the city (text, or --json),
                     down to --depth N levels (default 3); no window
   --benchmark [N]   a city of N files (default 200000) flown through for
@@ -80,6 +87,9 @@ opens in axross, L the legend, H the help. Read-only: nothing on any disk
 is changed.";
 
 fn main() -> eframe::Result {
+    // (first, before any thread: SIGUSR1 - the thread dump - goes to diag's
+    // own thread only, never to a library's: src/diag.rs)
+    axross_files_matrix::diag::early();
     // (the viewer's readers in a process of their own: no window, no
     // terminal, its limits set there)
     if std::env::args_os()
@@ -118,7 +128,19 @@ fn main() -> eframe::Result {
     // GPU the headset is on)
     if all.first().is_some_and(|a| a == "--vr") {
         #[cfg(feature = "vr")]
-        std::process::exit(axross_files_matrix::vr::run::main(&all[1..]));
+        {
+            // (the log, crash.log and kill -USR1 for the VR loop too; it
+            // draws no egui frames, so the stall watchdog stays idle)
+            let mut diag = axross_files_matrix::diag::Config::new(
+                "axross-files-matrix",
+                env!("CARGO_PKG_VERSION"),
+            );
+            diag.targets = vec!["axross_files_matrix"];
+            axross_files_matrix::diag::init(diag);
+            let code = axross_files_matrix::vr::run::main(&all[1..]);
+            axross_files_matrix::diag::gui_closed();
+            std::process::exit(code);
+        }
         #[cfg(not(feature = "vr"))]
         {
             eprintln!(
@@ -287,6 +309,18 @@ fn main() -> eframe::Result {
         eprintln!("axross-files-matrix: the window cannot be opened: {missing}");
         std::process::exit(1);
     }
+    // the log file, crash.log (a header for this start, every panic), a
+    // dump of every thread on kill -USR1 and the GUI-stall watchdog - in the
+    // process that opens the window (src/diag.rs)
+    {
+        let mut diag = axross_files_matrix::diag::Config::new(
+            "axross-files-matrix",
+            env!("CARGO_PKG_VERSION"),
+        );
+        diag.debug = w.debug;
+        diag.targets = vec!["axross_files_matrix"];
+        axross_files_matrix::diag::init(diag);
+    }
     let settings_path =
         axross_files_matrix::settings::config_dir().join(axross_files_matrix::settings::FILE);
     let saved = axross_files_matrix::settings::load(&settings_path).0;
@@ -309,12 +343,17 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             let app = app::App::new(cc, opts);
+            // (the GUI-stall watchdog asks for a frame this way)
+            let ctx = cc.egui_ctx.clone();
+            axross_files_matrix::diag::set_waker(move || ctx.request_repaint());
             #[cfg(unix)]
             app::close_on_signals(&cc.egui_ctx);
             axross_files_matrix::detach::signal_ready();
             Ok(Box::new(app))
         }),
     );
+    // (the window is gone: a slow end is no stall)
+    axross_files_matrix::diag::gui_closed();
     if result.is_err() && offloaded {
         // (the dedicated GPU asked for, and no window came of it: once
         // more without asking - never no window at all)

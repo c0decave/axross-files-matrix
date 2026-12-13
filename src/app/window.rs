@@ -25,6 +25,9 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        // (the GUI-stall watchdog's heartbeat: src/diag.rs)
+        let _frame = crate::diag::heartbeat();
+        let _phase = crate::diag::phase("ui");
         // (a font the checks let through that still fails while a glyph is
         // drawn: the frame is caught, the fonts found are dropped for the
         // built-in ones, said so, and the window goes on)
@@ -40,10 +43,15 @@ impl eframe::App for App {
     /// Also while the window is minimised (`ui` is not called then): its
     /// close is held while an update is written.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // (the GUI-stall watchdog's heartbeat, also while minimised)
+        let _frame = crate::diag::heartbeat();
+        let _phase = crate::diag::phase("logic");
         self.hold_close(ctx);
     }
 
     fn on_exit(&mut self) {
+        // (the window closes: the stall watchdog stops - src/diag.rs)
+        crate::diag::gui_closed();
         self.save_all();
     }
 }

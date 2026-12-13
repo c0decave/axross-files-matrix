@@ -29,6 +29,7 @@ links to its topic file with every detail.
 | [VR](#vr) - [Privacy in VR](#privacy-in-vr) | [VR.md](VR.md), [VR-LINUX.de.md](VR-LINUX.de.md) |
 | [GPU](#gpu) | [GPU.md](GPU.md) |
 | [Troubleshooting](#troubleshooting) | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) |
+| [Logs and crash reports](#logs-and-crash-reports) | [LOGS.md](LOGS.md) |
 | [Building](#building) | [BUILDING.md](BUILDING.md), [PERFORMANCE.md](PERFORMANCE.md), [RELEASING.md](RELEASING.md) |
 | [Screenshots](#screenshots) - [Licence](#licence) | |
 
@@ -232,7 +233,21 @@ Details and benchmark options: [GPU.md](GPU.md).
 - **The picture dims for a moment**: the flash guard veiled a part about to
   flash.
 
+- **The window hangs**: `kill -USR1 <pid>` writes every thread to `crash.log`; attach it.
+
 How to read `--debug-lod`: [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+
+## Logs and crash reports
+
+- **Log**: `axross-files-matrix.log` in `~/.local/state/axross-files-matrix/logs/` (macOS
+  `~/Library/Logs/axross-files-matrix/`, Windows `%LOCALAPPDATA%\axross-files-matrix\logs\`);
+  `--debug` writes more, also to the terminal.
+- **crash.log** beside it: every start, every panic with its stack.
+- **A hang**: `kill -USR1 <pid>` writes every thread there and the window goes on (Windows: a
+  named event); the window's watchdog writes one dump by itself after 5 s without an answer.
+- Private (0600), no file contents or typed text; attach `crash.log` to a bug report.
+
+Paths, the dump, the watchdog, reading a stack: [LOGS.md](LOGS.md).
 
 ## Building
 

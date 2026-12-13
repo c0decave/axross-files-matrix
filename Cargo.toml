@@ -1,6 +1,6 @@
 [package]
 name = "axross-files-matrix"
-version = "0.2.1"
+version = "0.2.2"
 description = "The data on your mountpoints as a 3D city you fly through, Matrix style: local disks, every mount and axross's remote backends, with real file access"
 license = "Apache-2.0"
 repository = "https://github.com/c0decave/axross-files-matrix"
@@ -19,6 +19,8 @@ dirs = ">=6.0.0, <8"
 eframe = "0.37.0"
 egui = "0.37"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+# (already in the lock through eframe and wgpu: the log file - src/diag.rs)
+log = "0.4.35"
 # (already in the lock through flate2: the viewer inflates PDF streams and
 # gzip archives with it, each to a bound - src/viewer.rs)
 miniz_oxide = "0.9.1"

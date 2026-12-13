@@ -23,7 +23,12 @@ fn demo(s: &Scratch) -> Harness<'static, App> {
         .with_size(egui::vec2(1280.0, 800.0))
         .with_max_steps(16)
         .build_eframe(move |cc| App::new(cc, o));
+    let frames = axross_files_matrix::diag::frames();
     assert!(h.state_mut().settle(Duration::from_secs(60)));
+    h.run_steps(1);
+    // (every frame - logic and ui - is a heartbeat of the GUI-stall
+    // watchdog: src/diag.rs)
+    assert!(axross_files_matrix::diag::frames() > frames);
     h
 }
 

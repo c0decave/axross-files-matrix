@@ -913,6 +913,9 @@ fn preview_worker(rx: Receiver<PreviewJob>, tx: Sender<Bg>, wake: walk::Wake) {
         let started = std::thread::Builder::new()
             .name("afm-preview".into())
             .spawn(move || {
+                crate::diag::register_thread();
+                let _phase = crate::diag::phase("preview a file");
+
                 let p = preview::load(&job.at, &job.name, job.size, job.is_dir);
                 running
                     .lock()
@@ -1653,6 +1656,9 @@ impl App {
         let _ = std::thread::Builder::new()
             .name("afm-startup".into())
             .spawn(move || {
+                crate::diag::register_thread();
+                let _phase = crate::diag::phase("start up");
+
                 let found = world::startup(&*probe, &wants);
                 let _ = tx.send(Bg::Startup(gen_, Box::new(found)));
                 wake();
@@ -2115,6 +2121,9 @@ impl App {
         let _ = std::thread::Builder::new()
             .name("afm-mcp".into())
             .spawn(move || {
+                crate::diag::register_thread();
+                let _phase = crate::diag::phase("talk to axross's MCP server");
+
                 if let Some(c) = given {
                     // (the tests' server, connected already)
                     let result = c.backends(Duration::from_secs(30)).map(|b| {
@@ -2836,6 +2845,9 @@ impl App {
         let _ = std::thread::Builder::new()
             .name("afm-systems".into())
             .spawn(move || {
+                crate::diag::register_thread();
+                let _phase = crate::diag::phase("look for systems");
+
                 let _ = tx.send(Bg::Systems(client.systems(Duration::from_secs(30))));
                 wake();
             });
