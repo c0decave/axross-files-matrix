@@ -39,6 +39,7 @@ pub mod systree;
 #[doc(hidden)]
 pub mod testdir;
 pub mod theme;
+pub mod tls;
 pub mod tree;
 pub mod treemap;
 pub mod update;

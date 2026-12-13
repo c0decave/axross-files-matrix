@@ -8,6 +8,11 @@
 //! background off whatever the setting says. A check is one
 //! request to `api.github.com/repos/c0decave/axross-files-matrix/releases/latest`.
 //!
+//! A distribution's build leaves out the Cargo feature `updater` (a default
+//! one), or its package installs [`DISTRIBUTION_MARKER`]: then the program
+//! is [`Kind::Packaged`] - nothing is checked, fetched or replaced, the
+//! Updates window says the package manager updates it.
+//!
 //! Which file is fetched ([`Install`], [`asset_name`]):
 //!
 //! | how it runs                    | the release's file                           |
@@ -337,6 +342,21 @@ pub enum Kind {
     Source,
     /// No release file for this system.
     Unsupported,
+    /// Built without the feature `updater`, or installed by a
+    /// distribution's package ([`DISTRIBUTION_MARKER`] there): the package
+    /// manager updates it, the program never asks GitHub.
+    Packaged,
+}
+
+/// A distribution's package may install this file (Unix): its existence
+/// switches the update checks off as a build without the feature `updater`
+/// has them off.
+pub const DISTRIBUTION_MARKER: &str = "/etc/axross-files-matrix/no-update-check";
+
+/// Whether the package manager updates this program: built without the
+/// feature `updater`, or [`DISTRIBUTION_MARKER`] there.
+pub fn packaged() -> bool {
+    !cfg!(feature = "updater") || (cfg!(unix) && Path::new(DISTRIBUTION_MARKER).exists())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -366,13 +386,17 @@ impl Install {
     pub fn current() -> Install {
         let exe = std::env::current_exe().unwrap_or_default();
         let exe = fs::canonicalize(&exe).unwrap_or(exe);
-        detect(
+        let mut install = detect(
             std::env::consts::OS,
             std::env::consts::ARCH,
             &exe,
             std::env::var_os("APPIMAGE").map(PathBuf::from),
             std::env::var_os("APPDIR").map(PathBuf::from),
-        )
+        );
+        if packaged() {
+            install.kind = Kind::Packaged;
+        }
+        install
     }
 
     pub fn can_update(&self) -> bool {
@@ -412,6 +436,11 @@ impl Install {
                 "the releases have no program for {} on {}",
                 self.os, self.arch
             )),
+            Kind::Packaged => Some(
+                "installed by a package (built without the updater): \
+                 update it with the package manager"
+                    .into(),
+            ),
             _ => None,
         }
     }
@@ -633,7 +662,7 @@ pub struct Web {
 
 impl Default for Web {
     fn default() -> Self {
-        let config = ureq::Agent::config_builder()
+        let config = crate::tls::trusted(ureq::Agent::config_builder())
             .https_only(true)
             .max_redirects(0)
             .http_status_as_error(false)

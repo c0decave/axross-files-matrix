@@ -13,13 +13,15 @@ exclude = ["/docs/*.png", "/security/cargo_baseline", "/.github"]
 
 [dependencies]
 bytemuck = { version = "1.25.2", features = ["derive"] }
-dirs = "7.0.0"
+# (dirs 6 and 7 differ only in Windows's preference_dir, not used here:
+# either line builds - Debian and Fedora have 6)
+dirs = ">=6.0.0, <8"
 eframe = "0.37.0"
 egui = "0.37"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
-# (already in the lock through png: the viewer inflates PDF streams and
+# (already in the lock through flate2: the viewer inflates PDF streams and
 # gzip archives with it, each to a bound - src/viewer.rs)
-miniz_oxide = "0.8.9"
+miniz_oxide = "0.9.1"
 # (already in the lock through eframe: the benchmark's headless GPU)
 pollster = "1.0"
 # (already in the lock through rustls: the update's Ed25519 signature and
@@ -30,7 +32,12 @@ serde = { version = "1.0.228", features = ["derive"] }
 # drawn once on the fonts' thread before the window gets it - src/fonts.rs)
 skrifa = "0.44.0"
 serde_json = { version = "1.0.157", features = ["raw_value"] }
-ureq = { version = "3.5.1", default-features = false, features = ["rustls"] }
+# (rustls, its roots chosen by the features webpki-roots / system-certs)
+ureq = { version = "3.5.1", default-features = false, features = ["rustls-no-provider"] }
+# (the feature system-certs only, already in the lock through ureq: its
+# crypto provider, ring, named - without webpki-roots ureq picks none;
+# src/tls.rs)
+rustls = { version = "0.23.46", default-features = false, features = ["ring"], optional = true }
 # (the `vr` feature only: Khronos OpenXR, its loader found at run time
 # through libloading 0.9 - no vendor SDK; and raw Vulkan, already in the
 # lock through wgpu-hal, for the instance and device the runtime makes -
@@ -39,6 +46,20 @@ openxr = { version = "0.22.0", optional = true }
 ash = { version = "0.38.0", optional = true }
 
 [features]
+# Our own releases build the defaults. A distribution builds with
+# --no-default-features --features system-certs (PACKAGING.md): no update
+# check and the system's certificate store.
+default = ["updater", "webpki-roots"]
+# The check for new releases on GitHub and the signed self-update
+# (src/update.rs). Without it the program never asks GitHub: the package
+# manager updates it.
+updater = []
+# https trusts Mozilla's roots built into the program (the webpki-roots
+# crate).
+webpki-roots = ["ureq/rustls"]
+# https trusts the system's certificate store (SSL_CERT_FILE, SSL_CERT_DIR,
+# the CA bundle of the distribution - src/tls.rs); wins over webpki-roots.
+system-certs = ["dep:rustls"]
 # VR through Khronos OpenXR on the desktop's runtimes (SteamVR, Monado,
 # WiVRn): off by default - without it the program, its build and its
 # crates are as they were.
@@ -50,7 +71,7 @@ egui_kittest = { version = "0.37.0", features = ["wgpu", "snapshot", "eframe"] }
 [target.'cfg(unix)'.dependencies]
 # (already in the lock through the window crates: setsid and fcntl for going
 # to the background, as axross-amp does)
-libc = "0.2.191"
+libc = "0.2.186"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # (both already in the lock through eframe: the window's event loop without
