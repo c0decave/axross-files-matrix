@@ -45,6 +45,9 @@ kill -USR1 <pid>        # Linux, macOS; pgrep -f axross-files-matrix lists the p
   seconds, a frame asked for that does not come within 5 more - the program writes one such dump
   by itself and a warning to the log; once per hang.
 - `AXROSS_DIAG_STALL_SECS=N` changes the 5 seconds (`0`: off).
+- Its cost: a window that has nothing to draw draws one frame every 5 seconds (the one asked
+  for). On a GPU that is nothing to speak of; on a software renderer (llvmpipe) it is about one
+  frame's CPU time per 5 s.
 - A program stopped (Ctrl+Z, a debugger) is not taken for a hang; watching ends when the window
   closes.
 
