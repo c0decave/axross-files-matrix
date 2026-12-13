@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<component type="desktop-application">
+  <id>io.github.c0decave.axross-files-matrix</id>
+  <name>axross files matrix</name>
+  <summary>Fly through the data on your mountpoints as a 3D city</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <developer id="io.github.c0decave">
+    <name>c0decave</name>
+  </developer>
+  <description>
+    <p>
+      axross-files-matrix shows your mountpoints as a 3D city you fly through: folders are
+      districts, files are buildings, every mount an island. It walks hundreds of thousands of
+      files, grows the city while it walks and starts at once from its cache.
+    </p>
+    <p>
+      Three designs (Matrix rain, Datastream and Lightgrid), true-size mode to see where the
+      space went, colours by access and a search for setuid or world-writable files. A viewer
+      shows pictures, text, PDF, SQLite, archives and hex in the city. With axross installed,
+      its remote systems are islands too. The program is read-only: it changes nothing on any
+      disk.
+    </p>
+    <p>
+      The whole window is measured against flashes and held to WCAG 2.3.1 and 2.3.2.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.c0decave.axross-files-matrix.desktop</launchable>
+  <url type="homepage">https://github.com/c0decave/axross-files-matrix</url>
+  <url type="bugtracker">https://github.com/c0decave/axross-files-matrix/issues</url>
+  <url type="vcs-browser">https://github.com/c0decave/axross-files-matrix</url>
+  <provides>
+    <binary>axross-files-matrix</binary>
+  </provides>
+  <categories>
+    <category>Utility</category>
+    <category>FileTools</category>
+    <category>System</category>
+  </categories>
+  <keywords>
+    <keyword>disk usage</keyword>
+    <keyword>treemap</keyword>
+    <keyword>3D</keyword>
+    <keyword>files</keyword>
+  </keywords>
+  <content_rating type="oars-1.1"/>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/c0decave/axross-files-matrix/v0.2.1/docs/matrix.png</image>
+      <caption>Flying over a city of files under the digital rain</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/c0decave/axross-files-matrix/v0.2.1/docs/design-lightgrid.png</image>
+      <caption>The Lightgrid design</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/c0decave/axross-files-matrix/v0.2.1/docs/viewer.png</image>
+      <caption>The viewer beside a file's building</caption>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="0.2.1" date="2026-12-09">
+      <description>
+        <p>Quit and Ctrl+Q (Command+Q on macOS), the updater refusing every weak release key, serde_json 1.0.157 and serde 1.0.228.</p>
+      </description>
+      <url type="details">https://github.com/c0decave/axross-files-matrix/releases/tag/v0.2.1</url>
+    </release>
+    <release version="0.2.0" date="2026-12-05">
+      <description>
+        <p>VR as a preview, two new designs and a low-detail mode.</p>
+      </description>
+      <url type="details">https://github.com/c0decave/axross-files-matrix/releases/tag/v0.2.0</url>
+    </release>
+    <release version="0.1.0" date="2026-12-02">
+      <description>
+        <p>The first release.</p>
+      </description>
+      <url type="details">https://github.com/c0decave/axross-files-matrix/releases/tag/v0.1.0</url>
+    </release>
+  </releases>
+</component>

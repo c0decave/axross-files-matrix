@@ -3,6 +3,22 @@
 axross-files-matrix turns the data on your mountpoints into a 3D city you
 fly through, Matrix style, with real file access.
 
+## Unreleased
+
+### Added
+- Cargo features for distributions ([PACKAGING.md](PACKAGING.md)): `updater`
+  and `webpki-roots` (both default, our releases as before); `system-certs`
+  trusts the system's certificate store instead of the built-in roots.
+- A package's `/etc/axross-files-matrix/no-update-check` turns the update
+  checks off.
+- In the source tree: AppStream metainfo and a man page
+  (`packaging/linux/`).
+
+### Changed
+- `LICENSE` is the Apache-2.0 text verbatim; its copyright line is in
+  `NOTICE`, which every release archive carries.
+- `dirs` 6 or 7, `miniz_oxide` 0.9 (as Debian and Fedora have them).
+
 ## 0.2.1 - 2026-12-09
 
 Quit and Ctrl+Q (⌘Q), the updater refusing every weak release key,

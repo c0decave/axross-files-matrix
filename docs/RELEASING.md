@@ -41,6 +41,9 @@ release-spec TEST key.
 1. Before the tag, on `main`:
    - the version in `Cargo.toml` and `Cargo.lock`, a `## X.Y.Z - DATE`
      section in `CHANGELOG.md` (the release's notes are that section);
+   - a `<release>` entry at the top of
+     `packaging/linux/io.github.c0decave.axross-files-matrix.metainfo.xml`
+     (the distributions' AppStream data; `tests/packaging.rs` checks it);
    - the README (short), `docs/README-full.md` and its topic files
      (`docs/INSTALL.md`, `docs/VR.md`, ...) say what the release has
      (what is a preview, which file has VR), and `docs/VR-LINUX.de.md`

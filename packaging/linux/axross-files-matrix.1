@@ -1,0 +1,158 @@
+.\" SPDX-License-Identifier: Apache-2.0
+.\" The options are those of `axross-files-matrix --help` (src/main.rs);
+.\" tests/packaging.rs checks that every one of them is here.
+.TH AXROSS-FILES-MATRIX 1 "2026-12-13" "axross-files-matrix 0.2" "User Commands"
+.SH NAME
+axross-files-matrix \- the data on your mountpoints as a 3D city you fly through
+.SH SYNOPSIS
+.B axross-files-matrix
+.RI [ OPTIONS ]
+.RB [ \-\- ]
+.RI [ FOLDER ]...
+.br
+.B axross-files-matrix \-\-dump\-city
+.I FOLDER
+.RB [ \-\-json ]
+.RB [ \-\-depth
+.IR N ]
+.RB [ \-\-anonymous [ =hide | replace ]]
+.br
+.B axross-files-matrix \-\-benchmark
+.RI [ FILES ]
+.RB [ \-\-frames
+.IR N ]
+.RB [ \-\-size
+.IR W x H ]
+.RB [ \-\-all ]
+.RB [ \-\-flat ]
+.RB [ \-\-no\-msaa ]
+.RB [ \-\-no\-bloom ]
+.RB [ \-\-no\-guard ]
+.RB [ \-\-no\-sky ]
+.RB [ \-\-no\-post ]
+.RB [ \-\-path
+.IR P ]
+.RB [ \-\-design
+.IR D ]
+.RB [ \-\-low\-detail ]
+.RB [ \-\-json ]
+.br
+.B axross-files-matrix
+.BR \-\-help " | " \-\-version " | " \-\-self\-test " | " \-\-adapters
+.SH DESCRIPTION
+.B axross-files-matrix
+shows the file systems as a city: folders are districts, files are
+buildings, every mount an island. Without folders every mountpoint the
+system shows is an island (pseudo file systems hidden), with axross's remote
+backends when axross-headless-mcp or axross is installed, and the machine's
+own island in the middle. With folders: islands of those alone. After
+.B \-\-
+every argument is a folder, even a name that starts with a dash.
+The program is read-only: nothing on any disk is changed.
+.SH OPTIONS
+.TP
+.BI \-\-synthetic " N"
+A made-up city of \fIN\fR files (to look at, to measure).
+.TP
+.B \-\-no\-mcp
+Do not look for axross's MCP server.
+.TP
+.B \-\-no\-hardware
+No island of the machine.
+.TP
+.B \-\-no\-cache
+Neither read nor write the walk cache.
+.TP
+.B \-\-frame\-stats
+Times of the frames drawn to stderr, at most once a second.
+.TP
+.B \-\-fixed\-lod
+No adaptive level of detail (measurements).
+.TP
+.B \-\-debug\-lod
+The level of detail's state over the view and once a second on stderr.
+.TP
+.B \-\-demo
+The demo: a made-up town and computer; nothing of this machine's is read,
+no MCP server started.
+.B \-\-demo\-scale
+.I F
+makes it \fIF\fR times as big.
+.TP
+.BR \-\-anonymous [ =hide | replace ]
+Every name made up (replace, the default) or hidden (hide), for
+screenshots; F9 in the window.
+.TP
+.BR \-F ", " \-\-foreground
+Stay in the terminal (else it goes to the background).
+.TP
+.BI \-\-dump\-city " DIR"
+Walk \fIDIR\fR, lay it out and print the city (text, or
+.BR \-\-json ),
+down to
+.B \-\-depth
+\fIN\fR levels (default 3); no window.
+.TP
+.BR \-\-benchmark " [\fIN\fR]"
+A city of \fIN\fR files (default 200000) flown through for
+.B \-\-frames
+frames (600) at
+.B \-\-size
+(1920x1080), offscreen, no vsync; prints the adapter, boxes and draw calls
+per frame, CPU and frame times and peak memory.
+.B \-\-all
+draws every building,
+.B \-\-flat
+puts the files in one folder,
+.BR \-\-no\-msaa ", " \-\-no\-bloom ", " \-\-no\-guard ", " \-\-no\-sky
+leave out smooth edges, the bloom, the flash guard's measuring and the sky,
+.B \-\-no\-post
+all of them;
+.B \-\-path
+spiral|fly|orbit|teleport is the camera's way,
+.B \-\-design
+matrix|datastream|lightgrid the design and
+.B \-\-low\-detail
+its low detail;
+.B \-\-json
+prints JSON.
+.TP
+.B \-\-adapters
+Every GPU adapter found, API by API, and the one used.
+.TP
+.BR \-h ", " \-\-help
+Print the usage and the keys, and exit.
+.TP
+.B \-\-version
+Print the version and exit.
+.TP
+.B \-\-self\-test
+Used by the updater (a new release run once before it is put in place).
+.SH KEYS
+W A S D fly (faster the higher), Q/E turn, Space/C up and down (Page
+Up/Page Down), Shift faster, the wheel a speed factor, right drag or M
+looks around, F free flight or orbit, / search, N the next hit, T teleport,
+1\-9 saved spots (Ctrl saves), Home the first view, Z frames the chosen
+island, O opens in axross, L the legend, H the help, Ctrl+Q quit.
+.SH ENVIRONMENT
+.TP
+.BR WGPU_ADAPTER_NAME ", " WGPU_BACKEND ", " WGPU_POWER_PREF
+The GPU by a part of its name, the API (vulkan, metal, dx12, gl), the
+preference (high, low).
+.TP
+.B AXROSS_FILES_MATRIX_NO_UPDATE_CHECK
+Set to 1, true, yes or on: no check for new releases in the background.
+.TP
+.BR SSL_CERT_FILE ", " SSL_CERT_DIR
+In a build with the Cargo feature \fBsystem-certs\fR: the certificate
+bundle and folders https connections trust (else the system's bundle).
+.SH FILES
+.TP
+.I /etc/axross-files-matrix/no-update-check
+When it exists, the program never checks GitHub for new releases (a
+distribution's package may install it). A build without the Cargo feature
+\fBupdater\fR never checks either.
+.SH SEE ALSO
+.BR axross (1)
+.PP
+https://github.com/c0decave/axross-files-matrix
