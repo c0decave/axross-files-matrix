@@ -33,6 +33,7 @@ install -m 0644 -- "$HERE/packaging/axross-files-matrix.svg" "$APPDIR/usr/share/
 # (the licences: the program's and those of what it is built from)
 mkdir -p -- "$APPDIR/usr/share/doc/axross-files-matrix"
 install -m 0644 -- "$HERE/LICENSE" "$APPDIR/usr/share/doc/axross-files-matrix/LICENSE"
+install -m 0644 -- "$HERE/NOTICE" "$APPDIR/usr/share/doc/axross-files-matrix/NOTICE"
 install -m 0644 -- "$HERE/THIRD_PARTY_LICENSES.md" "$APPDIR/usr/share/doc/axross-files-matrix/THIRD_PARTY_LICENSES.md"
 # (appimagetool wants the entry and the icon at the AppDir's top as well)
 cp -- "$APPDIR/usr/share/applications/axross-files-matrix.desktop" "$APPDIR/axross-files-matrix.desktop"
