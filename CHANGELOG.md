@@ -3,7 +3,7 @@
 axross-files-matrix turns the data on your mountpoints into a 3D city you
 fly through, Matrix style, with real file access.
 
-## 0.2.2 - 2026-12-13
+## 0.2.2 - 2026-12-14
 
 Logs, crash.log and thread dumps (`kill -USR1`, a watchdog for a hung window); a
 distribution's build (Cargo features, PACKAGING.md, metainfo, man page); owned_ttf_parser
