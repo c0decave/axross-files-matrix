@@ -1,3 +1,5 @@
+**English** · [Deutsch](INSTALL_de.md) · [Polski](INSTALL_pl.md) · [Español](INSTALL_es.md)
+
 # Installing axross-files-matrix
 
 Back to the [full README](README-full.md#install).

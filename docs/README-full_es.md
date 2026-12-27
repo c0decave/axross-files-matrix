@@ -36,7 +36,7 @@ de las secciones enlazadas (en inglés) contienen cada detalle.
 - macOS no está notarizado: *Abrir igualmente* una vez.
 - Una comprobación de actualizaciones al día a GitHub; *Ajustes › Actualizaciones* la desactiva.
 
-Todos los archivos, los pasos de macOS y la comprobación de actualizaciones: [INSTALL.md](INSTALL.md).
+Todos los archivos, los pasos de macOS y la comprobación de actualizaciones: [INSTALL_es.md](INSTALL_es.md).
 
 ## Uso
 
@@ -58,7 +58,7 @@ axross-files-matrix --demo               # una ciudad inventada
 - **Abrir**: O en axross, Mayús+O con el programa predeterminado.
 - **Ayuda**: H o F1; Ctrl+Q (⌘Q) sale.
 
-Cada tecla y las reglas de salida: [KEYS.md](KEYS.md).
+Cada tecla y las reglas de salida: [KEYS_es.md](KEYS_es.md).
 
 ## Lo que ves
 

@@ -1,3 +1,5 @@
+**English** · [Deutsch](TROUBLESHOOTING_de.md) · [Polski](TROUBLESHOOTING_pl.md) · [Español](TROUBLESHOOTING_es.md)
+
 # Troubleshooting
 
 Back to the [full README](README-full.md#troubleshooting).

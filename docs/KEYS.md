@@ -1,3 +1,5 @@
+**English** · [Deutsch](KEYS_de.md) · [Polski](KEYS_pl.md) · [Español](KEYS_es.md)
+
 # Keys and controls
 
 Back to the [full README](README-full.md#use). The Help window (H / F1)

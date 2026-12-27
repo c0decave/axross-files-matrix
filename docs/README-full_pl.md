@@ -36,7 +36,7 @@ linkowanych sekcji (po angielsku) zawierają każdy szczegół.
 - macOS nie jest notaryzowany: jednorazowo *Otwórz mimo to*.
 - Jedno sprawdzenie aktualizacji dziennie w GitHubie; *Ustawienia › Aktualizacje* wyłącza je.
 
-Wszystkie pliki, kroki dla macOS i sprawdzanie aktualizacji: [INSTALL.md](INSTALL.md).
+Wszystkie pliki, kroki dla macOS i sprawdzanie aktualizacji: [INSTALL_pl.md](INSTALL_pl.md).
 
 ## Użycie
 
@@ -58,7 +58,7 @@ axross-files-matrix --demo               # wymyślone miasto
 - **Otwieranie**: O w axross, Shift+O programem domyślnym.
 - **Pomoc**: H lub F1; Ctrl+Q (⌘Q) kończy.
 
-Każdy klawisz i zasady zamykania: [KEYS.md](KEYS.md).
+Każdy klawisz i zasady zamykania: [KEYS_pl.md](KEYS_pl.md).
 
 ## Co widzisz
 

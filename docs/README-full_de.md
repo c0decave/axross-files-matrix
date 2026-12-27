@@ -36,7 +36,7 @@ verlinkter Abschnitte (englisch) enthalten jede Einzelheit.
 - macOS ist nicht notarisiert: einmal *Trotzdem öffnen*.
 - Eine Update-Prüfung pro Tag bei GitHub; *Einstellungen › Updates* schaltet sie ab.
 
-Alle Dateien, die macOS-Schritte und die Update-Prüfung: [INSTALL.md](INSTALL.md).
+Alle Dateien, die macOS-Schritte und die Update-Prüfung: [INSTALL_de.md](INSTALL_de.md).
 
 ## Benutzen
 
@@ -58,7 +58,7 @@ axross-files-matrix --demo               # eine erfundene Stadt
 - **Öffnen**: O in axross, Umschalt+O mit dem Standardprogramm.
 - **Hilfe**: H oder F1; Strg+Q (⌘Q) beendet.
 
-Jede Taste und die Regeln zum Beenden: [KEYS.md](KEYS.md).
+Jede Taste und die Regeln zum Beenden: [KEYS_de.md](KEYS_de.md).
 
 ## Was du siehst
 
