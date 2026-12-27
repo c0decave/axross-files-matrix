@@ -104,6 +104,9 @@ pub struct Settings {
     /// in a later release; until then this stays on whatever the file
     /// says - see [`Settings::effective_read_only`].)
     pub read_only: bool,
+    /// The language: "auto" (the system's, else German) or "de", "en",
+    /// "pl", "es" (`--lang` and `AXROSS_LANG` win; src/i18n.rs).
+    pub language: String,
     /// Ask "read-only or write?" before the flight starts.
     pub ask_mode_before_flight: bool,
     /// Show proc, sysfs, cgroup, tmpfs and the like as islands.
@@ -205,6 +208,7 @@ impl Default for Settings {
     fn default() -> Settings {
         Settings {
             read_only: true,
+            language: "auto".into(),
             ask_mode_before_flight: false,
             show_pseudo_mounts: false,
             show_bind_mounts: false,
@@ -357,6 +361,21 @@ pub enum Loaded {
     },
     /// The file was not good: set aside (where), defaults used.
     SetAside(PathBuf),
+}
+
+/// The language the settings file asks for, read before anything else (the
+/// first text is in it): `None` for "auto", no file, or a file that is not
+/// ours or not JSON - [`load`] says what is wrong with it later, once.
+pub fn language_setting(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !ours(path, &meta) || meta.len() > MAX_BYTES || !meta.is_file() {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf][..]).unwrap_or(&bytes);
+    let v: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let lang = v.get("language")?.as_str()?.trim().to_string();
+    (!lang.is_empty() && lang != "auto").then_some(lang)
 }
 
 /// Reads the settings at `path` (defaults where there is no file or no

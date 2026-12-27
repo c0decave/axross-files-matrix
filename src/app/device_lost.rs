@@ -72,10 +72,7 @@ impl App {
     /// Said once at the start of a program started again after a loss.
     pub(super) fn say_restarted_after_loss(&mut self) {
         if std::env::var_os(RESTARTED).is_some() {
-            self.toast(
-                "The GPU's device was lost (a driver reset, the GPU taken away): the program was started again"
-                    .into(),
-            );
+            self.toast(t!("toast.gpu_lost"));
         }
     }
 }

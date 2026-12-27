@@ -102,78 +102,47 @@ pub fn axes(held: [bool; 8]) -> ([f32; 3], f32) {
 }
 
 /// The first start's hint (and the Help window's first line).
-pub const HINT: &str =
-    "WASD fly · Q/E turn · Space/C up/down · F orbit · / search · T teleport · Home back · H help";
+pub fn hint() -> String {
+    t!("keys.hint")
+}
 
 /// The Help window's rows: the keys, what they do (docs/KEYS.md's table of
-/// controls says the same).
-pub const HELP: &[(&str, &str)] = &[
-    ("W A S D", "fly forward, left, back, right (arrows too)"),
-    ("Q / E", "turn left / right (orbit: round the point)"),
-    (
-        "Space / C",
-        "up / down (Page Up / Page Down, Ctrl alone down too)",
-    ),
-    (
-        "Shift",
-        "five times as fast, turns faster (flight is faster the higher it flies)",
-    ),
-    ("wheel", "flight speed factor; in orbit: zoom"),
-    ("right drag", "look around (fly) / turn (orbit)"),
-    ("M", "capture the mouse to look (Esc lets go)"),
-    ("F", "free flight / orbit and map"),
-    ("drag", "orbit: turn; Shift+drag or middle: pan"),
-    (
-        "click",
-        "choose (orbit: and fly there); double-click: fly there",
-    ),
-    (
-        "/ or Ctrl+F",
-        "search (text, a glob like *.iso, or by access: is:setuid, is:unreadable, is:world-writable, owner:root ...)",
-    ),
-    ("N / Enter", "fly to the next hit (Shift: teleport)"),
-    (
-        "T",
-        "teleport: other systems, islands, districts, spots, hits (Down/Up, Enter)",
-    ),
-    ("1 - 9", "jump to a saved spot"),
-    ("Ctrl+1 - 9", "save this spot"),
-    ("Home", "back to the first view (the biggest city, low)"),
-    ("Z", "frame the chosen island whole (kept while it grows)"),
-    (
-        "Overview",
-        "the map: the whole world from above (the bar's button)",
-    ),
-    (
-        "O / Shift+O",
-        "open in axross / with the default program (asks first for programs)",
-    ),
-    ("L", "the colour legend"),
-    (
-        "B",
-        "heights: skyline / logarithmic / true size (Shift+B: each island its own scale)",
-    ),
-    (
-        "P",
-        "colours: by type / by access (whose, what you may, set-id)",
-    ),
-    (
-        "V",
-        "view the chosen file here: pictures, text, PDF pages, sounds, archives, SQLite (Esc closes; arrows scroll, Left/Right turn pages)",
-    ),
-    (
-        "Esc",
-        "let the mouse go, close the menu and windows, give a connect up, then clear the choice",
-    ),
-    // (Quit's keys in this row's words, not a row of their own: a row
-    // more made the Help window's list longer - its scroll bar another
-    // picture - and the flash tests' random input read otherwise)
-    ("H / F1", "this help (Ctrl+Q quits; ⌘Q on macOS)"),
-    (
-        "F9",
-        "anonymous mode: every name made up or hidden (screenshots, showing the program)",
-    ),
-];
+/// controls says the same). The keys' names stay as they are on a keyboard;
+/// the words among them ("wheel", "drag") are translated.
+pub fn help() -> Vec<(String, String)> {
+    let key = |k: &str| k.to_string();
+    vec![
+        (key("W A S D"), t!("keys.help.fly")),
+        (key("Q / E"), t!("keys.help.turn")),
+        (key("Space / C"), t!("keys.help.updown")),
+        (key("Shift"), t!("keys.help.shift")),
+        (t!("keys.name.wheel"), t!("keys.help.wheel")),
+        (t!("keys.name.right_drag"), t!("keys.help.right_drag")),
+        (key("M"), t!("keys.help.capture")),
+        (key("F"), t!("keys.help.orbit")),
+        (t!("keys.name.drag"), t!("keys.help.drag")),
+        (t!("keys.name.click"), t!("keys.help.click")),
+        (t!("keys.name.search"), t!("keys.help.search")),
+        (key("N / Enter"), t!("keys.help.next_hit")),
+        (key("T"), t!("keys.help.teleport")),
+        (key("1 - 9"), t!("keys.help.spot_jump")),
+        (key("Ctrl+1 - 9"), t!("keys.help.spot_save")),
+        (key("Home"), t!("keys.help.home")),
+        (key("Z"), t!("keys.help.frame")),
+        (t!("keys.name.overview"), t!("keys.help.overview")),
+        (key("O / Shift+O"), t!("keys.help.open")),
+        (key("L"), t!("keys.help.legend")),
+        (key("B"), t!("keys.help.heights")),
+        (key("P"), t!("keys.help.colours")),
+        (key("V"), t!("keys.help.view")),
+        (key("Esc"), t!("keys.help.escape")),
+        // (Quit's keys in this row's words, not a row of their own: a row
+        // more made the Help window's list longer - its scroll bar another
+        // picture - and the flash tests' random input read otherwise)
+        (key("H / F1"), t!("keys.help.help")),
+        (key("F9"), t!("keys.help.anonymous")),
+    ]
+}
 
 #[cfg(test)]
 mod tests {
@@ -251,7 +220,9 @@ mod tests {
         // (each Help row's keys stand in the table of controls, docs/KEYS.md)
         let readme = include_str!("../docs/KEYS.md");
         let table = &readme[readme.find("## Controls").expect("the controls")..];
-        for (keys, _) in HELP {
+        crate::i18n::load(crate::CATALOGS, crate::i18n::Lang::En);
+        for (keys, _) in help() {
+            let keys = keys.as_str();
             let first = keys.split(" / ").next().unwrap_or(keys);
             assert!(
                 table

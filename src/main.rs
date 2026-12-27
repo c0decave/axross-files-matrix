@@ -11,80 +11,38 @@
 
 use axross_files_matrix::{app, cli, dump, update};
 
-const USAGE: &str = "axross-files-matrix [OPTIONS] [--] [FOLDER ...]
-       axross-files-matrix --dump-city FOLDER [--json] [--depth N] [--anonymous[=hide|replace]]
-       axross-files-matrix --benchmark [FILES] [--frames N] [--size WxH] [--all] [--flat] [--no-msaa]
-                           [--no-bloom] [--no-guard] [--no-sky] [--no-post] [--path P]
-                           [--design D] [--low-detail] [--json]
-       axross-files-matrix --help | --version | --self-test | --adapters
+/// `t!` for this file (the library's own is at its crate root).
+macro_rules! t {
+    ($k:expr $(, $n:ident = $v:expr)* $(,)?) => {
+        axross_files_matrix::i18n::tr(
+            $k,
+            &[$((stringify!($n), axross_files_matrix::i18n::Value::from($v))),*],
+        )
+    };
+}
 
-Without folders every mountpoint the system shows is an island (pseudo file
-systems hidden), with axross's remote backends when axross-headless-mcp or
-axross is installed, and the machine's own island in the middle. With
-folders: islands of those alone. After `--` everything is a folder, even
-a name that starts with a dash.
-
-  --synthetic N     a made-up city of N files (to look at, to measure)
-  --no-mcp          do not look for axross's MCP server
-  --no-hardware     no island of the machine
-  --no-cache        neither read nor write the walk cache
-  --frame-stats     times of the frames drawn to stderr, at most once a
-                    second (it makes no frames itself: an idle window
-                    reports nothing until something moves)
-  --fixed-lod       no adaptive level of detail (measurements)
-  --debug-lod       the level of detail's state over the view and once a
-                    second on stderr: districts changing form a second,
-                    boxes, the eye's height, the near plane and the depth,
-                    MSAA, the adapter and its API - to capture a flicker
-  --demo            the demo: a made-up town (a home folder, a NAS, a phone,
-                    a cloud bucket, a web server) and computer - nothing of
-                    this machine's is read, no MCP server started;
-                    --demo-scale F makes it F times as big
-  --anonymous[=hide|replace]
-                    every name made up (replace, the default) or hidden
-                    (hide) - for screenshots and showing the program (F9 in
-                    the window; --dump-city takes it too)
-  --foreground, -F  stay in the terminal (else it goes to the background;
-                    --debug, --frame-stats and --debug-lod stay there too)
-  --debug           more in the log file, and on stderr. The log, and
-                    crash.log beside it: ~/.local/state/axross-files-matrix/
-                    logs (macOS ~/Library/Logs/axross-files-matrix, Windows
-                    %LOCALAPPDATA%\\axross-files-matrix\\logs). kill -USR1
-                    <pid> writes every thread (the window's with its stack) to crash.log; a window
-                    that stops answering for 5 s writes one by itself
-  --dump-city DIR   walk DIR, lay it out, print the city (text, or --json),
-                    down to --depth N levels (default 3); no window
-  --benchmark [N]   a city of N files (default 200000) flown through for
-                    --frames frames (600) at --size (1920x1080), offscreen,
-                    no vsync: the adapter, boxes and draw calls per frame,
-                    CPU and whole-frame times (median, p95, p99) and
-                    where the CPU's time goes, the city's making, the peak
-                    memory; --all draws every building (no level of
-                    detail), --flat puts the files in one folder,
-                    --no-msaa draws without smooth edges, --no-bloom
-                    without the bloom, --no-guard without the flash
-                    guard's measuring, --no-sky without the sky and its
-                    rain, --no-post without all three (what each costs);
-                    --path spiral|fly|orbit|teleport the camera's way;
-                    --design matrix|datastream|lightgrid the design
-                    drawn, --low-detail with its low detail (one
-                    sample a pixel, the designs' detail as its mean);
-                    --json. Each frame is drawn into a texture (no window,
-                    no vsync) and waited for; the GPU's own time is said
-                    where the backend has timestamp queries
-  --adapters        every GPU adapter found, API by API, and the one used
-
-The GPU: a dedicated one by default (Settings > GPU); WGPU_ADAPTER_NAME
-picks one by a part of its name, WGPU_BACKEND the API (vulkan, metal,
-dx12, gl), WGPU_POWER_PREF (high, low) the preference.
-
-Keys: W A S D fly (faster the higher), Q / E turn left and right, Space /
-C up and down (Page Up / Page Down, Ctrl alone down too), Shift faster,
-the wheel a speed factor, right drag or M looks around, F switches free
-flight and orbit, / searches, N the next hit, T teleports, 1-9 saved spots
-(Ctrl saves), Home back to the first view, Z frames the chosen island, O
-opens in axross, L the legend, H the help. Read-only: nothing on any disk
-is changed.";
+/// The language, chosen before the first text: `--lang`, else the setting,
+/// else `AXROSS_LANG`, the system's, German (src/i18n.rs).
+fn start_language() {
+    let argv: Vec<String> = std::env::args_os()
+        .skip(1)
+        .take_while(|a| a != "--")
+        .map(|a| axross_files_matrix::fspath::os_to_string(&a))
+        .collect();
+    let cli_lang = match axross_files_matrix::i18n::lang_from_args(&argv) {
+        Ok(l) => l,
+        Err(msg) => {
+            axross_files_matrix::i18n::init(axross_files_matrix::CATALOGS, None);
+            eprintln!("axross-files-matrix: {msg}");
+            std::process::exit(2);
+        }
+    };
+    let path = axross_files_matrix::settings::config_dir().join(axross_files_matrix::settings::FILE);
+    let over = cli_lang
+        .map(|l| l.code().to_string())
+        .or_else(|| axross_files_matrix::settings::language_setting(&path));
+    axross_files_matrix::i18n::init(axross_files_matrix::CATALOGS, over.as_deref());
+}
 
 fn main() -> eframe::Result {
     // (first, before any thread: SIGUSR1 - the thread dump - goes to diag's
@@ -100,6 +58,7 @@ fn main() -> eframe::Result {
     }
     #[cfg(windows)]
     attach_to_the_terminal();
+    start_language();
     // (macOS: the window's event loop looked at - no menu item takes ⌘Q;
     // tests/macos_menu.rs)
     #[cfg(target_os = "macos")]
@@ -118,7 +77,7 @@ fn main() -> eframe::Result {
     // (an empty WGPU_BACKEND is "no API at all" to wgpu - no window, no
     // adapter: taken as unset, and said)
     if axross_files_matrix::gpu::empty_backend(std::env::var_os("WGPU_BACKEND").as_deref()) {
-        eprintln!("axross-files-matrix: WGPU_BACKEND is empty: taken as unset (any API)");
+        eprintln!("axross-files-matrix: {}", t!("cli.msg.wgpu_backend_empty"));
         // SAFETY: at the very start of main, before any thread of this
         // program exists
         unsafe { std::env::remove_var("WGPU_BACKEND") };
@@ -143,9 +102,7 @@ fn main() -> eframe::Result {
         }
         #[cfg(not(feature = "vr"))]
         {
-            eprintln!(
-                "axross-files-matrix: this build has no VR (it was built without the `vr` feature)"
-            );
+            eprintln!("axross-files-matrix: {}", t!("cli.msg.no_vr"));
             std::process::exit(2);
         }
     }
@@ -173,7 +130,7 @@ fn main() -> eframe::Result {
     };
     let w = match command {
         cli::Command::Help => {
-            println!("{USAGE}");
+            print!("{}", cli::help());
             return Ok(());
         }
         cli::Command::Version => {
@@ -183,7 +140,10 @@ fn main() -> eframe::Result {
         cli::Command::SelfTest => {
             #[cfg(target_os = "linux")]
             if let Some(missing) = window_library_missing() {
-                eprintln!("axross-files-matrix: the window cannot be opened: {missing}");
+                eprintln!(
+                    "axross-files-matrix: {}",
+                    t!("cli.msg.window_cannot_open", reason = missing)
+                );
                 std::process::exit(1);
             }
             println!("{}", update::self_test_answer(update::Version::current()));
@@ -228,7 +188,10 @@ fn main() -> eframe::Result {
                 }
                 Ok(r) => print!("{}", r.text()),
                 Err(e) => {
-                    eprintln!("axross-files-matrix: the benchmark cannot run: {e}");
+                    eprintln!(
+                        "axross-files-matrix: {}",
+                        t!("cli.msg.benchmark_cannot_run", reason = e.to_string())
+                    );
                     std::process::exit(3);
                 }
             }
@@ -288,8 +251,8 @@ fn main() -> eframe::Result {
             && let FirstStart::RolledBack(old) = first_start(&install.target, Version::current())
         {
             eprintln!(
-                "axross-files-matrix: {} did not start here; the program it replaced is back",
-                Version::current()
+                "axross-files-matrix: {}",
+                t!("cli.msg.rolled_back", version = Version::current().to_string())
             );
             let mut command = std::process::Command::new(&old);
             command.args(std::env::args_os().skip(1));
@@ -306,7 +269,10 @@ fn main() -> eframe::Result {
     }
     #[cfg(target_os = "linux")]
     if let Some(missing) = window_library_missing() {
-        eprintln!("axross-files-matrix: the window cannot be opened: {missing}");
+        eprintln!(
+            "axross-files-matrix: {}",
+            t!("cli.msg.window_cannot_open", reason = missing)
+        );
         std::process::exit(1);
     }
     // the log file, crash.log (a header for this start, every panic), a
@@ -357,9 +323,7 @@ fn main() -> eframe::Result {
     if result.is_err() && offloaded {
         // (the dedicated GPU asked for, and no window came of it: once
         // more without asking - never no window at all)
-        eprintln!(
-            "axross-files-matrix: the window could not be made on the dedicated GPU; again on the integrated one"
-        );
+        eprintln!("axross-files-matrix: {}", t!("cli.msg.window_retry_integrated"));
         let mut command = std::process::Command::new(
             std::env::current_exe().unwrap_or_else(|_| "axross-files-matrix".into()),
         );
@@ -381,8 +345,8 @@ fn main() -> eframe::Result {
         // (said as the program says it - the API asked for, what there
         // is - not as wgpu's error's debug form)
         eprintln!(
-            "axross-files-matrix: the window could not be made: {}",
-            axross_files_matrix::gpu::window_error(e)
+            "axross-files-matrix: {}",
+            t!("cli.msg.window_not_made", reason = axross_files_matrix::gpu::window_error(e))
         );
         std::process::exit(1);
     }
@@ -470,7 +434,13 @@ fn window_library_missing() -> Option<String> {
         let handle = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL) };
         if handle.is_null() {
             let [debian, fedora, arch] = packages;
-            Some(format!("{library} is not installed (Debian and Ubuntu: {debian}, Fedora: {fedora}, Arch: {arch})"))
+            Some(t!(
+                "cli.msg.library_missing",
+                library = library,
+                debian = debian,
+                fedora = fedora,
+                arch = arch
+            ))
         } else {
             // SAFETY: the handle dlopen just gave
             unsafe { libc::dlclose(handle) };

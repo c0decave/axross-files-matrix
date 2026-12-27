@@ -72,18 +72,18 @@ impl Family {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Family::Shell => "shell login",
-            Family::Share => "file share",
-            Family::Cloud => "cloud store",
-            Family::Phone => "phone or device",
-            Family::Mail => "mail",
-            Family::Database => "database",
-            Family::Vcs => "version control",
-            Family::Legacy => "old network service",
-            Family::Memory => "memory",
-            Family::Generic => "remote system",
+            Family::Shell => t!("systems.family.shell"),
+            Family::Share => t!("systems.family.share"),
+            Family::Cloud => t!("systems.family.cloud"),
+            Family::Phone => t!("systems.family.phone"),
+            Family::Mail => t!("systems.family.mail"),
+            Family::Database => t!("systems.family.database"),
+            Family::Vcs => t!("systems.family.vcs"),
+            Family::Legacy => t!("systems.family.legacy"),
+            Family::Memory => t!("systems.family.memory"),
+            Family::Generic => t!("systems.family.generic"),
         }
     }
 
@@ -128,13 +128,13 @@ pub enum SysState {
 impl SysState {
     pub fn label(&self) -> String {
         match self {
-            SysState::NotOpen => "not open".into(),
-            SysState::Connecting => "connecting…".into(),
-            SysState::Walking => "walking".into(),
-            SysState::Open => "open".into(),
-            SysState::Failed(why) => format!("failed: {why}"),
-            SysState::NeedsSecret => "needs unlocking in axross".into(),
-            SysState::Unavailable(why) => format!("cannot be opened here: {why}"),
+            SysState::NotOpen => t!("system.state.not_open"),
+            SysState::Connecting => t!("system.state.connecting"),
+            SysState::Walking => t!("system.state.walking"),
+            SysState::Open => t!("system.state.open"),
+            SysState::Failed(why) => t!("system.state.failed", reason = why.clone()),
+            SysState::NeedsSecret => t!("system.state.needs_secret"),
+            SysState::Unavailable(why) => t!("system.state.unavailable", reason = why.clone()),
         }
     }
 }

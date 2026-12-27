@@ -80,7 +80,7 @@ impl App {
             eprintln!(
                 "axross-files-matrix --vr: axross's remote systems are on (asked before; off in the Comfort tab)"
             );
-            app.toast("axross's remote systems are on (asked before; off in Comfort)".into());
+            app.toast(t!("toast.vr_remote_on"));
         }
         app
     }
@@ -98,14 +98,14 @@ impl App {
         self.opts.headset_axross = on;
         self.opts.mcp = on;
         if on {
-            self.toast("VR now talks to axross's local server (its remote systems)".into());
+            self.toast(t!("toast.vr_now"));
             self.connect_mcp();
             self.probe_axross();
         } else {
             self.shutdown_mcp();
             self.mcp = McpState::Off;
             self.axross = Axross::Missing;
-            self.toast("VR no longer talks to axross's server".into());
+            self.toast(t!("toast.vr_no_more"));
         }
     }
 
@@ -328,7 +328,7 @@ impl App {
     /// The inspector (the window's, its desktop programs left out).
     pub fn inspector_ui(&mut self, ui: &mut Ui) {
         if self.selected.is_none() {
-            ui.label("Point at a building and pull the trigger.");
+            ui.label(t!("headset.point"));
             return;
         }
         self.inspect_panel(ui);
@@ -348,10 +348,10 @@ impl App {
                     .and_then(|isl| isl.tree.get(n))
                     .is_some_and(|n| n.kind != Kind::Dir)
             });
-            if can && ui.button("View the chosen file").clicked() {
+            if can && ui.button(t!("headset.view")).clicked() {
                 self.open_viewer();
             } else if !can {
-                ui.label("Choose a file first (point at a building, pull the trigger).");
+                ui.label(t!("headset.choose"));
             }
             if let Some(t) = self.toast_now() {
                 ui.label(RichText::new(t).color(self.theme.muted));

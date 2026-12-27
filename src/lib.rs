@@ -1,6 +1,11 @@
 //! axross-files-matrix as a library: the parts of the city (the binary is
 //! `src/main.rs`; the tests drive the window through [`app::App`]).
 
+// (the translation runtime: axross-shared's i18n/i18n.rs, copied - kit.lock;
+// the kit file's unsafe (Windows' kernel32) is its own)
+#[macro_use]
+#[allow(unsafe_code, clippy::all)]
+pub mod i18n;
 pub mod anon;
 pub mod app;
 pub mod bench;
@@ -53,3 +58,15 @@ pub mod vr;
 pub mod walk;
 pub mod wire;
 pub mod world;
+
+/// The texts of the four languages (`i18n/*.tsv`), compiled in.
+pub const CATALOGS: i18n::Catalogs = i18n_catalogs!("../i18n");
+
+/// The catalogs loaded when nothing loaded them yet (a program's `main`
+/// does, before its first text; an embedder or a test that makes an
+/// [`app::App`] by itself gets English): the texts are never keys.
+pub fn ensure_catalogs() {
+    if i18n::tr("bar.read_only", &[]) == "bar.read_only" {
+        i18n::load(CATALOGS, i18n::Lang::En);
+    }
+}

@@ -251,7 +251,7 @@ pub struct SysRow {
     /// The name as shown (anonymous mode: made up or hidden).
     pub shown: String,
     sign: &'static str,
-    family: &'static str,
+    family: String,
     color: Color32,
     where_: String,
     pub state: SysState,
@@ -483,10 +483,7 @@ pub fn check_source(path: &std::path::Path, roots: Vec<PathBuf>) -> Result<Check
     let root = match std::fs::canonicalize(path) {
         Ok(p) if p.is_dir() => p,
         Ok(p) => {
-            return Err(format!(
-                "{}: no folder (a file is no island)",
-                shown_path(p.as_os_str())
-            ));
+            return Err(t!("source.no_folder", path = shown_path(p.as_os_str())));
         }
         Err(e) => return Err(format!("{}: {e}", shown_path(path.as_os_str()))),
     };
@@ -538,6 +535,8 @@ fn demo_options(opts: &mut StartOptions) {
 pub fn demo_settings(user: &Settings) -> Settings {
     Settings {
         reduce_motion: user.reduce_motion,
+        // (the language chosen: a menu in another is no way to show it)
+        language: user.language.clone(),
         // (the design and the low detail too: how it looks, nothing of
         // the machine's)
         theme: user.theme.clone(),
@@ -560,32 +559,16 @@ pub struct Tour {
 }
 
 /// The tour's steps: what the camera does, and what is said.
-pub const TOUR: [(&str, &str); 6] = [
-    (
-        "overview",
-        "The town from above: every folder a district, every file a building",
-    ),
-    (
-        "home",
-        "The home folder, low: height is size, colour is type, glow is how new",
-    ),
-    (
-        "search",
-        "Search by name: every *.mkv lights up - N flies to the next one",
-    ),
-    (
-        "system",
-        "Teleport (T) to another system: the web server, over SSH through axross",
-    ),
-    (
-        "machine",
-        "The computer itself: cores lit by their load, disks tied to their islands",
-    ),
-    (
-        "free",
-        "Fly yourself: W A S D, Q / E to turn, Space / C up and down - any key takes over",
-    ),
-];
+pub fn tour_steps() -> [(&'static str, String); 6] {
+    [
+        ("overview", t!("tour.overview")),
+        ("home", t!("tour.home")),
+        ("search", t!("tour.search")),
+        ("system", t!("tour.system")),
+        ("machine", t!("tour.machine")),
+        ("free", t!("tour.free")),
+    ]
+}
 
 /// A row of the Teleport menu the keyboard can take.
 #[derive(Clone, Debug)]
@@ -621,10 +604,7 @@ pub fn next_restart(count: u32, lived: Option<Duration>) -> (u32, Option<Duratio
 
 /// What is said of a server that ended again after `n` starts again.
 pub fn gave_up_server(n: u32) -> String {
-    format!(
-        "axross's server ended again and again - started {n} times, each ending within a \
-         minute; not started again (\"try again\" here when it is fixed)"
-    )
+    t!("error.server.gave_up", count = n as u64)
 }
 
 /// How long before the `n`th start again (1 first): 2, 4, 8 ... 60 s.
@@ -636,7 +616,7 @@ pub fn server_backoff(n: u32) -> Duration {
 pub fn shortlist(items: &[String], n: usize) -> String {
     let mut s = items.iter().take(n).cloned().collect::<Vec<_>>().join(", ");
     if items.len() > n {
-        s.push_str(&format!(" and {} more", items.len() - n));
+        s.push_str(&format!(" {}", t!("list.and_more", count = (items.len() - n) as u64)));
     }
     s
 }
@@ -694,25 +674,25 @@ pub fn shown_reason(text: &str) -> String {
     }
     let l = text.to_lowercase();
     let kind = if l.contains("resolv") || l.contains("name or service") || l.contains("gaierror") {
-        "the host is not resolvable"
+        t!("reason.resolve")
     } else if l.contains("refused") {
-        "the connection was refused"
+        t!("reason.refused")
     } else if l.contains("time") && l.contains("out") || l.contains("in time") {
-        "it did not answer in time"
+        t!("reason.timeout")
     } else if l.contains("secret")
         || l.contains("password")
         || l.contains("unlock")
         || l.contains("key")
     {
-        "it needs a secret"
+        t!("reason.secret")
     } else if l.contains("denied") || l.contains("permission") {
-        "permission denied"
+        t!("reason.denied")
     } else if l.contains("ended") || l.contains("server") {
-        "axross's server is not there"
+        t!("reason.server")
     } else {
-        "it could not be done"
+        t!("reason.failed")
     };
-    format!("{kind} (details hidden: anonymous)")
+    t!("reason.hidden", kind = kind)
 }
 
 /// The GPU's name as shown: in anonymous mode only its API (the model
@@ -729,9 +709,9 @@ pub fn shown_adapter_hiding(text: &str, hide: bool) -> String {
     }
     let api = text.split(" · ").next().unwrap_or("");
     if api.is_empty() || api == text {
-        "a GPU".into()
+        t!("shown.gpu")
     } else {
-        format!("{api} · a GPU")
+        format!("{api} · {}", t!("shown.gpu"))
     }
 }
 
@@ -782,8 +762,20 @@ fn cut(s: String, max: usize) -> String {
 }
 
 /// "1 island", "2 islands", "0 islands".
-pub fn count(n: u64, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
+pub fn islands_n(n: u64) -> String {
+    t!("count.islands", count = n)
+}
+/// "1 entry", "2 entries".
+pub fn entries_n(n: u64) -> String {
+    t!("count.entries", count = n)
+}
+/// "1 file", "2 files".
+pub fn files_n(n: u64) -> String {
+    t!("count.files", count = n)
+}
+/// "1 hit", "2 hits".
+pub fn hits_n(n: u64) -> String {
+    t!("count.hits", count = n)
 }
 
 /// How long an Open's check may take before the window says the disk
@@ -1307,6 +1299,7 @@ impl App {
         mut opts: StartOptions,
         render_stats: Option<Arc<Mutex<Stats>>>,
     ) -> App {
+        crate::ensure_catalogs();
         // (egui's own Quit keys off: Ctrl+Q - with Shift or Alt as well -
         // closed the window there, past the question and the exact keys;
         // Quit's keys are the window's: `keys::take_quit`)
@@ -1683,7 +1676,7 @@ impl App {
             // (the demo's own server did not start: no other is looked
             // for - the demo shows nothing of this machine's)
             self.mcp = McpState::Off;
-            self.toast("The demo's made-up systems could not start".into());
+            self.toast(t!("toast.demo_systems_failed"));
         } else if self.opts.mcp
             && (self.settings.mcp.enabled || self.opts.demo || self.opts.headset_axross)
         {
@@ -1741,7 +1734,7 @@ impl App {
         let begin = match tour.since {
             None => true,
             Some(at) if now - at >= STEP => {
-                tour.step = (tour.step + 1) % TOUR.len();
+                tour.step = (tour.step + 1) % tour_steps().len();
                 true
             }
             Some(_) => false,
@@ -1750,7 +1743,7 @@ impl App {
         tour.since.get_or_insert(now);
         if begin {
             tour.since = Some(now);
-            match TOUR[step].0 {
+            match tour_steps()[step].0 {
                 "overview" => self.overview(true),
                 "home" => self.home(),
                 "search" if !crate::anon::on() => {
@@ -1840,9 +1833,9 @@ impl App {
                     .corner_radius(4.0)
                     .inner_margin(egui::Margin::symmetric(12, 6))
                     .show(ui, |ui| {
-                        ui.label(RichText::new(TOUR[tour.step].1).color(t.strong));
+                        ui.label(RichText::new(tour_steps()[tour.step].1.clone()).color(t.strong));
                         ui.label(
-                            RichText::new("the demo's tour - any key or click takes over")
+                            RichText::new(t!("tour.caption"))
                                 .size(11.0)
                                 .color(t.muted),
                         );
@@ -1872,7 +1865,7 @@ impl App {
         self.frame_on = None;
         self.populate();
         self.tour = Some(Tour::default());
-        self.toast("The demo: a made-up town and computer - nothing of this machine's".into());
+        self.toast(t!("toast.demo"));
     }
 
     /// What the start's thread found: the machine's island, the local ones.
@@ -2063,7 +2056,7 @@ impl App {
                     l.state,
                     SysState::Connecting | SysState::Open | SysState::Walking
                 ) {
-                    l.state = SysState::Failed("axross's server ended".into());
+                    l.state = SysState::Failed(t!("error.server.ended"));
                     l.since = None;
                     // (opened again with the server)
                     if !self.reopen.contains(name) {
@@ -2078,13 +2071,13 @@ impl App {
             let (count, wait) = next_restart(self.server_restarts, lived);
             self.server_restarts = count;
             if let Some(wait) = wait {
-                self.mcp = McpState::Failed("axross's server ended".into());
+                self.mcp = McpState::Failed(t!("error.server.ended"));
                 self.server_restart_at = Some(Instant::now() + wait);
-                self.toast("axross's server ended: it is started again in a moment".into());
+                self.toast(t!("toast.server_ended"));
             } else {
                 self.mcp = McpState::Failed(gave_up_server(self.server_restarts - 1));
                 self.server_restart_at = None;
-                self.toast("axross's server keeps ending: not started again (Sources)".into());
+                self.toast(t!("toast.server_keeps_ending"));
             }
         }
         if let Some(at) = self.server_restart_at
@@ -2305,10 +2298,7 @@ impl App {
             if let Some(i) = self.system_island(name) {
                 self.fly_when_ready(i, path, name);
             } else {
-                self.toast(format!(
-                    "{} is no longer among axross's saved connections",
-                    shown_text(name, "system", 80)
-                ));
+                self.toast(t!("system.gone", name = shown_text(name, "system", 80)));
             }
             return;
         };
@@ -2334,10 +2324,10 @@ impl App {
                 return;
             }
             SysState::Unavailable(why) => {
-                self.toast(format!(
-                    "{} cannot be opened here: {}",
-                    shown_text(&profile.name, "system", 80),
-                    shown_reason(&why)
+                self.toast(t!(
+                    "system.unavailable",
+                    name = shown_text(&profile.name, "system", 80),
+                    reason = shown_reason(&why)
                 ));
                 return;
             }
@@ -2552,7 +2542,7 @@ impl App {
         self.close_on_server(&backend);
         self.live.remove(name);
         self.remove_island(i);
-        self.toast(format!("{} closed", shown_text(name, "system", 80)));
+        self.toast(t!("system.closed", name = shown_text(name, "system", 80)));
     }
 
     /// Stops island `i`'s walk: what it found stays, said to be all there
@@ -2572,12 +2562,12 @@ impl App {
             isl.replace_tree(fresh);
         }
         isl.status.done = true;
-        isl.status.note = Some("stopped by hand".into());
+        isl.status.note = Some(t!("walk.stopped_by_hand"));
         isl.dirty = true;
         isl.epoch += 1;
         let title = shown_title(isl);
         self.world_version += 1;
-        self.toast(format!("{title}: walk stopped"));
+        self.toast(t!("toast.walk_stopped", title = title));
     }
 
     /// Adds a folder as an island and walks it (Sources) - looked at
@@ -2585,10 +2575,7 @@ impl App {
     /// Err: why not.
     pub fn add_source(&mut self, root: PathBuf) -> Result<usize, String> {
         if !root.is_absolute() {
-            return Err(format!(
-                "{}: give the whole path (from / or ~)",
-                shown_path(root.as_os_str())
-            ));
+            return Err(t!("source.give_whole_path", path = shown_path(root.as_os_str())));
         }
         let roots = self.local_roots();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -2599,7 +2586,7 @@ impl App {
             });
         let checked = rx
             .recv_timeout(Duration::from_secs(1))
-            .unwrap_or_else(|_| Err("no answer from the disk within a second".into()))?;
+            .unwrap_or_else(|_| Err(t!("source.no_answer")))?;
         self.add_checked_source(checked)
     }
 
@@ -2631,23 +2618,20 @@ impl App {
                 .find(|(g, _)| g == given)
                 .map_or(given, |(_, real)| real);
             if *r == root {
-                return Err(format!(
-                    "{} is an island already",
-                    shown_path(root.as_os_str())
-                ));
+                return Err(t!("source.island_already", path = shown_path(root.as_os_str())));
             }
             if root.starts_with(r) {
-                return Err(format!(
-                    "{} lies inside the island {}: it is shown there already",
-                    shown_path(root.as_os_str()),
-                    shown_title(isl)
+                return Err(t!(
+                    "source.inside",
+                    path = shown_path(root.as_os_str()),
+                    island = shown_title(isl)
                 ));
             }
             if r.starts_with(&root) {
-                return Err(format!(
-                    "the island {} lies inside {}: take that island out first",
-                    shown_title(isl),
-                    shown_path(root.as_os_str())
+                return Err(t!(
+                    "source.contains",
+                    island = shown_title(isl),
+                    path = shown_path(root.as_os_str())
                 ));
             }
         }
@@ -2721,9 +2705,7 @@ impl App {
         };
         if !self.unsaved_said {
             self.unsaved_said = true;
-            self.toast(format!(
-                "Settings cannot be saved ({e}): changes last until the program is closed"
-            ));
+            self.toast(t!("toast.settings_unsaved", reason = e.to_string()));
         }
     }
 
@@ -2792,10 +2774,7 @@ impl App {
             .map(|(n, _)| n.clone())
             .collect();
         for n in late {
-            let why = format!(
-                "no answer within {} s (the host may be down)",
-                limit.as_secs()
-            );
+            let why = t!("system.no_answer", seconds = limit.as_secs());
             self.give_up_system(&n, &why);
         }
     }
@@ -2803,7 +2782,7 @@ impl App {
     /// Gives up a connect under way (its late answer is closed on the
     /// server); the island stays, "cancelled", with a retry.
     pub fn cancel_system(&mut self, name: &str) {
-        self.give_up_system(name, "cancelled");
+        self.give_up_system(name, &t!("system.cancelled"));
     }
 
     fn give_up_system(&mut self, name: &str, why: &str) {
@@ -2866,19 +2845,16 @@ impl App {
         };
         if let Some(e) = self.islands[i].status.error.clone() {
             self.pending_fly = None;
-            self.toast(format!(
-                "{}: {}",
-                shown_text(&f.what, "place", 80),
-                shown_reason(&e)
+            self.toast(t!(
+                "system.fly_failed",
+                name = shown_text(&f.what, "place", 80),
+                reason = shown_reason(&e)
             ));
             return;
         }
         if Instant::now() > f.deadline {
             self.pending_fly = None;
-            self.toast(format!(
-                "{} could not be reached in time",
-                shown_text(&f.what, "place", 80)
-            ));
+            self.toast(t!("system.fly_late", name = shown_text(&f.what, "place", 80)));
             return;
         }
         let shown = self.islands[i]
@@ -3442,10 +3418,7 @@ impl App {
         {
             // (a check that hangs - a dead mount - is said, never waited for)
             self.open_waiting = Some((since, true));
-            self.toast(
-                "No answer from the disk it lies on: not opened (it opens if the disk answers)"
-                    .into(),
-            );
+            self.toast(t!("toast.disk_no_answer"));
         }
         self.pending_flight();
         if self.opts.frame_stats && start.elapsed() > Duration::from_millis(20) {
@@ -4193,10 +4166,8 @@ impl App {
             });
         }
         self.toast(match m {
-            city::ColorMode::Type => "Colours: by type".into(),
-            city::ColorMode::Access => {
-                "Colours: by access - whose (green yours, blue root's, teal a system user's, violet another's), how strong: what you may; amber: set-id".into()
-            }
+            city::ColorMode::Type => t!("toast.colours_type"),
+            city::ColorMode::Access => t!("toast.colours_access"),
         });
     }
 
@@ -4283,7 +4254,7 @@ impl App {
         }
         self.beams_dirty = true;
         self.world_version += 1;
-        self.toast(format!("Design: {} - {}", to.name, to.words));
+        self.toast(t!("toast.design", name = to.name, words = to.words()));
     }
 
     /// The city laid out at the city scale it was asked with (a bigger
@@ -4400,9 +4371,9 @@ impl App {
         self.tp_cache.stamp = None;
         self.world_version += 1;
         self.toast(if on {
-            "Anonymous: names made up or hidden (search, preview and Open are off)".into()
+            t!("toast.anonymous_on")
         } else {
-            "Anonymous mode off: the real names".into()
+            t!("toast.anonymous_off")
         });
     }
 
@@ -4687,7 +4658,7 @@ impl App {
         // (anonymous: off - it would find the real names the window hides)
         if crate::anon::on() && !query.trim().is_empty() {
             self.search = None;
-            self.toast("Search is off in anonymous mode (it would find the real names)".into());
+            self.toast(t!("toast.search_anonymous"));
             return;
         }
         self.search_text = query.to_string();
@@ -5208,7 +5179,7 @@ impl App {
         egui::Modal::new(egui::Id::unique("afm-quit-ask")).show(ctx, |ui| {
             ui.set_max_width(420.0);
             ui.label(
-                RichText::new("An update is under way")
+                RichText::new(t!("quit.title"))
                     .strong()
                     .color(t.warn),
             );
@@ -5216,14 +5187,14 @@ impl App {
             ui.label(what);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                let keep = ui.button("Keep waiting");
+                let keep = ui.button(t!("quit.keep"));
                 if ui.memory(|m| m.focused().is_none()) {
                     keep.request_focus();
                 }
                 if keep.clicked() {
                     answer = Some(false);
                 }
-                if ui.button("Quit now").clicked() {
+                if ui.button(t!("quit.now")).clicked() {
                     answer = Some(true);
                 }
             });
@@ -5271,7 +5242,7 @@ impl App {
         if yes {
             self.settings.vivid_motion = true;
             let _ = self.save_settings();
-            self.toast("Vivid motion: full sparkle in flight (outside the flash guarantee; the guard stays on)".into());
+            self.toast(t!("toast.vivid_on"));
         }
     }
 
@@ -5285,26 +5256,18 @@ impl App {
         egui::Modal::new(egui::Id::unique("afm-vivid")).show(ctx, |ui| {
             ui.set_max_width(460.0);
             ui.label(
-                RichText::new("Vivid motion - photosensitivity warning")
+                RichText::new(t!("vivid.title"))
                     .strong()
                     .color(t.warn),
             );
             ui.add_space(6.0);
-            ui.label(
-                "Vivid motion keeps the city's full sparkle - lit windows, glowing \
-                 edges, the names - while you fly and turn, with the faster turn and \
-                 zoom. It may flash on fast motion at high refresh rates. The flash \
-                 guard stays active and dims real flashes, but this mode is outside \
-                 the tested guarantee (docs/FLASH_SAFETY.md). If you or anyone \
-                 watching has epilepsy or is sensitive to flashing light, keep the \
-                 calm look.",
-            );
+            ui.label(t!("vivid.body"));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Keep the calm look").clicked() {
+                if ui.button(t!("vivid.calm")).clicked() {
                     answer = Some(false);
                 }
-                if ui.button("I understand - turn on Vivid motion").clicked() {
+                if ui.button(t!("vivid.understand")).clicked() {
                     answer = Some(true);
                 }
             });
@@ -5685,11 +5648,11 @@ impl App {
             .and_then(|(i, _)| self.islands.get(i))
             .is_some_and(|isl| matches!(isl.source, IslandSource::Demo { .. }) || self.opts.demo)
         {
-            self.toast("A demo file: nothing on this machine to open".into());
+            self.toast(t!("toast.demo_file"));
             return;
         }
         if crate::anon::on() {
-            self.toast("Open is off in anonymous mode (a program would show the real name)".into());
+            self.toast(t!("toast.open_anonymous"));
             return;
         }
         let Some((i, node)) = self.selected else {
@@ -5713,7 +5676,7 @@ impl App {
             return;
         }
         if !self.can_open(how) {
-            self.toast("This is not a file on a disk: there is nothing to open".into());
+            self.toast(t!("toast.not_a_file"));
             return;
         }
         match how {
@@ -5764,7 +5727,7 @@ impl App {
                 .and_then(|p| open::file_manager_via(self.opts.opener.as_deref(), p))
             {
                 Some(l) => self.launch(l),
-                None => self.toast("No file manager was found".into()),
+                None => self.toast(t!("toast.no_manager")),
             },
             OpenHow::DefaultProgram => {
                 let Some(path) = local else { return };
@@ -5843,7 +5806,7 @@ impl App {
         }
         match open::system_via(self.opts.opener.as_deref(), &path) {
             Some(l) => self.launch(l),
-            None => self.toast("No program to open it with was found".into()),
+            None => self.toast(t!("toast.no_program")),
         }
     }
 
@@ -5851,7 +5814,7 @@ impl App {
     /// anonymous (a program opened shows the real name and path).
     fn launch(&mut self, l: Launch) {
         if crate::anon::on() {
-            self.toast("Not opened: anonymous mode is on".into());
+            self.toast(t!("toast.not_opened_anonymous"));
             return;
         }
         self.note_asked(Asked::Launch(l.program.clone()));
@@ -5903,7 +5866,7 @@ impl App {
                     id,
                 } => {
                     ui.label(
-                        RichText::new("Open this with the default program?")
+                        RichText::new(t!("ask.risky.title"))
                             .strong()
                             .size(16.0),
                     );
@@ -5914,11 +5877,8 @@ impl App {
                             .color(t.strong),
                     );
                     ui.add_space(4.0);
-                    ui.label(RichText::new(format!("Careful: {why}.")).color(t.warn));
-                    ui.label(
-                        RichText::new("Showing it in the file manager runs nothing.")
-                            .color(t.muted),
-                    );
+                    ui.label(RichText::new(t!("ask.risky.careful", why = why.clone())).color(t.warn));
+                    ui.label(RichText::new(t!("ask.risky.manager_safe")).color(t.muted));
                     if let Some(ext) = unknown {
                         // (only for a type nobody listed - never for one that runs;
                         // in a headset's settling time it takes no press either -
@@ -5927,7 +5887,7 @@ impl App {
                         if ui
                             .checkbox(
                                 &mut ticked,
-                                format!("Do not ask again for .{ext} files (Settings can undo it)"),
+                                t!("ask.risky.trust", ext = ext.clone()),
                             )
                             .changed()
                             && !settling
@@ -5937,7 +5897,7 @@ impl App {
                     }
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
-                        let safe = ui.button(RichText::new("Show it in the file manager").strong());
+                        let safe = ui.button(RichText::new(t!("ask.show_manager")).strong());
                         if ui.memory(|m| m.focused().is_none()) {
                             safe.request_focus();
                         }
@@ -5948,7 +5908,7 @@ impl App {
                             // (set apart from the safe button in a headset)
                             ui.add_space(48.0);
                         }
-                        if ui.button("Open it anyway").clicked() {
+                        if ui.button(t!("ask.risky.anyway")).clicked() {
                             answer = Some(Some(OpenHow::DefaultProgram));
                             risky_path = Some((path.clone(), *id));
                             if self.trust_type
@@ -5957,45 +5917,39 @@ impl App {
                                 trust = Some(ext.clone());
                             }
                         }
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(t!("ask.cancel")).clicked() {
                             answer = Some(None);
                         }
                     });
                     // (what the keys do, said: Enter is the safe button's)
                     ui.label(
-                        RichText::new(
-                            "Enter shows it in the file manager (nothing is opened); Esc cancels.",
-                        )
+                        RichText::new(t!("ask.risky.keys"))
                         .size(12.0)
                         .color(t.muted),
                     );
                 }
                 OpenAsk::Unlock { name } => {
-                    ui.label(RichText::new(format!("{} needs unlocking in axross", shown_text(name, "system", 80))).strong().size(16.0));
+                    ui.label(RichText::new(t!("ask.unlock.title", name = shown_text(name, "system", 80))).strong().size(16.0));
                     ui.add_space(4.0);
-                    ui.label(
-                        "It needs a password or a key passphrase that axross has not stored. \
-                         This program never asks for a secret and never sends one: store it in \
-                         axross's connection manager (Store password), then try again.",
-                    );
+                    ui.label(t!("ask.unlock.body"));
                     if manager.is_none() {
                         ui.label(
-                            RichText::new("(This axross cannot open its connection manager from here: open it in axross.)")
+                            RichText::new(t!("ask.unlock.no_manager"))
                                 .color(t.muted),
                         );
                     }
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
                         if ui
-                            .add_enabled(manager.is_some(), egui::Button::new("Open axross's connection manager"))
+                            .add_enabled(manager.is_some(), egui::Button::new(t!("ask.unlock.manager")))
                             .clicked()
                         {
                             unlock = Some((name.clone(), true));
                         }
-                        if ui.button("Try again").clicked() {
+                        if ui.button(t!("ask.try_again")).clicked() {
                             unlock = Some((name.clone(), false));
                         }
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(t!("ask.cancel")).clicked() {
                             answer = Some(None);
                         }
                     });
@@ -6004,53 +5958,49 @@ impl App {
                     let shown = shown_text(name, "system", 80);
                     let shown_open: Vec<String> =
                         open.iter().map(|n| shown_text(n, "system", 80)).collect();
-                    ui.label(RichText::new(format!("{shown} could not be opened")).strong().size(16.0));
+                    ui.label(RichText::new(t!("ask.many.title", name = shown.clone())).strong().size(16.0));
                     ui.add_space(4.0);
-                    ui.label(format!(
-                        "axross's server keeps at most {} systems open at once. Open now: {}.",
-                        open.len().max(1),
-                        if open.is_empty() { "-".to_string() } else { shown_open.join(", ") }
+                    ui.label(t!(
+                        "ask.many.body",
+                        max = open.len().max(1) as u64,
+                        open = if open.is_empty() { "-".to_string() } else { shown_open.join(", ") }
                     ));
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
                         if let Some(oldest) = open.first()
                             && ui
-                                .button(format!(
-                                    "Close {} (visited longest ago) and open {shown}",
-                                    shown_text(oldest, "system", 80)
+                                .button(t!(
+                                    "ask.many.swap",
+                                    oldest = shown_text(oldest, "system", 80),
+                                    name = shown.clone()
                                 ))
                                 .clicked()
                         {
                             swap = Some((oldest.clone(), name.clone()));
                         }
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(t!("ask.cancel")).clicked() {
                             answer = Some(None);
                         }
                     });
                 }
                 OpenAsk::NoAxross { why, path } => {
-                    ui.label(RichText::new("axross cannot open this").strong().size(16.0));
+                    ui.label(RichText::new(t!("ask.noaxross.title")).strong().size(16.0));
                     ui.add_space(4.0);
                     ui.label(RichText::new(format!("{why}.")).color(t.warn));
                     if path.is_some() {
-                        ui.label(
-                            RichText::new(
-                                "The default program or the file manager can open it instead.",
-                            )
-                            .color(t.muted),
-                        );
+                        ui.label(RichText::new(t!("ask.noaxross.instead")).color(t.muted));
                     }
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
                         if path.is_some() {
-                            if ui.button("Show it in the file manager").clicked() {
+                            if ui.button(t!("ask.show_manager")).clicked() {
                                 answer = Some(Some(OpenHow::FileManager));
                             }
-                            if ui.button("Open with the default program").clicked() {
+                            if ui.button(t!("ask.open_default")).clicked() {
                                 answer = Some(Some(OpenHow::DefaultProgram));
                             }
                         }
-                        if ui.button("Cancel").clicked() {
+                        if ui.button(t!("ask.cancel")).clicked() {
                             answer = Some(None);
                         }
                     });
@@ -6175,9 +6125,7 @@ impl App {
                 self.stuck_for += dt;
                 if self.stuck_for > 0.4 && !self.stuck_said {
                     self.stuck_said = true;
-                    self.toast(
-                        "A wall or the ground is in the way: turn (Q / E), rise with Space, or Home".into(),
-                    );
+                    self.toast(t!("toast.stuck"));
                 }
             } else {
                 self.stuck_for = 0.0;
@@ -6516,33 +6464,33 @@ impl App {
         let hardware = self.hardware_in_view();
         let size = self.size_mode();
         let access = self.color_mode() == city::ColorMode::Access;
-        let rows: Vec<(Color32, &str)> = if hardware {
-            HARDWARE_LEGEND
-                .iter()
-                .map(|(f, name)| (t.type_color(*f), *name))
+        let rows: Vec<(Color32, String)> = if hardware {
+            hardware_legend()
+                .into_iter()
+                .map(|(f, name)| (t.type_color(f), name))
                 .collect()
         } else if access {
-            let mut r: Vec<(Color32, &str)> = crate::theme::ACCESS_OWNERS
+            let mut r: Vec<(Color32, String)> = crate::theme::ACCESS_OWNERS
                 .iter()
                 .map(|(o, c)| {
                     (
                         *c,
                         match o {
-                            crate::tree::Owner::Me => "yours",
-                            crate::tree::Owner::Root => "root's",
-                            crate::tree::Owner::System => "a system user's",
-                            crate::tree::Owner::Other => "another person's",
-                            crate::tree::Owner::Unknown => "owner unknown",
+                            crate::tree::Owner::Me => t!("legend.owner.me"),
+                            crate::tree::Owner::Root => t!("legend.owner.root"),
+                            crate::tree::Owner::System => t!("legend.owner.system"),
+                            crate::tree::Owner::Other => t!("legend.owner.another"),
+                            crate::tree::Owner::Unknown => t!("legend.owner.unknown"),
                         },
                     )
                 })
                 .collect();
             let half = crate::theme::access_class_color(crate::tree::Owner::Me as usize * 4 + 2);
             let dim = crate::theme::access_class_color(crate::tree::Owner::Me as usize * 4 + 3);
-            r.push((half, "half bright: read only"));
-            r.push((dim, "dim: you cannot read"));
-            r.push((crate::theme::ACCESS_SETID, "set-user/group-id"));
-            r.push((crate::theme::ACCESS_WORLD, "anyone may change"));
+            r.push((half, t!("legend.half_bright")));
+            r.push((dim, t!("legend.dim_unreadable")));
+            r.push((crate::theme::ACCESS_SETID, t!("legend.setid")));
+            r.push((crate::theme::ACCESS_WORLD, t!("legend.world")));
             r
         } else {
             crate::tree::FILE_TYPES
@@ -6552,44 +6500,44 @@ impl App {
                 .collect()
         };
         let scale_text;
-        let mut extra: Vec<(Color32, &str, Option<LegendAct>)> = if hardware {
+        let mut extra: Vec<(Color32, String, Option<LegendAct>)> = if hardware {
             vec![
-                (t.accent, "bright: busy (load, use)", None),
-                (t.muted, "dim: idle or empty", None),
-                (t.strong, "beam: a disk's mountpoint", None),
+                (t.accent, t!("legend.hw.busy"), None),
+                (t.muted, t!("legend.hw.idle"), None),
+                (t.strong, t!("legend.hw.beam"), None),
             ]
         } else if access {
             vec![
                 (
                     t.accent,
-                    "find what you cannot read",
+                    t!("legend.find.unreadable"),
                     Some(LegendAct::Find("is:unreadable")),
                 ),
                 (
                     crate::theme::ACCESS_WORLD,
-                    "find what anyone may change",
+                    t!("legend.find.world"),
                     Some(LegendAct::Find("is:world-writable")),
                 ),
                 (
                     crate::theme::ACCESS_SETID,
-                    "find set-id programs",
+                    t!("legend.find.setid"),
                     Some(LegendAct::Find("is:setid")),
                 ),
             ]
         } else {
             vec![
-                (t.accent, "bright: changed lately", None),
-                (t.muted, "dashed, dim: not read yet", None),
+                (t.accent, t!("legend.changed"), None),
+                (t.muted, t!("legend.not_read"), None),
                 (
                     Color32::from_rgb(230, 153, 31),
-                    "amber edge: no access",
+                    t!("legend.no_access"),
                     None,
                 ),
             ]
         };
         if !hardware && size != crate::layout::SizeMode::Skyline {
             scale_text = self.scale_words();
-            extra.push((t.strong, scale_text.as_str(), None));
+            extra.push((t.strong, scale_text.clone(), None));
         }
         let Some((bg, cols)) = legend_geometry(rect) else {
             return None; // (no room)
@@ -6604,23 +6552,27 @@ impl App {
             painter.text(
                 at + vec2(8.0, 5.0),
                 egui::Align2::LEFT_TOP,
-                "this machine · L hides",
+                t!("legend.this_machine"),
                 font.clone(),
                 t.muted,
             );
         } else {
             // the two switches: click (or B, P)
-            let heights = format!(
-                "height: {} (B)",
-                match size {
-                    crate::layout::SizeMode::Skyline => "skyline",
-                    crate::layout::SizeMode::Log => "logarithmic",
-                    crate::layout::SizeMode::True => "true size",
+            let heights = t!(
+                "legend.height",
+                mode = match size {
+                    crate::layout::SizeMode::Skyline => t!("legend.size.skyline"),
+                    crate::layout::SizeMode::Log => t!("legend.size.log"),
+                    crate::layout::SizeMode::True => t!("legend.size.true"),
                 }
             );
-            let colours = format!(
-                "colour: {} (P) · L hides",
-                if access { "by access" } else { "by type" }
+            let colours = t!(
+                "legend.colour",
+                mode = if access {
+                    t!("legend.color.access")
+                } else {
+                    t!("legend.color.type")
+                }
             );
             for (k, (text, a)) in [
                 (heights, LegendAct::NextSize),
@@ -6666,7 +6618,7 @@ impl App {
             painter.text(
                 p + vec2(15.0, 0.0),
                 egui::Align2::LEFT_TOP,
-                *name,
+                name.as_str(),
                 font.clone(),
                 t.text,
             );
@@ -6682,7 +6634,7 @@ impl App {
             let r = painter.text(
                 p + vec2(15.0, 0.0),
                 egui::Align2::LEFT_TOP,
-                *name,
+                name.as_str(),
                 font.clone(),
                 if a.is_some() { t.accent } else { t.text },
             );
@@ -6868,15 +6820,15 @@ impl App {
                 .map(|(_, s)| s)
         });
         let Some(s) = scale else {
-            return "the scale comes with the layout".into();
+            return t!("legend.scale.pending");
         };
         // (which scale it is: the city's, or the nearest island's own)
         let which = if self.settings.size_per_island {
-            "this island's own scale"
+            t!("legend.scale.island")
         } else {
-            "one scale for the city"
+            t!("legend.scale.city")
         };
-        format!("{which}: {}", scale_text(mode, s))
+        t!("legend.scale.line", which = which, scale = scale_text(mode, s))
     }
 
     /// Whether the machine's island is what the camera looks at: near
@@ -6971,7 +6923,7 @@ impl App {
             Kind::Dir => format!(
                 "{name}/  {} in {}",
                 hw::human_bytes(n.total),
-                count(u64::from(n.count), "file", "files")
+                files_n(u64::from(n.count))
             ),
             _ => format!("{name}  {}", hw::human_bytes(n.size)),
         }
@@ -7103,17 +7055,18 @@ impl App {
                         // (its tallest is said already: the scale's step only)
                         let words = scale_text(self.size_mode(), s);
                         let step = words
-                            .split(" · tallest")
+                            .split(" · ")
                             .next()
                             .unwrap_or(&words)
                             .to_string();
-                        format!(" · its own scale: {step}")
+                        format!(" · {}", t!("label.own_scale", step = step))
                     })
                 })
                 .flatten()
                 .unwrap_or_default();
                 let text = format!(
-                    "tallest: {} · {}{own}",
+                    "{} {} · {}{own}",
+                    t!("label.tallest"),
                     node_name(node, 40),
                     hw::human_bytes(if self.settings.size_by_allocated {
                         node.alloc
@@ -7353,19 +7306,17 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(16, 12))
                     .show(ui, |ui| {
                         ui.set_max_width(420.0);
-                        ui.label(RichText::new("No folders to show yet").strong().size(17.0).color(t.strong));
+                        ui.label(RichText::new(t!("empty.title")).strong().size(17.0).color(t.strong));
                         ui.add_space(4.0);
-                        ui.label(
-                            "Add a folder in Sources, or start the program with one:                              axross-files-matrix /path/to/folder. Saved connections of                              axross open from Teleport (T).",
-                        );
+                        ui.label(t!("empty.body"));
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
-                            if ui.button("Sources…").clicked() {
+                            if ui.button(t!("empty.sources")).clicked() {
                                 open_sources = true;
                             }
                             if ui
-                                .button("Start the demo")
-                                .on_hover_text("A made-up town and computer to fly through (--demo)")
+                                .button(t!("sources.demo"))
+                                .on_hover_text(t!("empty.demo.tip"))
                                 .clicked()
                             {
                                 demo = true;
@@ -7422,21 +7373,19 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(10, 6))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(KEY_HINT).color(t.strong));
+                            ui.label(RichText::new(key_hint()).color(t.strong));
                             // (the first start offers the demo, once)
                             if offer
                                 && ui
-                                    .small_button("Try the demo")
-                                    .on_hover_text(
-                                        "A made-up town and computer to fly through (--demo)",
-                                    )
+                                    .small_button(t!("hint.try_demo"))
+                                    .on_hover_text(t!("empty.demo.tip"))
                                     .clicked()
                             {
                                 demo = true;
                             }
                             if ui
                                 .small_button("×")
-                                .on_hover_text("Hide this hint (H shows the keys)")
+                                .on_hover_text(t!("hint.hide"))
                                 .clicked()
                             {
                                 close = true;
@@ -7530,31 +7479,32 @@ impl App {
         let button = |text: &str| width(text, egui::TextStyle::Button) + pad;
         // (a separator's room: egui's 6 points)
         let separator = 6.0;
-        let mut right = vec![mono(" READ-ONLY ")];
+        let mut right = vec![mono(&format!(" {} ", t!("bar.read_only")))];
         right.push(
             if crate::anon::on() {
-                mono(" ANONYMOUS ")
+                mono(&format!(" {} ", t!("bar.anonymous_on")))
             } else {
-                body("anonymous")
+                body(&t!("bar.anonymous"))
             } + pad,
         );
         if self.opts.demo {
-            right.push(mono(" DEMO "));
+            right.push(mono(&format!(" {} ", t!("bar.demo"))));
         }
         if self.vivid() {
-            right.push(mono(" VIVID ") + pad);
+            right.push(mono(&format!(" {} ", t!("bar.vivid"))) + pad);
         }
         if wide {
-            right
-                .push(s.icon_width + s.icon_spacing + width("write mode", egui::TextStyle::Button));
+            right.push(
+                s.icon_width + s.icon_spacing + width(&t!("bar.write_mode"), egui::TextStyle::Button),
+            );
             right.push(separator);
-            right.push(button("Quit"));
+            right.push(button(&t!("bar.quit")));
             right.push(separator);
-            for b in ["?", "Settings", "Sources"] {
-                right.push(button(b));
+            for b in ["?".to_string(), t!("bar.settings"), t!("bar.sources")] {
+                right.push(button(&b));
             }
         } else {
-            right.push(button("Menu"));
+            right.push(button(&t!("bar.menu")));
         }
         let mut before = Vec::new();
         if !tiny {
@@ -7566,16 +7516,16 @@ impl App {
             let state = if found.done { "" } else { " …" };
             left.push(body(&format!(
                 "{}{state}",
-                count(found.hits.len() as u64, "hit", "hits")
+                hits_n(found.hits.len() as u64)
             )));
-            left.push(button("next"));
+            left.push(button(&t!("bar.next")));
         }
         left.push(separator);
-        left.push(button("Fly"));
-        left.push(button("Orbit"));
+        left.push(button(&t!("bar.fly")));
+        left.push(button(&t!("bar.orbit")));
         if wide {
-            left.push(button("Overview"));
-            left.push(button("Teleport"));
+            left.push(button(&t!("bar.overview")));
+            left.push(button(&t!("bar.teleport")));
         }
         let sum = |v: &[f32]| v.iter().sum::<f32>() + gap * v.len() as f32;
         // (the field's own gap counted with what follows it)
@@ -7610,12 +7560,12 @@ impl App {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // the write mode: visibly off (file operations come later)
-                let badge = RichText::new(" READ-ONLY ").monospace().strong().color(t.ground).background_color(t.accent);
-                ui.label(badge).on_hover_text("Nothing is changed on any disk. File operations (copy, move, rename, delete) come in a later release.");
+                let badge = RichText::new(format!(" {} ", t!("bar.read_only"))).monospace().strong().color(t.ground).background_color(t.accent);
+                ui.label(badge).on_hover_text(t!("bar.read_only.tip"));
                 // anonymous mode: a badge as plain as the read-only one -
                 // a click (or F9) switches it
                 let anon_on = crate::anon::on();
-                let label = if anon_on { " ANONYMOUS " } else { "anonymous" };
+                let label = if anon_on { format!(" {} ", t!("bar.anonymous_on")) } else { t!("bar.anonymous") };
                 let badge = if anon_on {
                     RichText::new(label).monospace().strong().color(t.ground).background_color(t.warn)
                 } else {
@@ -7623,23 +7573,23 @@ impl App {
                 };
                 if ui
                     .add(egui::Button::new(badge).frame(!anon_on))
-                    .on_hover_text("Anonymous mode (F9): every name made up or hidden - for screenshots and showing the program. The real names stay on the disk and in the cache.")
+                    .on_hover_text(t!("bar.anonymous.tip"))
                     .clicked()
                 {
                     toggle_anonymous = true;
                 }
                 if self.opts.demo {
-                    let demo = RichText::new(" DEMO ").monospace().strong().color(t.ground).background_color(t.strong);
-                    ui.label(demo).on_hover_text("The demo: a made-up town and computer - nothing of this machine's is read");
+                    let demo = RichText::new(format!(" {} ", t!("bar.demo"))).monospace().strong().color(t.ground).background_color(t.strong);
+                    ui.label(demo).on_hover_text(t!("bar.demo.tip"));
                 }
                 // vivid motion: always in sight while it is on (it outlasts
                 // a restart - the next one at the machine sees it); a click
                 // turns it off, no question
                 if self.vivid() {
-                    let vivid = RichText::new(" VIVID ").monospace().strong().color(t.ground).background_color(t.warn);
+                    let vivid = RichText::new(format!(" {} ", t!("bar.vivid"))).monospace().strong().color(t.ground).background_color(t.warn);
                     if ui
                         .add(egui::Button::new(vivid).frame(false))
-                        .on_hover_text("Vivid motion is on: fast flights and turns may flash - outside the flash guarantee. Click to turn it off (Settings: Vivid motion).")
+                        .on_hover_text(t!("bar.vivid.tip"))
                         .clicked()
                     {
                         self.ask_vivid(false);
@@ -7647,53 +7597,53 @@ impl App {
                 }
                 if !narrow {
                     let mut write = false;
-                    ui.add_enabled(false, egui::Checkbox::new(&mut write, "write mode")).on_disabled_hover_text("Not available yet: this release only reads.");
+                    ui.add_enabled(false, egui::Checkbox::new(&mut write, t!("bar.write_mode"))).on_disabled_hover_text(t!("bar.write_mode.tip"));
                     ui.separator();
                     // (its keys in its tooltip: beside it they made the bar
                     // wider than its default window - Menu → Quit shows them)
                     let keys = ui.ctx().format_shortcut(&crate::keys::QUIT);
-                    if ui.button("Quit").on_hover_text(format!("Close the program ({keys}) - asked first while an update is being downloaded")).clicked() {
+                    if ui.button(t!("bar.quit")).on_hover_text(t!("bar.quit.tip_keys", keys = keys)).clicked() {
                         quit = true;
                     }
                     ui.separator();
-                    if ui.button("?").on_hover_text("Keys and mouse (H)").clicked() {
+                    if ui.button("?").on_hover_text(t!("bar.help.tip")).clicked() {
                         toggle_help = true;
                     }
-                    if ui.button("Settings").clicked() {
+                    if ui.button(t!("bar.settings")).clicked() {
                         toggle_settings = true;
                     }
-                    if ui.button("Sources").clicked() {
+                    if ui.button(t!("bar.sources")).clicked() {
                         toggle_sources = true;
                     }
                 } else {
-                    ui.menu_button("Menu", |ui| {
-                        if ui.button("Overview (Home)").clicked() {
+                    ui.menu_button(t!("bar.menu"), |ui| {
+                        if ui.button(t!("bar.menu.overview")).clicked() {
                             overview = true;
                             ui.close();
                         }
-                        if ui.button("Teleport (T)").clicked() {
+                        if ui.button(t!("bar.menu.teleport")).clicked() {
                             toggle_teleport = true;
                             ui.close();
                         }
-                        if ui.button("Sources").clicked() {
+                        if ui.button(t!("bar.sources")).clicked() {
                             toggle_sources = true;
                             ui.close();
                         }
-                        if ui.button("Settings").clicked() {
+                        if ui.button(t!("bar.settings")).clicked() {
                             toggle_settings = true;
                             ui.close();
                         }
-                        if ui.button("Colour legend (L)").clicked() {
+                        if ui.button(t!("bar.menu.legend")).clicked() {
                             self.toggle_window(overlay::Win::Legend);
                             ui.close();
                         }
-                        if ui.button("Keys and mouse (H)").clicked() {
+                        if ui.button(t!("bar.menu.help")).clicked() {
                             toggle_help = true;
                             ui.close();
                         }
                         ui.separator();
                         let keys = ui.ctx().format_shortcut(&crate::keys::QUIT);
-                        if ui.add(egui::Button::new("Quit").shortcut_text(keys)).on_hover_text("Close the program - asked first while an update is being downloaded").clicked() {
+                        if ui.add(egui::Button::new(t!("bar.quit")).shortcut_text(keys)).on_hover_text(t!("bar.quit.tip")).clicked() {
                             quit = true;
                             ui.close();
                         }
@@ -7717,7 +7667,7 @@ impl App {
                         // the keyboard from the field being typed in)
                         egui::TextEdit::singleline(&mut self.search_text)
                             .id(egui::Id::unique("afm-bar-search"))
-                            .hint_text(if tiny { "search ( / )" } else { "search names or *.glob  ( / )" })
+                            .hint_text(if tiny { t!("bar.search.tiny") } else { t!("bar.search") })
                             .desired_width(field),
                     );
                     if std::mem::take(&mut self.focus_search) {
@@ -7734,28 +7684,28 @@ impl App {
                         let state = if s.done { "" } else { " …" };
                         let n = s.hits.len();
                         let tip = if n > PILLARS {
-                            format!("Pillars of light stand over the first {PILLARS}; N and the teleport window go through all {n}")
+                            t!("bar.hits.pillars", shown = PILLARS as u64, count = n as u64)
                         } else {
-                            "N flies to the next one".to_string()
+                            t!("bar.hits.next")
                         };
-                        ui.label(RichText::new(format!("{}{state}", count(n as u64, "hit", "hits"))).color(t.muted)).on_hover_text(tip);
-                        if ui.button("next").on_hover_text("Fly to the next hit (N; Shift+N teleports)").clicked() {
+                        ui.label(RichText::new(format!("{}{state}", hits_n(n as u64))).color(t.muted)).on_hover_text(tip);
+                        if ui.button(t!("bar.next")).on_hover_text(t!("bar.next.tip")).clicked() {
                             self.next_hit(false);
                         }
                     }
                     ui.separator();
                     let fly = self.camera.mode == Mode::Fly;
-                    if ui.selectable_label(fly, "Fly").on_hover_text("Free flight: WASD, Q/E turn, Space/C up/down, mouse look with the right button or M (F switches)").clicked() {
+                    if ui.selectable_label(fly, t!("bar.fly")).on_hover_text(t!("bar.fly.tip")).clicked() {
                         self.camera.set_mode(Mode::Fly);
                     }
-                    if ui.selectable_label(!fly, "Orbit").on_hover_text("Orbit and map: drag to turn, Shift or the middle button to pan, wheel to zoom, click to fly there").clicked() {
+                    if ui.selectable_label(!fly, t!("bar.orbit")).on_hover_text(t!("bar.orbit.tip")).clicked() {
                         self.camera.set_mode(Mode::Orbit);
                     }
                     if !narrow {
-                        if ui.button("Overview").on_hover_text("The whole world (Home)").clicked() {
+                        if ui.button(t!("bar.overview")).on_hover_text(t!("bar.overview.tip")).clicked() {
                             overview = true;
                         }
-                        if ui.button("Teleport").on_hover_text("Islands, districts, spots and hits (T)").clicked() {
+                        if ui.button(t!("bar.teleport")).on_hover_text(t!("bar.teleport.tip")).clicked() {
                             toggle_teleport = true;
                         }
                     }
@@ -7798,15 +7748,18 @@ impl App {
         let nodes: usize = self.islands.iter().map(|i| i.tree.len()).sum();
         let mut left = format!(
             "{} · {}",
-            count(self.islands.len() as u64, "island", "islands"),
-            count(nodes as u64, "entry", "entries")
+            islands_n(self.islands.len() as u64),
+            entries_n(nodes as u64)
         );
         if self.starting {
-            left.push_str(" · looking at the mounts…");
+            left.push_str(&format!(" · {}", t!("status.mounts")));
         }
         if !walking.is_empty() {
             let entries: u64 = walking.iter().map(|i| i.status.entries).sum();
-            left.push_str(&format!(" · walking {} ({} found)", walking.len(), entries));
+            left.push_str(&format!(
+                " · {}",
+                t!("status.walking", count = walking.len() as u64, found = entries)
+            ));
         }
         // what a walk could not show (said, never silent)
         let notes: Vec<String> = self
@@ -7824,11 +7777,11 @@ impl App {
             // (the server's label may be its command - a path of the
             // machine's: anonymous, not shown)
             McpState::Connected { label, .. } => left.push_str(&if crate::anon::on() {
-                " · axross: connected".to_string()
+                format!(" · {}", t!("status.axross.connected"))
             } else {
-                format!(" · axross: {label}")
+                format!(" · {}", t!("status.axross.label", label = label.clone()))
             }),
-            McpState::Looking => left.push_str(" · looking for axross…"),
+            McpState::Looking => left.push_str(&format!(" · {}", t!("status.axross.looking"))),
             _ => {}
         }
         let toast = self
@@ -7845,21 +7798,18 @@ impl App {
                 let ms = FrameTimes::mean_ms(&self.times.frames);
                 let fps = if ms > 0.0 { 1000.0 / ms } else { 0.0 };
                 let adapter = stats.as_ref().map(|s| shown_adapter_hiding(&s.adapter, self.opts.demo)).unwrap_or_default();
-                ui.label(RichText::new(format!("{fps:.0} fps · {} boxes", self.last_frame_instances)).monospace().color(t.muted))
-                    .on_hover_text(format!("drawn by {adapter}"));
+                ui.label(RichText::new(t!("status.fps", fps = format!("{fps:.0}"), boxes = self.last_frame_instances as u64)).monospace().color(t.muted))
+                    .on_hover_text(t!("status.drawn_by", adapter = adapter));
                 if let Some(s) = &stats {
                     if wide {
                         ui.add(egui::Label::new(RichText::new(shown_adapter_hiding(&s.adapter, self.opts.demo)).color(t.muted)).truncate());
                     }
                     if s.software {
-                        ui.label(RichText::new(if wide { "software renderer: slow" } else { "software" }).color(t.warn)).on_hover_text(
-                            "No GPU was found (or none that can draw this window): a software renderer draws the city, a few frames a second. \
-                             With a GPU, see the README's GPU section (WGPU_BACKEND, WGPU_ADAPTER_NAME, Settings > GPU).",
-                        );
+                        ui.label(RichText::new(if wide { t!("status.software.wide") } else { t!("status.software") }).color(t.warn)).on_hover_text(t!("status.software.tip"));
                     }
                     if s.veil {
-                        ui.label(RichText::new(if wide { "flash guard veiling" } else { "guard" }).color(t.warn))
-                            .on_hover_text("The picture was about to flash faster than three times a second here; it is softened.");
+                        ui.label(RichText::new(if wide { t!("status.guard.wide") } else { t!("status.guard") }).color(t.warn))
+                            .on_hover_text(t!("status.guard.tip"));
                     }
                 }
                 if !notes.is_empty() || skipped > 0 {
@@ -7868,14 +7818,14 @@ impl App {
                         if !tip.is_empty() {
                             tip.push('\n');
                         }
-                        tip.push_str(&format!("{skipped} names a server sent were refused (a slash, a dot-dot or a control character in them)"));
+                        tip.push_str(&t!("status.refused", count = skipped));
                     }
-                    ui.label(RichText::new(if wide { "not all shown" } else { "partial" }).color(t.warn)).on_hover_text(tip);
+                    ui.label(RichText::new(if wide { t!("status.partial.wide") } else { t!("status.partial") }).color(t.warn)).on_hover_text(tip);
                 }
                 if wide {
                     ui.label(RichText::new(match self.camera.mode {
-                        Mode::Fly => format!("fly {:.0} m/s", self.speed_said_now()),
-                        Mode::Orbit => "orbit".into(),
+                        Mode::Fly => t!("status.fly", speed = format!("{:.0}", self.speed_said_now())),
+                        Mode::Orbit => t!("status.orbit"),
                     }).color(t.muted));
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -7927,46 +7877,43 @@ impl App {
                 }));
             }
         } else {
-            rows.push(("island".into(), shown_title(isl)));
+            rows.push((t!("inspect.island"), shown_title(isl)));
             match n.kind {
                 Kind::Dir => {
-                    rows.push(("kind".into(), "folder".into()));
+                    rows.push((t!("inspect.kind"), t!("tree.type.folder")));
                     rows.push((
-                        "holds".into(),
-                        format!(
-                            "{} in {}",
-                            hw::human_bytes(n.total),
-                            count(u64::from(n.count), "file", "files")
+                        t!("inspect.holds"),
+                        t!(
+                            "inspect.holds_value",
+                            size = hw::human_bytes(n.total),
+                            files = files_n(u64::from(n.count))
                         ),
                     ));
-                    rows.push(("entries".into(), n.children.len().to_string()));
-                    rows.push(("read".into(), n.listing.label().into()));
-                    rows.push(("newest change".into(), preview::time_local(n.newest)));
+                    rows.push((t!("inspect.entries"), n.children.len().to_string()));
+                    rows.push((t!("inspect.read"), n.listing.label()));
+                    rows.push((t!("inspect.newest"), preview::time_local(n.newest)));
                 }
                 k => {
-                    rows.push(("type".into(), n.ftype.label().into()));
+                    rows.push((t!("inspect.type"), n.ftype.label()));
                     if k == Kind::Link {
-                        rows.push(("kind".into(), "symbolic link (not followed)".into()));
+                        rows.push((t!("inspect.kind"), t!("inspect.symlink")));
                     }
                     rows.push((
-                        "size".into(),
-                        format!("{} ({} bytes)", hw::human_bytes(n.size), n.size),
+                        t!("inspect.size"),
+                        t!("inspect.size_value", size = hw::human_bytes(n.size), bytes = n.size),
                     ));
                 }
             }
             // whose it is and what you may (as the walk saw it)
             let p = n.perm;
             if p.has_mode() || p.known() {
-                rows.push(("whose".into(), p.owner().label().into()));
-                rows.push(("you can".into(), p.may_words(n.kind)));
+                rows.push((t!("inspect.whose"), p.owner().label()));
+                rows.push((t!("inspect.you_can"), p.may_words(n.kind)));
                 for w in preview::special_words(p, n.kind) {
-                    rows.push(("note".into(), w.into()));
+                    rows.push((t!("inspect.note"), w));
                 }
             } else if isl.source.is_remote() {
-                rows.push((
-                    "access".into(),
-                    "unknown (a remote backend tells no Unix owners)".into(),
-                ));
+                rows.push((t!("inspect.access"), t!("inspect.access_unknown")));
             }
         }
         // (the shown preview's details: the chosen file's own - or, while
@@ -8023,11 +7970,9 @@ impl App {
         let can_local = self.can_open(OpenHow::DefaultProgram);
         let ax_hint = match &self.axross {
             Axross::Ready(_) => "O".to_string(),
-            Axross::Looking => "axross is being looked for".to_string(),
-            Axross::Missing => "axross is not installed".to_string(),
-            Axross::TooOld(_) => {
-                "This axross is too old to open a path (0.15.186 or later can)".to_string()
-            }
+            Axross::Looking => t!("inspect.axross.looking"),
+            Axross::Missing => t!("inspect.axross.missing"),
+            Axross::TooOld(_) => t!("inspect.axross.too_old", version = AXROSS_VERSION),
         };
         let ax_ready = matches!(self.axross, Axross::Ready(_));
         let mut fly = false;
@@ -8043,50 +7988,50 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             if can_view
                 && ui
-                    .button("View here")
-                    .on_hover_text("Open it in the city (V): pictures, text, PDF pages, sounds' tags and waveforms, archives, SQLite tables - read from where it lies")
+                    .button(t!("inspect.view"))
+                    .on_hover_text(t!("inspect.view.tip"))
                     .clicked()
             {
                 view = true;
             }
             if self.opts.headset {
-                fly = ui.button("Teleport here").clicked();
-                frame = ui.button("See the island").clicked();
+                fly = ui.button(t!("inspect.teleport_here")).clicked();
+                frame = ui.button(t!("inspect.see_island")).clicked();
             } else {
-                fly = ui.button("Fly here").clicked();
+                fly = ui.button(t!("inspect.fly_here")).clicked();
                 frame = ui
-                    .button("Frame island")
-                    .on_hover_text("See its whole island (Z); kept framed while it grows")
+                    .button(t!("inspect.frame"))
+                    .on_hover_text(t!("inspect.frame.tip"))
                     .clicked();
             }
             if self.opts.headset && (can_ax || can_local) {
                 // (a headset: these open on the PC's desktop - take the
                 // headset off to see them)
-                ui.label(RichText::new("On the PC's desktop:").color(t.warn));
+                ui.label(RichText::new(t!("inspect.on_desktop")).color(t.warn));
             }
             if can_ax {
-                let label = if ax_ready { "Open in axross" } else { "Open in axross…" };
+                let label = if ax_ready { t!("inspect.open_axross") } else { t!("inspect.open_axross_not_ready") };
                 if ui.button(label).on_hover_text(ax_hint).clicked() {
                     open_how = Some(OpenHow::Axross);
                 }
             }
             if can_local {
                 if ui
-                    .button("Show in file manager")
-                    .on_hover_text("Its folder, in the file manager: runs nothing")
+                    .button(t!("inspect.show_manager"))
+                    .on_hover_text(t!("inspect.show_manager.tip"))
                     .clicked()
                 {
                     open_how = Some(OpenHow::FileManager);
                 }
                 if ui
-                    .button("Open")
-                    .on_hover_text("With the system's default program (Shift+O); programs, scripts and files on removable or network media ask first")
+                    .button(t!("inspect.open"))
+                    .on_hover_text(t!("inspect.open.tip"))
                     .clicked()
                 {
                     open_how = Some(OpenHow::DefaultProgram);
                 }
             }
-            if !path_text.is_empty() && !self.opts.headset && ui.button("Copy path").clicked() {
+            if !path_text.is_empty() && !self.opts.headset && ui.button(t!("inspect.copy_path")).clicked() {
                 // (the path as it is where it can be: escaped only when it is no text)
                 // (anonymous: the path as shown, never the real one)
                 let text = raw_path
@@ -8124,7 +8069,7 @@ impl App {
         if self.viewer.as_ref().is_some_and(|v| {
             v.node == node && self.islands.get(i).is_some_and(|x| x.id == v.island)
         }) {
-            ui.label(RichText::new("shown in the viewer (V)").color(t.muted));
+            ui.label(RichText::new(t!("inspect.in_viewer")).color(t.muted));
             return;
         }
         let Some(pv) = self.preview.as_mut() else {
@@ -8132,7 +8077,7 @@ impl App {
         };
         let Some(p) = pv.preview.as_ref() else {
             if pv.loading {
-                ui.label(RichText::new("reading…").color(t.muted));
+                ui.label(RichText::new(t!("inspect.reading")).color(t.muted));
             }
             return;
         };
@@ -8140,19 +8085,16 @@ impl App {
         // there, one line high - the preview never moves when a reading
         // begins or ends, which no cross-fade covers)
         let note = if pv.loading {
-            "reading the chosen file … (shown: the one before)"
+            t!("inspect.reading_note")
         } else {
-            " "
+            " ".to_string()
         };
         ui.add(egui::Label::new(RichText::new(note).color(t.muted)).truncate());
         match &p.content {
             Content::Text(text) => {
                 if p.truncated {
                     ui.label(
-                        RichText::new(format!(
-                            "the beginning (at most 64 KB, {} lines)",
-                            preview::TEXT_LINES
-                        ))
+                        RichText::new(t!("inspect.beginning", lines = preview::TEXT_LINES as u64))
                         .color(t.muted),
                     );
                 }
@@ -8169,7 +8111,7 @@ impl App {
                     });
             }
             Content::Hex(text) => {
-                ui.label(RichText::new("binary: the first bytes").color(t.muted));
+                ui.label(RichText::new(t!("inspect.binary")).color(t.muted));
                 // (the dump's lines whole in the panel: the letters as
                 // small as needed - a monospace glyph is about 0.6 of its
                 // size wide)
@@ -8195,7 +8137,7 @@ impl App {
                         egui::TextureOptions::LINEAR,
                     )
                 });
-                ui.label(RichText::new(format!("{} × {} pixels", size[0], size[1])).color(t.muted));
+                ui.label(RichText::new(t!("inspect.pixels", width = size[0] as u64, height = size[1] as u64)).color(t.muted));
                 let avail = ui.available_width();
                 let s = tex.size_vec2();
                 let k = (avail / s.x).min(1.0);
@@ -8203,7 +8145,7 @@ impl App {
             }
             Content::Empty => {}
             Content::Error(e) => {
-                ui.label(RichText::new(format!("could not be read: {e}")).color(t.bad));
+                ui.label(RichText::new(t!("inspect.unreadable", reason = e.to_string())).color(t.bad));
             }
         }
     }
@@ -8313,16 +8255,16 @@ impl App {
             };
             // (anonymous: a failure's words may name the host - said plainly)
             let label = match &state {
-                SysState::Failed(e) if crate::anon::on() => format!("failed: {}", shown_reason(e)),
+                SysState::Failed(e) if crate::anon::on() => t!("system.state.failed", reason = shown_reason(e)),
                 SysState::Unavailable(e) if crate::anon::on() => {
-                    format!("cannot be opened here: {}", shown_reason(e))
+                    t!("system.state.unavailable", reason = shown_reason(e))
                 }
                 s => s.label(),
             };
             // (the filter finds the names shown, never the real ones)
             if !crate::systems::matches(
                 &q,
-                &[&shown, &p.protocol, &proto, &host, fam.label(), &label],
+                &[&shown, &p.protocol, &proto, &host, &fam.label(), &label],
             ) {
                 continue;
             }
@@ -8507,7 +8449,8 @@ impl App {
             .map(|l| l.top() - below_bar - 50.0)
             .filter(|h| *h >= 260.0)
             .unwrap_or(f32::MAX);
-        egui::Window::new("Teleport")
+        egui::Window::new(t!("teleport.title"))
+            .id(egui::Id::unique("afm-win-teleport"))
             .open(&mut open)
             .default_width(width)
             .max_width(screen.width() - 16.0)
@@ -8521,10 +8464,10 @@ impl App {
             .vscroll(true)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("filter").color(t.muted));
+                    ui.label(RichText::new(t!("teleport.filter")).color(t.muted));
                     let field = ui.add(
                         egui::TextEdit::singleline(&mut filter)
-                            .hint_text("name, protocol, host, …")
+                            .hint_text(t!("teleport.filter.hint"))
                             .desired_width(ui.available_width() - 8.0),
                     );
                     self.tp_filter_id = Some(field.id);
@@ -8545,20 +8488,16 @@ impl App {
                 if let Ok(rows) = &systems {
                     ui.label(
                         RichText::new(if q.trim().is_empty() {
-                            count(
-                                total_systems as u64,
-                                "saved connection",
-                                "saved connections",
-                            )
+                            t!("teleport.saved", count = total_systems as u64)
                         } else {
-                            format!("{} of {total_systems} saved connections match", rows.len())
+                            t!("teleport.saved_match", shown = rows.len() as u64, count = total_systems as u64)
                         })
                         .color(t.muted)
                         .size(12.0),
                     );
                 }
                 egui::CollapsingHeader::new(
-                    RichText::new("Systems (axross's connection manager)").strong(),
+                    RichText::new(t!("teleport.systems")).strong(),
                 )
                 .id_salt("tp-systems")
                 .default_open(true)
@@ -8569,9 +8508,9 @@ impl App {
                     Ok(rows) if rows.is_empty() => {
                         ui.label(
                             RichText::new(if q.trim().is_empty() {
-                                "No saved connections in axross."
+                                t!("teleport.none")
                             } else {
-                                "No saved connection matches the filter."
+                                t!("teleport.none_match")
                             })
                             .color(t.muted),
                         );
@@ -8601,25 +8540,25 @@ impl App {
                                     ui.set_height(row_h - 4.0);
                                     match &r.state {
                                         SysState::Connecting => {
-                                            if ui.small_button("cancel").clicked() {
+                                            if ui.small_button(t!("teleport.cancel")).clicked() {
                                                 sys_cancel = Some(r.name.clone());
                                             }
                                         }
                                         SysState::Failed(_) => {
-                                            if ui.small_button("retry").clicked() {
+                                            if ui.small_button(t!("teleport.retry")).clicked() {
                                                 sys_go = Some(r.name.clone());
                                             }
                                         }
                                         SysState::NeedsSecret => {
-                                            if ui.small_button("unlock").clicked() {
+                                            if ui.small_button(t!("teleport.unlock")).clicked() {
                                                 sys_go = Some(r.name.clone());
                                             }
                                         }
                                         SysState::Unavailable(_) => {
-                                            ui.add_enabled(false, egui::Button::new("go").small());
+                                            ui.add_enabled(false, egui::Button::new(t!("teleport.go")).small());
                                         }
                                         _ => {
-                                            if ui.small_button("go").clicked() {
+                                            if ui.small_button(t!("teleport.go")).clicked() {
                                                 sys_go = Some(r.name.clone());
                                             }
                                         }
@@ -8627,16 +8566,14 @@ impl App {
                                     if r.has_island
                                         && !matches!(r.state, SysState::Connecting)
                                         && ui
-                                            .small_button("close")
-                                            .on_hover_text(
-                                                "Close it (frees one of the server's open systems)",
-                                            )
+                                            .small_button(t!("teleport.close"))
+                                            .on_hover_text(t!("teleport.close.tip"))
                                             .clicked()
                                     {
                                         sys_close = Some(r.name.clone());
                                     }
                                     ui.label(RichText::new(r.sign).monospace().color(r.color))
-                                        .on_hover_text(r.family);
+                                        .on_hover_text(&r.family);
                                     ui.add(
                                         egui::Label::new(
                                             RichText::new(&r.shown).monospace().strong(),
@@ -8686,7 +8623,7 @@ impl App {
                         });
                     }
                 });
-                egui::CollapsingHeader::new(RichText::new("Islands").strong())
+                egui::CollapsingHeader::new(RichText::new(t!("teleport.islands")).strong())
                     .id_salt("tp-islands")
                     .default_open(true)
                     .show(ui, |ui| {
@@ -8729,7 +8666,7 @@ impl App {
                                         rows_go.push(TpGo::Place(i, c));
                                         let row = ui.horizontal(|ui| {
                                             ui.add_space(18.0);
-                                            if ui.small_button("go").clicked() {
+                                            if ui.small_button(t!("teleport.go")).clicked() {
                                                 *go = Some((i, c));
                                             }
                                             let n = &isl.tree.nodes[c as usize];
@@ -8754,14 +8691,14 @@ impl App {
                                 };
                             show(ui, &kids[..kids.len().min(8)], &mut go, &mut rows_go);
                             if kids.len() > 8 {
-                                egui::CollapsingHeader::new(format!("{} more", kids.len() - 8))
+                                egui::CollapsingHeader::new(t!("teleport.more", count = (kids.len() - 8) as u64))
                                     .id_salt(("tp-more", isl.id))
                                     .show(ui, |ui| show(ui, &kids[8..], &mut go, &mut rows_go));
                             }
                         }
                     });
                 egui::CollapsingHeader::new(
-                    RichText::new("Spots (1-9 jump, Ctrl+1-9 save)").strong(),
+                    RichText::new(t!("teleport.spots")).strong(),
                 )
                 .id_salt("tp-spots")
                 .default_open(true)
@@ -8788,7 +8725,7 @@ impl App {
                             {
                                 spot = Some(k + 1);
                             }
-                            if ui.small_button("save here").clicked() {
+                            if ui.small_button(t!("teleport.save_here")).clicked() {
                                 save = Some(k + 1);
                             }
                             ui.add(
@@ -8803,14 +8740,15 @@ impl App {
                     && !s.hits.is_empty()
                 {
                     let filtered = !q.trim().is_empty();
-                    let title = format!(
-                        "Search hits ({hit_count}{}{})",
-                        if filtered { " match the filter" } else { "" },
-                        if !s.done || !hits_done {
-                            ", still looking"
-                        } else {
-                            ""
-                        }
+                    let looking = !s.done || !hits_done;
+                    let title = t!(
+                        match (filtered, looking) {
+                            (false, false) => "teleport.hits",
+                            (true, false) => "teleport.hits_filtered",
+                            (false, true) => "teleport.hits_looking",
+                            (true, true) => "teleport.hits_filtered_looking",
+                        },
+                        count = hit_count as u64
                     );
                     egui::CollapsingHeader::new(RichText::new(title).strong())
                         .id_salt("tp-hits")
@@ -8856,7 +8794,7 @@ impl App {
                                         .unwrap_or_default();
                                     let row = ui.horizontal(|ui| {
                                         ui.set_height(row_h - 4.0);
-                                        if ui.small_button("go").clicked() {
+                                        if ui.small_button(t!("teleport.go")).clicked() {
                                             go = Some((i, node));
                                         }
                                         ui.add(
@@ -8948,7 +8886,8 @@ impl App {
         let mut reconnect = false;
         let mut start_demo = false;
         let width = 420.0_f32.min(ctx.content_rect().width() - 24.0);
-        egui::Window::new("Sources")
+        egui::Window::new(t!("sources.title"))
+            .id(egui::Id::unique("afm-win-sources"))
             .open(&mut open)
             .default_pos(self.right_of_bar(width, 0.0))
             .constrain_to(self.view_area())
@@ -8958,13 +8897,13 @@ impl App {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     if ui
-                        .button(if self.opts.demo { "Start the demo again" } else { "Start the demo" })
-                        .on_hover_text("A made-up town and computer to fly through, with a tour - nothing of this machine's is read (--demo)")
+                        .button(if self.opts.demo { t!("sources.demo_again") } else { t!("sources.demo") })
+                        .on_hover_text(t!("sources.demo.tip"))
                         .clicked()
                     {
                         start_demo = true;
                     }
-                    if self.opts.demo && ui.button("Tour").on_hover_text("The demo's tour again").clicked() {
+                    if self.opts.demo && ui.button(t!("sources.tour")).on_hover_text(t!("sources.tour.tip")).clicked() {
                         self.tour = Some(Tour::default());
                     }
                 });
@@ -8972,53 +8911,53 @@ impl App {
             for (i, isl) in self.islands.iter().enumerate() {
                 ui.horizontal(|ui| {
                     let state = if isl.hw.is_some() {
-                        "the machine".to_string()
+                        t!("sources.machine")
                     } else if let Some(e) = &isl.status.error {
                         match isl.from_cache {
-                            Some(t) => format!("could not be read ({}); the city from {}", shown_reason(e), preview::time_local(t)),
-                            None => format!("could not be read: {}", shown_reason(e)),
+                            Some(t) => t!("sources.unreadable_cached", reason = shown_reason(e), time = preview::time_local(t)),
+                            None => t!("sources.unreadable", reason = shown_reason(e)),
                         }
                     } else if isl.from_cache.is_some() {
-                        format!("cached; walking ({} found)", isl.status.entries)
+                        t!("sources.cached", found = isl.status.entries as u64)
                     } else if isl.status.done {
-                        let mut s = format!(
-                            "{} in {:.1} s",
-                            count(isl.tree.len() as u64, "entry", "entries"),
-                            isl.status.seconds
+                        let mut s = t!(
+                            "sources.done",
+                            entries = entries_n(isl.tree.len() as u64),
+                            seconds = format!("{:.1}", isl.status.seconds)
                         );
                         if let Some(n) = &isl.status.note {
                             s.push_str(&format!(" ({n})"));
                         }
                         s
                     } else {
-                        format!("walking: {} found", isl.status.entries)
+                        t!("sources.walking", found = isl.status.entries as u64)
                     };
                     ui.label(RichText::new(shown_title(isl)).monospace());
                     ui.label(RichText::new(state).color(t.muted));
                     let local = matches!(isl.source, IslandSource::Local { .. } | IslandSource::Synthetic { .. });
                     if isl.hw.is_none() {
                         if isl.walker.is_some() && !isl.status.done {
-                            if ui.small_button("stop").on_hover_text("Stop this walk: what it found stays").clicked() {
+                            if ui.small_button(t!("sources.stop")).on_hover_text(t!("sources.stop.tip")).clicked() {
                                 stop = Some(i);
                             }
-                        } else if ui.small_button("walk again").clicked() {
+                        } else if ui.small_button(t!("sources.walk_again")).clicked() {
                             rescan = Some(i);
                         }
                     }
-                    if local && ui.small_button("remove").on_hover_text("Take this island out of the city (nothing on the disk changes)").clicked() {
+                    if local && ui.small_button(t!("sources.remove")).on_hover_text(t!("sources.remove.tip")).clicked() {
                         remove = Some(i);
                     }
                 });
             }
             ui.horizontal(|ui| {
-                ui.label("Add a folder:");
+                ui.label(t!("sources.add"));
                 let field = ui.add(
                     egui::TextEdit::singleline(&mut self.add_source_text)
-                        .hint_text("/path/to/folder")
+                        .hint_text(t!("sources.add.hint"))
                         .desired_width(220.0),
                 );
                 let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                if (ui.button("add").clicked() || enter) && !self.add_source_text.trim().is_empty() {
+                if (ui.button(t!("sources.add.button")).clicked() || enter) && !self.add_source_text.trim().is_empty() {
                     add = Some(self.add_source_text.trim().to_string());
                 }
             });
@@ -9026,62 +8965,57 @@ impl App {
             ui.label(RichText::new("axross").strong());
             // the program (Open in axross, its connection manager)
             ui.label(match &self.axross {
-                Axross::Ready(p) => format!(
-                    "axross: {} - opens paths and saved connections ({} or later)",
-                    shown_path(p.as_os_str()),
-                    AXROSS_VERSION
+                Axross::Ready(p) => t!(
+                    "sources.axross.ready",
+                    path = shown_path(p.as_os_str()),
+                    version = AXROSS_VERSION
                 ),
-                Axross::TooOld(p) => format!(
-                    "axross: {} is too old to open a path; {AXROSS_VERSION} or later can",
-                    shown_path(p.as_os_str())
+                Axross::TooOld(p) => t!(
+                    "sources.axross.too_old",
+                    path = shown_path(p.as_os_str()),
+                    version = AXROSS_VERSION
                 ),
-                Axross::Missing => format!(
-                    "axross not found: install it ({AXROSS_VERSION} or later: pip install axross, or the releases page) for Open in axross and its connection manager; local folders and mounts work without it"
-                ),
-                Axross::Looking => "axross: looking for it…".into(),
+                Axross::Missing => t!("sources.axross.missing", version = AXROSS_VERSION),
+                Axross::Looking => t!("sources.axross.looking"),
             });
             match &self.mcp {
                 McpState::Off => {
-                    ui.label("Off (Settings).");
+                    ui.label(t!("sources.mcp.off"));
                 }
                 McpState::Looking => {
-                    ui.label("Looking for axross-headless-mcp…");
+                    ui.label(t!("sources.mcp.looking"));
                 }
                 McpState::NotFound => {
-                    ui.label("axross's MCP server not found: local folders and mounts work without it.");
-                    ui.label(RichText::new(format!(
-                        "For other systems (axross's saved connections), install axross {AXROSS_VERSION} or later \
-                         (its server runs as axross --mcp-server), or axross-headless-mcp (pip install \
-                         axross-headless-mcp, or uvx), or give its command in Settings."
-                    )).color(t.muted));
+                    ui.label(t!("sources.mcp.not_found"));
+                    ui.label(RichText::new(t!("sources.mcp.install", version = AXROSS_VERSION)).color(t.muted));
                     ui.hyperlink_to("github.com/c0decave/axross", "https://github.com/c0decave/axross");
                 }
                 McpState::Failed(e) => {
-                    let said = if e.starts_with("axross's server") {
+                    let said = if e.starts_with(&t!("error.server.prefix")) {
                         shown_reason(e)
                     } else {
-                        format!("axross could not be started: {}", shown_reason(e))
+                        t!("sources.mcp.not_started", reason = shown_reason(e))
                     };
                     ui.label(RichText::new(said).color(t.warn));
-                    if ui.button("try again").clicked() {
+                    if ui.button(t!("sources.try_again")).clicked() {
                         reconnect = true;
                     }
                 }
                 McpState::Connected { label, command, client, systems } => {
-                    let label = if crate::anon::on() { "(hidden: anonymous)".to_string() } else { label.clone() };
-                    ui.label(format!("MCP server: {label} ({} {}), {} tools", client.server, client.version, client.tools.len()));
+                    let label = if crate::anon::on() { t!("settings.mcp.hidden_anonymous") } else { label.clone() };
+                    ui.label(t!("sources.mcp.server", label = label, name = client.server.clone(), version = client.version.clone(), tools = client.tools.len() as u64));
                     // (the command names the machine's folders: anonymous, not shown)
-                    let command = if crate::anon::on() { "(hidden: anonymous)".to_string() } else { command.clone() };
-                    ui.label(RichText::new(format!("started as: {command}")).monospace().size(11.0).color(t.muted));
+                    let command = if crate::anon::on() { t!("settings.mcp.hidden_anonymous") } else { command.clone() };
+                    ui.label(RichText::new(t!("sources.mcp.started_as", command = command)).monospace().size(11.0).color(t.muted));
                     match systems {
                         Err(e) => {
-                            ui.label(RichText::new(format!("No saved connections: {}.", shown_reason(e))).color(t.warn));
+                            ui.label(RichText::new(t!("sources.mcp.no_connections", reason = shown_reason(e))).color(t.warn));
                         }
                         Ok(sys) => {
-                            ui.label(RichText::new(format!(
-                                "{} saved connections; axross has backends for {} protocols. Teleport (T) opens them.",
-                                sys.profiles.len(),
-                                sys.protocols.len()
+                            ui.label(RichText::new(t!(
+                                "sources.mcp.connections",
+                                profiles = sys.profiles.len() as u64,
+                                protocols = sys.protocols.len() as u64
                             )).color(t.muted));
                             // (only the rows in sight are laid out: thousands
                             // of systems cost no more than a few)
@@ -9098,7 +9032,7 @@ impl App {
                                             let [r, g, b] = fam.color();
                                             ui.label(RichText::new(fam.sign()).monospace().color(Color32::from_rgb(r, g, b)));
                                             ui.label(RichText::new(shown_text(&p.name, "system", 120)).monospace());
-                                            if ui.small_button("teleport").clicked() {
+                                            if ui.small_button(t!("sources.teleport")).clicked() {
                                                 open_profile = Some((client.clone(), p.name.clone()));
                                             }
                                         });
@@ -9125,7 +9059,7 @@ impl App {
         if let Some(i) = remove {
             let title = shown_title(&self.islands[i]);
             self.remove_island(i);
-            self.toast(format!("{title}: taken out of the city"));
+            self.toast(t!("toast.island_removed", title = title));
         }
         if let Some(text) = add {
             self.request_source(&text);
@@ -9161,8 +9095,10 @@ impl App {
             UpdateMode::from_key(&self.settings.update_mode).unwrap_or(UpdateMode::Notify);
         let mut clear_cache = false;
         let mut ask_vivid = None;
+        let mut language = self.settings.language.clone();
         let width = 400.0_f32.min(ctx.content_rect().width() - 24.0);
-        egui::Window::new("Settings")
+        egui::Window::new(t!("settings.title"))
+            .id(egui::Id::unique("afm-win-settings"))
             .open(&mut open)
             .default_pos(self.right_of_bar(width, 24.0))
             .constrain_to(self.view_area())
@@ -9172,95 +9108,65 @@ impl App {
             .vscroll(true)
             .show(ctx, |ui| {
                 let s = &mut self.settings;
-                ui.label(RichText::new("Access").strong());
+                ui.label(RichText::new(t!("settings.language")).strong());
+                ui.horizontal_wrapped(|ui| {
+                    ui.radio_value(&mut language, "auto".to_string(), t!("settings.language.system"));
+                    for l in crate::i18n::Lang::ALL {
+                        ui.radio_value(&mut language, l.code().to_string(), l.native_name());
+                    }
+                });
+                ui.separator();
+                ui.label(RichText::new(t!("settings.access")).strong());
                 ui.add_enabled(
                     false,
-                    egui::Checkbox::new(
-                        &mut true.clone(),
-                        "Read-only (nothing on any disk is changed)",
-                    ),
+                    egui::Checkbox::new(&mut true.clone(), t!("settings.read_only")),
                 );
-                ui.label(
-                    RichText::new(
-                        "File operations come in a later release; until then the city only reads.",
-                    )
-                    .color(t.muted),
-                );
-                ui.checkbox(
-                    &mut s.ask_mode_before_flight,
-                    "Ask \"read-only or write?\" before the flight",
-                );
+                ui.label(RichText::new(t!("settings.read_only.later")).color(t.muted));
+                ui.checkbox(&mut s.ask_mode_before_flight, t!("settings.ask_mode"));
                 ui.separator();
-                ui.label(RichText::new("Opening").strong());
+                ui.label(RichText::new(t!("settings.opening")).strong());
                 if s.open_types.is_empty() {
-                    ui.label(
-                        RichText::new("Every type this program does not know is asked about first.")
-                            .color(t.muted),
-                    );
+                    ui.label(RichText::new(t!("settings.opening.ask_unknown")).color(t.muted));
                 } else {
                     let list: Vec<String> = s.open_types.iter().map(|e| format!(".{e}")).collect();
-                    ui.label(format!("Opened without asking: {}", list.join(" ")));
-                    if ui.button("Ask again for every type").clicked() {
+                    ui.label(t!("settings.opening.without_asking", list = list.join(" ")));
+                    if ui.button(t!("settings.opening.ask_again")).clicked() {
                         s.open_types.clear();
                     }
                 }
-                ui.label(
-                    RichText::new("Programs, scripts, shortcuts and special files are always asked about.")
-                        .color(t.muted),
-                );
+                ui.label(RichText::new(t!("settings.opening.always_asked")).color(t.muted));
                 ui.separator();
-                ui.label(RichText::new("Islands").strong());
-                ui.checkbox(
-                    &mut s.show_pseudo_mounts,
-                    "Show pseudo file systems (proc, sysfs, tmpfs, …) - at the next start",
-                );
-                ui.checkbox(
-                    &mut s.show_bind_mounts,
-                    "Show bind mounts of what another island shows - at the next start",
-                );
-                ui.checkbox(
-                    &mut s.hardware_island,
-                    "The machine's own island - at the next start",
-                );
-                ui.checkbox(
-                    &mut s.system_islands,
-                    "The system's own trees (/dev, /proc, /sys) as islands - at the next start",
-                );
-                ui.checkbox(
-                    &mut s.size_by_allocated,
-                    "Size buildings by the space on the disk (a sparse file is small)",
-                );
+                ui.label(RichText::new(t!("settings.islands")).strong());
+                ui.checkbox(&mut s.show_pseudo_mounts, t!("settings.islands.pseudo"));
+                ui.checkbox(&mut s.show_bind_mounts, t!("settings.islands.bind"));
+                ui.checkbox(&mut s.hardware_island, t!("settings.islands.hardware"));
+                ui.checkbox(&mut s.system_islands, t!("settings.islands.system_trees"));
+                ui.checkbox(&mut s.size_by_allocated, t!("settings.islands.by_allocated"));
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Heights (B):");
+                    ui.label(t!("settings.heights"));
                     for m in crate::layout::SizeMode::ALL {
                         ui.radio_value(&mut s.size_mode, m.key().to_string(), m.label())
                             .on_hover_text(size_mode_words(m));
                     }
                 });
-                ui.checkbox(
-                    &mut s.size_per_island,
-                    "Logarithmic and true heights: each island on its own scale (Shift+B; off: one scale for the whole city)",
-                );
+                ui.checkbox(&mut s.size_per_island, t!("settings.per_island"));
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Colours (P):");
+                    ui.label(t!("settings.colours"));
                     for m in [city::ColorMode::Type, city::ColorMode::Access] {
                         ui.radio_value(&mut s.color_mode, m.key().to_string(), m.label());
                     }
                 });
-                ui.checkbox(&mut s.mcp.enabled, "Look for axross's MCP server");
-                ui.checkbox(
-                    &mut s.mcp.allow_uvx_download,
-                    "Let uvx fetch axross-headless-mcp when it does not have it",
-                );
+                ui.checkbox(&mut s.mcp.enabled, t!("settings.mcp.look"));
+                ui.checkbox(&mut s.mcp.allow_uvx_download, t!("settings.mcp.uvx"));
                 ui.horizontal(|ui| {
-                    ui.label("Server command:");
+                    ui.label(t!("settings.mcp.command"));
                     // (it names the machine's folders: anonymous, not
                     // shown nor edited)
                     if crate::anon::on() {
                         ui.label(RichText::new(if s.mcp.command.is_empty() {
-                            "found by itself"
+                            t!("settings.mcp.found_by_itself")
                         } else {
-                            "(hidden: anonymous)"
+                            t!("settings.mcp.hidden_anonymous")
                         }).color(t.muted));
                         return;
                     }
@@ -9268,7 +9174,7 @@ impl App {
                     if ui
                         .add(
                             egui::TextEdit::singleline(&mut cmd)
-                                .hint_text("found by itself")
+                                .hint_text(t!("settings.mcp.found_by_itself"))
                                 .desired_width(200.0),
                         )
                         .changed()
@@ -9278,72 +9184,54 @@ impl App {
                     }
                 });
                 ui.separator();
-                ui.label(RichText::new("Walk cache").strong());
-                ui.label(
-                    RichText::new("What the walks found, kept to show the city at once next time (only you can read it).")
-                        .color(t.muted),
-                );
-                ui.checkbox(
-                    &mut s.cache_sensitive,
-                    "Also keep removable media, network and remote islands",
-                );
-                ui.add(egui::Slider::new(&mut s.cache_max_mb, 16..=8192).logarithmic(true).text("MiB at most"));
-                ui.add(egui::Slider::new(&mut s.cache_max_days, 1..=365).text("days at most"));
+                ui.label(RichText::new(t!("settings.cache")).strong());
+                ui.label(RichText::new(t!("settings.cache.what")).color(t.muted));
+                ui.checkbox(&mut s.cache_sensitive, t!("settings.cache.sensitive"));
+                ui.add(egui::Slider::new(&mut s.cache_max_mb, 16..=8192).logarithmic(true).text(t!("settings.cache.mib")));
+                ui.add(egui::Slider::new(&mut s.cache_max_days, 1..=365).text(t!("settings.cache.days")));
                 ui.horizontal_wrapped(|ui| {
                     if let Some((bytes, files)) = self.cache_usage {
-                        ui.label(RichText::new(format!("now {} in {}", hw::human_bytes(bytes), count(files as u64, "file", "files"))).color(t.muted));
+                        ui.label(RichText::new(t!("settings.cache.now", size = hw::human_bytes(bytes), files = files_n(files as u64))).color(t.muted));
                     }
-                    if ui.button("Clear the cache").clicked() {
+                    if ui.button(t!("settings.cache.clear")).clicked() {
                         clear_cache = true;
                     }
                 });
                 ui.separator();
-                ui.label(RichText::new("Look").strong());
+                ui.label(RichText::new(t!("settings.look")).strong());
                 ui.horizontal(|ui| {
-                    ui.label("Design:");
+                    ui.label(t!("settings.design"));
                     egui::ComboBox::from_id_salt("theme")
                         .selected_text(theme::find(&s.theme).name)
                         .show_ui(ui, |ui| {
                             for th in &theme::THEMES {
                                 ui.selectable_value(&mut s.theme, th.key.to_string(), th.name)
-                                    .on_hover_text(th.words);
+                                    .on_hover_text(th.words());
                             }
                         });
                 });
-                ui.label(RichText::new(theme::find(&s.theme).words).color(t.muted));
-                ui.checkbox(&mut s.labels, "Labels");
-                ui.checkbox(&mut s.rain, "Sky in motion (the digital rain, the data streams)");
-                ui.checkbox(&mut s.bloom, "Bloom");
-                ui.checkbox(&mut s.scanlines, "Scanlines");
-                ui.checkbox(&mut s.msaa, "Smooth edges (four samples a pixel)");
-                ui.checkbox(
-                    &mut s.low_detail,
-                    "Low detail (weaker GPUs: one sample a pixel; the designs' text, streams and sheen as their mean light)",
-                );
-                ui.add(
-                    egui::Slider::new(&mut s.idle_fps, 0..=30)
-                        .text("frames a second while nothing moves (the rain; 0: none)"),
-                );
-                ui.checkbox(
-                    &mut s.reduce_motion,
-                    "Reduce motion (no warp, still rain, slower flights)",
-                );
+                ui.label(RichText::new(theme::find(&s.theme).words()).color(t.muted));
+                ui.checkbox(&mut s.labels, t!("settings.labels"));
+                ui.checkbox(&mut s.rain, t!("settings.rain"));
+                ui.checkbox(&mut s.bloom, t!("settings.bloom"));
+                ui.checkbox(&mut s.scanlines, t!("settings.scanlines"));
+                ui.checkbox(&mut s.msaa, t!("settings.msaa"));
+                ui.checkbox(&mut s.low_detail, t!("settings.low_detail"));
+                ui.add(egui::Slider::new(&mut s.idle_fps, 0..=30).text(t!("settings.idle_fps")));
+                ui.checkbox(&mut s.reduce_motion, t!("settings.reduce_motion"));
                 // (on only through its warning; Reduce motion wins)
                 let mut vivid = s.vivid_motion;
                 if ui
                     .add_enabled(
                         !s.reduce_motion,
-                        egui::Checkbox::new(
-                            &mut vivid,
-                            "Vivid motion (full sparkle in flight - asks first: photosensitivity)",
-                        ),
+                        egui::Checkbox::new(&mut vivid, t!("settings.vivid")),
                     )
                     .changed()
                 {
                     ask_vivid = Some(vivid);
                 }
                 ui.horizontal(|ui| {
-                    ui.label("GPU:");
+                    ui.label(t!("settings.gpu"));
                     let current = crate::gpu::Preference::from_key(&s.gpu);
                     egui::ComboBox::from_id_salt("gpu")
                         .selected_text(current.label())
@@ -9357,18 +9245,18 @@ impl App {
                             }
                         });
                 });
-                ui.label(RichText::new("(the GPU is chosen at the start)").color(t.muted));
+                ui.label(RichText::new(t!("settings.gpu.at_start")).color(t.muted));
                 ui.separator();
-                ui.label(RichText::new("Anonymous mode (F9)").strong());
+                ui.label(RichText::new(t!("settings.anonymous")).strong());
                 ui.horizontal(|ui| {
-                    ui.radio_value(&mut s.anonymous_style, "replace".to_string(), "made-up names");
-                    ui.radio_value(&mut s.anonymous_style, "hide".to_string(), "no names");
+                    ui.radio_value(&mut s.anonymous_style, "replace".to_string(), t!("settings.anonymous.replace"));
+                    ui.radio_value(&mut s.anonymous_style, "hide".to_string(), t!("settings.anonymous.hide"));
                 });
-                ui.checkbox(&mut s.anonymous_at_start, "Anonymous from the start");
+                ui.checkbox(&mut s.anonymous_at_start, t!("settings.anonymous.at_start"));
                 let mut pinned = s.anonymous_seed.is_some();
                 if ui
-                    .checkbox(&mut pinned, "The same made-up names at every start")
-                    .on_hover_text("A key kept in the settings: the same names next time. Without it, each start draws a new key.")
+                    .checkbox(&mut pinned, t!("settings.anonymous.pinned"))
+                    .on_hover_text(t!("settings.anonymous.pinned.tip"))
                     .changed()
                 {
                     // (64 random bits, never the clock: a guessable seed
@@ -9376,29 +9264,33 @@ impl App {
                     // drawn, none pinned)
                     s.anonymous_seed = if pinned { crate::anon::random_seed() } else { None };
                 }
-                ui.label(
-                    RichText::new(
-                        "A way of showing, not encryption: the cache and the settings on this disk keep the real names; search, preview and Open are off while it is on.",
-                    )
-                    .color(t.muted),
-                );
+                ui.label(RichText::new(t!("settings.anonymous.note")).color(t.muted));
                 ui.separator();
-                ui.label(RichText::new("Flight").strong());
-                ui.add(egui::Slider::new(&mut s.mouse_sensitivity, 0.1..=5.0).text("mouse"));
-                ui.checkbox(&mut s.invert_y, "Invert the mouse's up and down");
+                ui.label(RichText::new(t!("settings.flight")).strong());
+                ui.add(egui::Slider::new(&mut s.mouse_sensitivity, 0.1..=5.0).text(t!("settings.mouse")));
+                ui.checkbox(&mut s.invert_y, t!("settings.invert_y"));
                 // (the update check stays the window's: not in a headset)
                 if !self.opts.headset {
                     ui.separator();
-                    ui.label(RichText::new("Updates").strong());
+                    ui.label(RichText::new(t!("settings.updates")).strong());
                     for m in [UpdateMode::Off, UpdateMode::Notify, UpdateMode::Install] {
                         ui.radio_value(&mut mode, m, m.label());
                     }
-                    if ui.button("Check for updates…").clicked() {
+                    if ui.button(t!("settings.updates.check")).clicked() {
                         self.updater.open = true;
                     }
                 }
             });
         self.settings.update_mode = mode.key().to_string();
+        if language != self.settings.language {
+            // (every text is looked up as it is drawn: the window is in the
+            // new language at the next frame)
+            self.settings.language = language;
+            let over = (self.settings.language != "auto").then(|| self.settings.language.clone());
+            let (lang, _) = crate::i18n::detect(over.as_deref());
+            crate::i18n::set_lang(lang);
+            ctx.request_repaint();
+        }
         // (its close button: on the window's one clock)
         if !open {
             self.ask_window(overlay::Win::Settings, false);
@@ -9477,7 +9369,8 @@ impl App {
                 .map(|s| (shown_adapter_hiding(&s.adapter, self.opts.demo), s.software))
         });
         let width = 440.0_f32.min(ctx.content_rect().width() - 24.0);
-        egui::Window::new("Keys and mouse")
+        egui::Window::new(t!("help.title"))
+            .id(egui::Id::unique("afm-win-help"))
             .open(&mut open)
             .default_pos(Pos2::new(
                 (self.view_rect.center().x - width * 0.5).max(self.view_rect.left() + 8.0),
@@ -9489,13 +9382,13 @@ impl App {
             .max_height(ctx.content_rect().height() - 80.0)
             .vscroll(true)
             .show(ctx, |ui| {
-                ui.label(RichText::new(KEY_HINT).color(self.theme.strong));
+                ui.label(RichText::new(key_hint()).color(self.theme.strong));
                 ui.separator();
                 egui::Grid::new("help").num_columns(2).show(ui, |ui| {
                     if let Some((a, soft)) = &adapter {
-                        ui.label(RichText::new("drawn by").color(self.theme.muted));
+                        ui.label(RichText::new(t!("help.drawn_by")).color(self.theme.muted));
                         ui.label(if *soft {
-                            format!("{a} (a software renderer)")
+                            t!("help.software", adapter = a.clone())
                         } else {
                             a.clone()
                         });
@@ -9514,9 +9407,9 @@ impl App {
                             ui.end_row();
                         }
                     }
-                    for (k, v) in HELP {
-                        ui.label(RichText::new(*k).monospace().color(self.theme.accent));
-                        ui.label(*v);
+                    for (k, v) in key_help() {
+                        ui.label(RichText::new(k).monospace().color(self.theme.accent));
+                        ui.label(v);
                         ui.end_row();
                     }
                 });
@@ -9532,17 +9425,17 @@ impl App {
             return;
         }
         egui::Modal::new(egui::Id::unique("afm-ask-mode")).show(ctx, |ui| {
-            ui.label(RichText::new("How do you want to fly?").strong().size(16.0));
+            ui.label(RichText::new(t!("askmode.title")).strong().size(16.0));
             ui.add_space(6.0);
-            if ui.button("Read-only").clicked() {
+            if ui.button(t!("askmode.read_only")).clicked() {
                 self.ask_mode_open = false;
             }
-            ui.add_enabled(false, egui::Button::new("Read and write"))
+            ui.add_enabled(false, egui::Button::new(t!("askmode.read_write")))
                 .on_disabled_hover_text(
-                    "Not available yet: file operations come in a later release.",
+                    t!("askmode.read_write.tip"),
                 );
             ui.label(
-                RichText::new("(This question can be turned off in the settings.)")
+                RichText::new(t!("askmode.note"))
                     .color(self.theme.muted),
             );
         });
@@ -9711,16 +9604,16 @@ pub fn scale_text(mode: crate::layout::SizeMode, s: crate::layout::Scale) -> Str
         crate::layout::SizeMode::True => {
             // (a round height near a tenth of the tallest)
             let m = nice_metres(s.height * 0.1);
-            format!(
-                "{} = {} · tallest {}",
-                fmt_metres(m),
-                hw::human_bytes(s.bytes_at(m) as u64),
-                hw::human_bytes(s.max_bytes as u64)
+            t!(
+                "legend.scale.true",
+                metres = fmt_metres(m),
+                bytes = hw::human_bytes(s.bytes_at(m) as u64),
+                tallest = hw::human_bytes(s.max_bytes as u64)
             )
         }
-        _ => format!(
-            "every tenfold a step · tallest {}",
-            hw::human_bytes(s.max_bytes as u64)
+        _ => t!(
+            "legend.scale.tenfold",
+            tallest = hw::human_bytes(s.max_bytes as u64)
         ),
     }
 }
@@ -9769,16 +9662,18 @@ const LEGEND_COL: f32 = 92.0;
 /// Where the legend goes in the view `rect` and in how many columns (two
 /// where the view is low); None where there is no room for it.
 /// The machine's legend: what its parts' colours are.
-const HARDWARE_LEGEND: [(crate::tree::FileType, &str); 8] = [
-    (crate::tree::FileType::Code, "processor cores"),
-    (crate::tree::FileType::Data, "memory modules"),
-    (crate::tree::FileType::Document, "memory in use"),
-    (crate::tree::FileType::Archive, "disks, storage"),
-    (crate::tree::FileType::Video, "graphics card"),
-    (crate::tree::FileType::Config, "network ports"),
-    (crate::tree::FileType::Audio, "USB devices"),
-    (crate::tree::FileType::Binary, "board, chips"),
-];
+fn hardware_legend() -> [(crate::tree::FileType, String); 8] {
+    [
+        (crate::tree::FileType::Code, t!("legend.hw.cores")),
+        (crate::tree::FileType::Data, t!("legend.hw.modules")),
+        (crate::tree::FileType::Document, t!("legend.hw.memory")),
+        (crate::tree::FileType::Archive, t!("legend.hw.disks")),
+        (crate::tree::FileType::Video, t!("legend.hw.gpu")),
+        (crate::tree::FileType::Config, t!("legend.hw.network")),
+        (crate::tree::FileType::Audio, t!("legend.hw.usb")),
+        (crate::tree::FileType::Binary, t!("legend.hw.board")),
+    ]
+}
 
 fn legend_geometry(rect: Rect) -> Option<(Rect, usize)> {
     let types = crate::tree::FILE_TYPES.len() - 1;
@@ -9857,13 +9752,11 @@ pub fn find_path(tree: &crate::tree::Tree, path: &[Vec<u8>]) -> (NodeId, usize) 
 }
 
 /// A size mode in words (the toast, the legend).
-pub fn size_mode_words(m: crate::layout::SizeMode) -> &'static str {
+pub fn size_mode_words(m: crate::layout::SizeMode) -> String {
     match m {
-        crate::layout::SizeMode::Skyline => {
-            "skyline - grows with the size, not in proportion (a city to fly through)"
-        }
-        crate::layout::SizeMode::Log => "logarithmic - every tenfold the same step up",
-        crate::layout::SizeMode::True => "true size - the height in proportion to the bytes",
+        crate::layout::SizeMode::Skyline => t!("settings.size_words.skyline"),
+        crate::layout::SizeMode::Log => t!("settings.size_words.log"),
+        crate::layout::SizeMode::True => t!("settings.size_words.true"),
     }
 }
 
@@ -9951,7 +9844,7 @@ pub fn probe_axross(
 
 /// The first start's hint, and the Help window's rows (the keys' one
 /// table: [`crate::keys`]).
-pub use crate::keys::{HELP, HINT as KEY_HINT};
+pub use crate::keys::{help as key_help, hint as key_hint};
 
 fn invert(m: &crate::math::Mat4) -> [[f32; 4]; 4] {
     // Gauss-Jordan on the 4 x 4 (column-major in, column-major out)
@@ -10223,9 +10116,10 @@ mod tests {
 
     #[test]
     fn counts_say_one_and_many() {
-        assert_eq!(count(1, "island", "islands"), "1 island");
-        assert_eq!(count(0, "island", "islands"), "0 islands");
-        assert_eq!(count(2, "entry", "entries"), "2 entries");
+        crate::i18n::load(crate::CATALOGS, crate::i18n::Lang::En);
+        assert_eq!(islands_n(1), "1 island");
+        assert_eq!(islands_n(0), "0 islands");
+        assert_eq!(entries_n(2), "2 entries");
     }
 
     #[test]

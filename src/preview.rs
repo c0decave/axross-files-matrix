@@ -422,31 +422,31 @@ pub fn dev_numbers(rdev: u64) -> (u64, u64) {
 }
 
 /// What stands out about an entry's permissions, in words.
-pub fn special_words(perm: crate::tree::Perm, kind: crate::tree::Kind) -> Vec<&'static str> {
+pub fn special_words(perm: crate::tree::Perm, kind: crate::tree::Kind) -> Vec<String> {
     let mut w = Vec::new();
     if kind == crate::tree::Kind::Link || !perm.has_mode() {
         return w;
     }
     if kind != crate::tree::Kind::Dir && perm.setuid() {
-        w.push("set-user-id: runs with its owner's rights");
+        w.push(t!("perm.setuid"));
     }
     if perm.setgid() {
         w.push(if kind == crate::tree::Kind::Dir {
-            "set-group-id: what is made in it takes its group"
+            t!("perm.setgid.dir")
         } else {
-            "set-group-id: runs with its group's rights"
+            t!("perm.setgid.file")
         });
     }
     if perm.world_writable() {
         w.push(if kind == crate::tree::Kind::Dir && perm.sticky() {
-            "anyone may add to it; sticky: only an owner removes theirs"
+            t!("perm.world.sticky")
         } else if kind == crate::tree::Kind::Dir {
-            "anyone may add, remove and swap what is in it"
+            t!("perm.world.dir")
         } else {
-            "anyone may change it"
+            t!("perm.world.file")
         });
     } else if kind == crate::tree::Kind::Dir && perm.sticky() {
-        w.push("sticky: only an owner removes theirs");
+        w.push(t!("perm.sticky"));
     }
     w
 }

@@ -1542,11 +1542,11 @@ impl UpdateMode {
         UpdateMode::ALL.into_iter().find(|m| m.key() == key)
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            UpdateMode::Off => "Off",
-            UpdateMode::Notify => "Say when one is out",
-            UpdateMode::Install => "Download and install by themselves",
+            UpdateMode::Off => t!("settings.update_mode.off"),
+            UpdateMode::Notify => t!("settings.update_mode.notify"),
+            UpdateMode::Install => t!("settings.update_mode.install"),
         }
     }
 }

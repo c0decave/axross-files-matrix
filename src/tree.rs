@@ -75,16 +75,16 @@ impl Listing {
             _ => return None,
         })
     }
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Listing::Unlisted => "not read yet",
-            Listing::Pending => "reading",
-            Listing::Partial => "read in part",
-            Listing::Listed => "read",
-            Listing::Denied => "permission denied",
-            Listing::Failed => "could not be read",
-            Listing::Skipped => "another file system",
-            Listing::NotEntered => "not entered (read only so deep)",
+            Listing::Unlisted => t!("tree.listing.unlisted"),
+            Listing::Pending => t!("tree.listing.pending"),
+            Listing::Partial => t!("tree.listing.partial"),
+            Listing::Listed => t!("tree.listing.listed"),
+            Listing::Denied => t!("tree.listing.denied"),
+            Listing::Failed => t!("tree.listing.failed"),
+            Listing::Skipped => t!("tree.listing.skipped"),
+            Listing::NotEntered => t!("tree.listing.not_entered"),
         }
     }
 }
@@ -127,19 +127,19 @@ impl FileType {
             .copied()
             .unwrap_or(FileType::Other)
     }
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            FileType::Folder => "folder",
-            FileType::Code => "source code",
-            FileType::Document => "document",
-            FileType::Image => "image",
-            FileType::Video => "video",
-            FileType::Audio => "audio",
-            FileType::Archive => "archive",
-            FileType::Binary => "program / library",
-            FileType::Data => "data",
-            FileType::Config => "configuration",
-            FileType::Other => "other",
+            FileType::Folder => t!("tree.type.folder"),
+            FileType::Code => t!("tree.type.code"),
+            FileType::Document => t!("tree.type.document"),
+            FileType::Image => t!("tree.type.image"),
+            FileType::Video => t!("tree.type.video"),
+            FileType::Audio => t!("tree.type.audio"),
+            FileType::Archive => t!("tree.type.archive"),
+            FileType::Binary => t!("tree.type.binary"),
+            FileType::Data => t!("tree.type.data"),
+            FileType::Config => t!("tree.type.config"),
+            FileType::Other => t!("tree.type.misc"),
         }
     }
 
@@ -226,13 +226,13 @@ impl Owner {
             _ => Owner::Unknown,
         }
     }
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Owner::Unknown => "owner unknown",
-            Owner::Me => "yours",
-            Owner::Root => "root's",
-            Owner::System => "a system user's",
-            Owner::Other => "another user's",
+            Owner::Unknown => t!("tree.owner.unknown"),
+            Owner::Me => t!("tree.owner.me"),
+            Owner::Root => t!("tree.owner.root"),
+            Owner::System => t!("tree.owner.system"),
+            Owner::Other => t!("tree.owner.another"),
         }
     }
 }
@@ -430,27 +430,27 @@ impl Perm {
     pub fn may_words(self, kind: Kind) -> String {
         if !self.known() {
             return if kind == Kind::Link {
-                "a link: not followed".into()
+                t!("perm.link")
             } else {
-                "not known".into()
+                t!("perm.unknown")
             };
         }
         let mut w = Vec::new();
         if self.can(Perm::READ) {
-            w.push(if kind == Kind::Dir { "list" } else { "read" });
+            w.push(if kind == Kind::Dir { t!("perm.list") } else { t!("perm.read") });
         }
         if self.can(Perm::WRITE) {
             w.push(if kind == Kind::Dir {
-                "add and remove"
+                t!("perm.add_remove")
             } else {
-                "write"
+                t!("perm.write")
             });
         }
         if self.can(Perm::EXEC) && self.has_mode() {
-            w.push(if kind == Kind::Dir { "enter" } else { "run" });
+            w.push(if kind == Kind::Dir { t!("perm.enter") } else { t!("perm.run") });
         }
         if w.is_empty() {
-            "nothing".into()
+            t!("perm.nothing")
         } else {
             w.join(", ")
         }

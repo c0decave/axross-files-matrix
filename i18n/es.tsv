@@ -1,0 +1,649 @@
+cli.help.usage	axross-files-matrix [OPCIONES] [--] [CARPETA ...]\n       axross-files-matrix --dump-city CARPETA [--json] [--depth N] [--anonymous[=hide|replace]]\n       axross-files-matrix --benchmark [ARCHIVOS] [--frames N] [--size AxA] [--all] [--flat] [--no-msaa]\n                           [--no-bloom] [--no-guard] [--no-sky] [--no-post] [--path P]\n                           [--design D] [--low-detail] [--json]\n       axross-files-matrix --help | --version | --self-test | --adapters\n       axross-files-matrix --lang de|en|pl|es ...
+cli.help.intro	Sin carpetas, cada punto de montaje que muestra el sistema es una isla (los sistemas\nde archivos pseudo están ocultos), con los backends remotos de axross si\naxross-headless-mcp o axross está instalado, y en el centro la isla del propio equipo.\nCon carpetas: solo sus islas. Tras `--` todo es una carpeta, incluso un nombre\nque empiece por un guion.
+cli.help.synthetic	una ciudad inventada de N archivos (para mirar y medir)
+cli.help.no_mcp	no buscar el servidor MCP de axross
+cli.help.no_hardware	sin isla del equipo
+cli.help.no_cache	no leer ni escribir la caché de recorridos
+cli.help.frame_stats	tiempos de los fotogramas dibujados en stderr, como mucho una vez por\nsegundo (no genera fotogramas por sí mismo: una ventana en reposo\nno informa de nada hasta que algo se mueva)
+cli.help.fixed_lod	sin nivel de detalle adaptativo (mediciones)
+cli.help.debug_lod	el estado del nivel de detalle sobre la vista y una vez por\nsegundo en stderr: distritos que cambian de forma por segundo,\ncajas, la altura del ojo, el plano cercano y la profundidad,\nMSAA, el adaptador y su API, para captar un parpadeo
+cli.help.demo	la demo: una ciudad inventada (una carpeta personal, un NAS, un teléfono,\nun bucket en la nube, un servidor web) y un equipo; no se lee nada\nde este equipo ni se inicia ningún servidor MCP;\n--demo-scale F la hace F veces más grande
+cli.help.anonymous	cada nombre inventado (replace, el valor por defecto) u oculto\n(hide), para capturas de pantalla y demostraciones (F9 en\nla ventana; --dump-city también lo admite)
+cli.help.foreground	quedarse en el terminal (si no, pasa a segundo plano;\n--debug, --frame-stats y --debug-lod también se quedan en él)
+cli.help.debug	más en el archivo de registro y en stderr. El registro y\ncrash.log a su lado: ~/.local/state/axross-files-matrix/\nlogs (macOS ~/Library/Logs/axross-files-matrix, Windows\n%LOCALAPPDATA%\\axross-files-matrix\\logs). kill -USR1\n<pid> escribe cada hilo (el de la ventana con su pila) en crash.log; una ventana\nque deja de responder durante 5 s lo escribe por sí misma
+cli.help.dump_city	recorrer DIR, disponerlo e imprimir la ciudad (texto o --json),\nhasta --depth N niveles (por defecto 3); sin ventana
+cli.help.benchmark	una ciudad de N archivos (por defecto 200000) recorrida durante\n--frames fotogramas (600) con --size (1920x1080), sin ventana,\nsin vsync: el adaptador, cajas y llamadas de dibujo por fotograma,\ntiempos de CPU y de fotograma completo (mediana, p95, p99) y\ndónde se va el tiempo de CPU, la creación de la ciudad, el pico\nde memoria; --all dibuja cada edificio (sin nivel de\ndetalle), --flat pone los archivos en una carpeta,\n--no-msaa dibuja sin bordes suaves, --no-bloom\nsin el resplandor, --no-guard sin la medición del\nguardián de destellos, --no-sky sin el cielo y su\nlluvia, --no-post sin los tres (lo que cuesta cada uno);\n--path spiral|fly|orbit|teleport el recorrido de la cámara;\n--design matrix|datastream|lightgrid el diseño\ndibujado, --low-detail con su detalle bajo (una\nmuestra por píxel, el detalle de los diseños como media);\n--json. Cada fotograma se dibuja en una textura (sin ventana,\nsin vsync) y se espera; el tiempo propio de la GPU se indica\ncuando el backend tiene consultas de marca de tiempo
+cli.help.adapters	cada adaptador de GPU encontrado, API por API, y el que se usa
+cli.help.lang	el idioma: de, en, pl o es (si no, el ajuste, luego\nAXROSS_LANG, luego el del sistema; alemán si no es ninguno)
+cli.help.gpu	La GPU: por defecto una dedicada (Ajustes > GPU); WGPU_ADAPTER_NAME\nelige una por parte de su nombre, WGPU_BACKEND la API (vulkan, metal,\ndx12, gl), WGPU_POWER_PREF (high, low) la preferencia.
+cli.help.keys	Teclas: W A S D vuelan (más rápido cuanto más alto), Q / E giran a izquierda y derecha, Espacio /\nC arriba y abajo (Re Pág / Av Pág, Ctrl solo también baja), Shift más rápido,\nla rueda un factor de velocidad, arrastrar con el botón derecho o M mira alrededor, F alterna vuelo\nlibre y órbita, / busca, N el siguiente resultado, T teletransporta, 1-9 lugares guardados\n(Ctrl guarda), Inicio vuelve a la primera vista, Z encuadra la isla elegida, O\nabre en axross, L la leyenda, H la ayuda. Solo lectura: no se cambia nada\nen ningún disco.
+cli.help.env	Entorno: AXROSS_LANG fija el idioma (de, en, pl, es).
+cli.msg.did_you_mean	¿querías decir {name}?
+cli.msg.unknown_option	opción desconocida {word}{hint} (--help dice cuáles hay)
+cli.msg.unexpected_word	palabra inesperada {word}{hint} (--help dice cuáles hay)
+cli.msg.benchmark_files	--benchmark espera un número de archivos, no {word}{hint} (--help dice cuáles hay)
+cli.msg.modes_together	{a} y {b} no se pueden dar juntos
+cli.msg.mode_alone	{mode} no admite otros argumentos ({other})
+cli.msg.mode_no_folders	{mode} no admite carpetas
+cli.msg.anonymous_value	{arg}: --anonymous=hide o --anonymous=replace
+cli.msg.needs_value	{option} necesita un valor
+cli.msg.wants_number	{option} espera un número, no {value}
+cli.msg.size_value	--size espera ANCHOxALTO, no {value}
+cli.msg.design_value	--design {value}: uno de {keys}
+cli.msg.path_value	--path {value}: uno de {keys}{hint}
+cli.msg.dump_one_folder	palabra inesperada {word} (una carpeta tras --dump-city)
+cli.msg.dump_needs_folder	--dump-city necesita una carpeta
+cli.msg.dump_takes_one_folder	--dump-city admite una carpeta
+cli.msg.belongs_elsewhere	{option} pertenece a --benchmark o --dump-city (--help dice cuáles hay)
+cli.msg.wgpu_backend_empty	WGPU_BACKEND está vacío: se toma como no definido (cualquier API)
+cli.msg.no_vr	esta compilación no tiene VR (se compiló sin la función `vr`)
+cli.msg.window_cannot_open	no se puede abrir la ventana: {reason}
+cli.msg.benchmark_cannot_run	no se puede ejecutar la prueba de rendimiento: {reason}
+cli.msg.rolled_back	{version} no arrancó aquí; ha vuelto el programa al que sustituyó
+cli.msg.window_retry_integrated	no se pudo crear la ventana en la GPU dedicada; de nuevo en la integrada
+cli.msg.window_not_made	no se pudo crear la ventana: {reason}
+cli.msg.library_missing	{library} no está instalada (Debian y Ubuntu: {debian}, Fedora: {fedora}, Arch: {arch})
+color.mode.type	por tipo
+color.mode.access	por acceso
+settings.gpu.auto	Automática (la GPU más rápida)
+settings.gpu.high_performance	Alto rendimiento (una GPU dedicada)
+settings.gpu.low_power	Bajo consumo (una GPU integrada)
+tree.listing.unlisted	aún sin leer
+tree.listing.pending	leyendo
+tree.listing.partial	leído en parte
+tree.listing.listed	leído
+tree.listing.denied	permiso denegado
+tree.listing.failed	no se pudo leer
+tree.listing.skipped	otro sistema de archivos
+tree.listing.not_entered	sin entrar (solo se lee hasta esta profundidad)
+tree.type.folder	carpeta
+tree.type.code	código fuente
+tree.type.document	documento
+tree.type.image	imagen
+tree.type.video	vídeo
+tree.type.audio	audio
+tree.type.archive	archivo comprimido
+tree.type.binary	programa / biblioteca
+tree.type.data	datos
+tree.type.config	configuración
+tree.type.misc	otros
+tree.owner.unknown	propietario desconocido
+tree.owner.me	tuyo
+tree.owner.root	de root
+tree.owner.system	de un usuario del sistema
+tree.owner.another	de otro usuario
+layout.size.skyline	Horizonte
+layout.size.log	Logarítmica
+layout.size.true	Tamaño real
+systems.family.shell	inicio de sesión de shell
+systems.family.share	recurso compartido
+systems.family.cloud	almacenamiento en la nube
+systems.family.phone	teléfono o dispositivo
+systems.family.mail	correo
+systems.family.database	base de datos
+systems.family.vcs	control de versiones
+systems.family.legacy	servicio de red antiguo
+systems.family.memory	memoria
+systems.family.generic	sistema remoto
+settings.update_mode.off	Desactivadas
+settings.update_mode.notify	Avisar cuando haya una
+settings.update_mode.install	Descargar e instalar solas
+viewer.kind.image	imagen
+viewer.kind.text	texto
+viewer.kind.markdown	Markdown
+viewer.kind.code	código fuente
+viewer.kind.pdf	PDF
+viewer.kind.audio	sonido
+viewer.kind.video	vídeo
+viewer.kind.archive	archivo comprimido
+viewer.kind.sqlite	base de datos SQLite
+viewer.kind.hex	binario
+viewer.kind.empty	vacío
+theme.matrix.words	torres de cristal verdes bajo la lluvia digital
+theme.datastream.words	torres de texto brillante en un espacio azul profundo, vuelos curvos
+theme.lightgrid.words	bloques con los bordes iluminados sobre una rejilla de neón brillante, vuelos planeando
+count.islands.one	{count} isla
+count.islands.other	{count} islas
+count.entries.one	{count} entrada
+count.entries.other	{count} entradas
+count.files.one	{count} archivo
+count.files.other	{count} archivos
+count.hits.one	{count} resultado
+count.hits.other	{count} resultados
+settings.title	Ajustes
+settings.language	Idioma
+settings.language.system	Sistema
+settings.access	Acceso
+settings.read_only	Solo lectura (no se cambia nada en ningún disco)
+settings.read_only.later	Las operaciones con archivos llegarán en una versión posterior; hasta entonces la ciudad solo lee.
+settings.ask_mode	Preguntar «¿solo lectura o escritura?» antes del vuelo
+settings.opening	Apertura
+settings.opening.ask_unknown	De cada tipo que este programa no conoce se pregunta primero.
+settings.opening.without_asking	Se abren sin preguntar: {list}
+settings.opening.ask_again	Volver a preguntar por cada tipo
+settings.opening.always_asked	De programas, scripts, accesos directos y archivos especiales siempre se pregunta.
+settings.islands	Islas
+settings.islands.pseudo	Mostrar sistemas de archivos pseudo (proc, sysfs, tmpfs, …): en el próximo inicio
+settings.islands.bind	Mostrar los montajes bind de lo que muestra otra isla: en el próximo inicio
+settings.islands.hardware	La isla del propio equipo: en el próximo inicio
+settings.islands.system_trees	Los árboles propios del sistema (/dev, /proc, /sys) como islas: en el próximo inicio
+settings.islands.by_allocated	Dimensionar los edificios por el espacio en disco (un archivo disperso es pequeño)
+settings.heights	Alturas (B):
+settings.per_island	Alturas logarítmicas y reales: cada isla con su propia escala (Mayús+B; desactivado: una escala para toda la ciudad)
+settings.colours	Colores (P):
+settings.mcp.look	Buscar el servidor MCP de axross
+settings.mcp.uvx	Dejar que uvx descargue axross-headless-mcp cuando no lo tenga
+settings.mcp.command	Comando del servidor:
+settings.mcp.found_by_itself	se encuentra solo
+settings.mcp.hidden_anonymous	(oculto: anónimo)
+settings.cache	Caché de recorridos
+settings.cache.what	Lo que encontraron los recorridos, guardado para mostrar la ciudad al instante la próxima vez (solo tú puedes leerlo).
+settings.cache.sensitive	Guardar también medios extraíbles e islas de red y remotas
+settings.cache.mib	MiB como máximo
+settings.cache.days	días como máximo
+settings.cache.now	ahora {size} en {files}
+settings.cache.clear	Vaciar la caché
+settings.look	Aspecto
+settings.design	Diseño:
+settings.labels	Etiquetas
+settings.rain	Cielo en movimiento (la lluvia digital, los flujos de datos)
+settings.bloom	Resplandor
+settings.scanlines	Líneas de escaneo
+settings.msaa	Bordes suaves (cuatro muestras por píxel)
+settings.low_detail	Detalle bajo (GPU más débiles: una muestra por píxel; el texto, los flujos y el brillo de los diseños como luz media)
+settings.idle_fps	fotogramas por segundo mientras nada se mueve (la lluvia; 0: ninguno)
+settings.reduce_motion	Reducir el movimiento (sin warp, lluvia quieta, vuelos más lentos)
+settings.vivid	Movimiento intenso (brillo completo en vuelo; pregunta antes: fotosensibilidad)
+settings.gpu	GPU:
+settings.gpu.at_start	(la GPU se elige al iniciar)
+settings.anonymous	Modo anónimo (F9)
+settings.anonymous.replace	nombres inventados
+settings.anonymous.hide	sin nombres
+settings.anonymous.at_start	Anónimo desde el inicio
+settings.anonymous.pinned	Los mismos nombres inventados en cada inicio
+settings.anonymous.pinned.tip	Una clave guardada en los ajustes: los mismos nombres la próxima vez. Sin ella, cada inicio genera una clave nueva.
+settings.anonymous.note	Una forma de mostrar, no un cifrado: la caché y los ajustes de este disco conservan los nombres reales; la búsqueda, la vista previa y Abrir están desactivadas mientras está activo.
+settings.flight	Vuelo
+settings.mouse	ratón
+settings.invert_y	Invertir el movimiento vertical del ratón
+settings.updates	Actualizaciones
+settings.updates.check	Buscar actualizaciones…
+settings.size_words.skyline	horizonte: crece con el tamaño, sin proporción (una ciudad para recorrer volando)
+settings.size_words.true	tamaño real: la altura proporcional a los bytes
+settings.size_words.log	logarítmica: cada multiplicación por diez, el mismo escalón
+legend.owner.me	tuyo
+legend.owner.root	de root
+legend.owner.system	de un usuario del sistema
+legend.owner.another	de otra persona
+legend.owner.unknown	propietario desconocido
+legend.half_bright	medio brillante: solo lectura
+legend.dim_unreadable	tenue: no puedes leerlo
+legend.setid	set-user/group-id
+legend.world	cualquiera puede cambiar
+legend.hw.busy	brillante: ocupado (carga, uso)
+legend.hw.idle	tenue: inactivo o vacío
+legend.hw.beam	haz: punto de montaje de un disco
+legend.find.unreadable	buscar lo que no puedes leer
+legend.find.world	buscar lo que cualquiera puede cambiar
+legend.find.setid	buscar programas set-id
+legend.changed	brillante: cambiado hace poco
+legend.not_read	discontinuo, tenue: aún sin leer
+legend.no_access	borde ámbar: sin acceso
+legend.this_machine	este equipo · L oculta
+legend.size.skyline	horizonte
+legend.size.log	logarítmica
+legend.size.true	tamaño real
+legend.color.access	por acceso
+legend.color.type	por tipo
+legend.height	altura: {mode} (B)
+legend.colour	color: {mode} (P) · L oculta
+legend.hw.cores	núcleos del procesador
+legend.hw.modules	módulos de memoria
+legend.hw.memory	memoria en uso
+legend.hw.disks	discos, almacenamiento
+legend.hw.gpu	tarjeta gráfica
+legend.hw.network	puertos de red
+legend.hw.usb	dispositivos USB
+legend.hw.board	placa, chips
+legend.scale.true	{metres} = {bytes} · el más alto {tallest}
+legend.scale.tenfold	cada multiplicación por diez, un escalón · el más alto {tallest}
+legend.scale.pending	la escala llega con la disposición
+legend.scale.island	la escala propia de esta isla
+legend.scale.city	una escala para la ciudad
+legend.scale.line	{which}: {scale}
+toast.design	Diseño: {name} - {words}
+teleport.title	Teletransporte
+teleport.filter	filtro
+teleport.filter.hint	nombre, protocolo, host, …
+teleport.saved.one	{count} conexión guardada
+teleport.saved.other	{count} conexiones guardadas
+teleport.saved_match	{shown} de {count} conexiones guardadas coinciden
+teleport.systems	Sistemas (el gestor de conexiones de axross)
+teleport.none	No hay conexiones guardadas en axross.
+teleport.none_match	Ninguna conexión guardada coincide con el filtro.
+teleport.cancel	cancelar
+teleport.retry	reintentar
+teleport.unlock	desbloquear
+teleport.go	ir
+teleport.close	cerrar
+teleport.close.tip	Cerrarlo (libera uno de los sistemas abiertos del servidor)
+teleport.islands	Islas
+teleport.spots	Lugares (1-9 saltar, Ctrl+1-9 guardar)
+teleport.save_here	guardar aquí
+teleport.hits	Resultados de búsqueda ({count})
+teleport.hits_filtered	Resultados de búsqueda ({count} coinciden con el filtro)
+teleport.hits_looking	Resultados de búsqueda ({count}, aún buscando)
+teleport.hits_filtered_looking	Resultados de búsqueda ({count} coinciden con el filtro, aún buscando)
+teleport.more.one	{count} más
+teleport.more.other	{count} más
+sources.title	Fuentes
+sources.demo_again	Iniciar la demo de nuevo
+sources.demo	Iniciar la demo
+sources.demo.tip	Una ciudad y un equipo inventados para recorrer volando, con un recorrido guiado; no se lee nada de este equipo (--demo)
+sources.tour	Recorrido
+sources.tour.tip	El recorrido de la demo otra vez
+sources.machine	el equipo
+sources.unreadable_cached	no se pudo leer ({reason}); la ciudad de {time}
+sources.unreadable	no se pudo leer: {reason}
+sources.cached	en caché; recorriendo ({found} encontradas)
+sources.done	{entries} en {seconds} s
+sources.walking	recorriendo: {found} encontradas
+sources.stop	parar
+sources.stop.tip	Detener este recorrido: lo que encontró se queda
+sources.walk_again	recorrer de nuevo
+sources.remove	quitar
+sources.remove.tip	Quitar esta isla de la ciudad (no cambia nada en el disco)
+sources.add	Añadir una carpeta:
+sources.add.hint	/ruta/a/la/carpeta
+sources.add.button	añadir
+sources.axross.ready	axross: {path}: abre rutas y conexiones guardadas ({version} o posterior)
+sources.axross.too_old	axross: {path} es demasiado antiguo para abrir una ruta; {version} o posterior sí puede
+sources.axross.missing	axross no encontrado: instálalo ({version} o posterior: pip install axross, o la página de versiones) para «Abrir en axross» y su gestor de conexiones; las carpetas locales y los montajes funcionan sin él
+sources.axross.looking	axross: buscándolo…
+sources.mcp.off	Desactivado (Ajustes).
+sources.mcp.looking	Buscando axross-headless-mcp…
+sources.mcp.not_found	Servidor MCP de axross no encontrado: las carpetas locales y los montajes funcionan sin él.
+sources.mcp.install	Para otros sistemas (las conexiones guardadas de axross), instala axross {version} o posterior (su servidor se ejecuta como axross --mcp-server) o axross-headless-mcp (pip install axross-headless-mcp, o uvx), o indica su comando en Ajustes.
+sources.mcp.not_started	no se pudo iniciar axross: {reason}
+error.server.prefix	El servidor de axross
+sources.try_again	reintentar
+sources.mcp.server	servidor MCP: {label} ({name} {version}), {tools} herramientas
+sources.mcp.started_as	iniciado como: {command}
+sources.mcp.no_connections	No hay conexiones guardadas: {reason}.
+sources.mcp.connections	{profiles} conexiones guardadas; axross tiene backends para {protocols} protocolos. El teletransporte (T) las abre.
+sources.teleport	teletransportar
+toast.island_removed	{title}: quitada de la ciudad
+keys.hint	WASD volar · Q/E girar · Espacio/C subir/bajar · F órbita · / buscar · T teletransporte · Inicio volver · H ayuda
+keys.name.wheel	rueda
+keys.name.right_drag	arrastre derecho
+keys.name.drag	arrastrar
+keys.name.click	clic
+keys.name.search	/ o Ctrl+F
+keys.name.overview	Vista general
+keys.help.fly	volar adelante, a la izquierda, atrás, a la derecha (las flechas también)
+keys.help.turn	girar a la izquierda / derecha (órbita: alrededor del punto)
+keys.help.updown	subir / bajar (Re Pág / Av Pág, Ctrl solo también baja)
+keys.help.shift	cinco veces más rápido, gira más rápido (el vuelo es más rápido cuanto más alto)
+keys.help.wheel	factor de velocidad de vuelo; en órbita: zoom
+keys.help.right_drag	mirar alrededor (vuelo) / girar (órbita)
+keys.help.capture	capturar el ratón para mirar (Esc lo suelta)
+keys.help.orbit	vuelo libre / órbita y mapa
+keys.help.drag	órbita: girar; Mayús+arrastrar o botón central: desplazar
+keys.help.click	elegir (órbita: y volar allí); doble clic: volar allí
+keys.help.search	buscar (texto, un patrón como *.iso, o por acceso: is:setuid, is:unreadable, is:world-writable, owner:root ...)
+keys.help.next_hit	volar al siguiente resultado (Mayús: teletransporte)
+keys.help.teleport	teletransporte: otros sistemas, islas, distritos, lugares, resultados (abajo/arriba, Intro)
+keys.help.spot_jump	saltar a un lugar guardado
+keys.help.spot_save	guardar este lugar
+keys.help.home	volver a la primera vista (la ciudad más grande, baja)
+keys.help.frame	encuadrar entera la isla elegida (se mantiene mientras crece)
+keys.help.overview	el mapa: todo el mundo desde arriba (el botón de la barra)
+keys.help.open	abrir en axross / con el programa predeterminado (pregunta antes con programas)
+keys.help.legend	la leyenda de colores
+keys.help.heights	alturas: horizonte / logarítmica / tamaño real (Mayús+B: cada isla con su escala)
+keys.help.colours	colores: por tipo / por acceso (de quién, qué puedes hacer, set-id)
+keys.help.view	ver aquí el archivo elegido: imágenes, texto, páginas PDF, sonidos, archivos comprimidos, SQLite (Esc cierra; las flechas desplazan, izquierda/derecha pasan páginas)
+keys.help.escape	soltar el ratón, cerrar el menú y las ventanas, abandonar una conexión, luego borrar la selección
+keys.help.help	esta ayuda (Ctrl+Q sale; ⌘Q en macOS)
+keys.help.anonymous	modo anónimo: cada nombre inventado u oculto (capturas, demostraciones del programa)
+help.title	Teclas y ratón
+help.drawn_by	dibujado por
+help.software	{adapter} (un renderizador por software)
+bar.read_only	SOLO LECTURA
+bar.read_only.tip	No se cambia nada en ningún disco. Las operaciones con archivos (copiar, mover, renombrar, eliminar) llegarán en una versión posterior.
+bar.anonymous	anónimo
+bar.anonymous_on	ANÓNIMO
+bar.anonymous.tip	Modo anónimo (F9): cada nombre inventado u oculto, para capturas de pantalla y demostraciones. Los nombres reales permanecen en el disco y en la caché.
+bar.demo	DEMO
+bar.demo.tip	La demo: una ciudad y un equipo inventados; no se lee nada de este equipo
+bar.vivid	INTENSO
+bar.vivid.tip	El movimiento intenso está activado: los vuelos y giros rápidos pueden destellar, fuera de la garantía de destellos. Haz clic para desactivarlo (Ajustes: Movimiento intenso).
+bar.write_mode	modo de escritura
+bar.write_mode.tip	Aún no disponible: esta versión solo lee.
+bar.quit	Salir
+bar.quit.tip_keys	Cerrar el programa ({keys}); pregunta antes mientras se descarga una actualización
+bar.quit.tip	Cerrar el programa; pregunta antes mientras se descarga una actualización
+bar.help.tip	Teclas y ratón (H)
+bar.settings	Ajustes
+bar.sources	Fuentes
+bar.menu	Menú
+bar.menu.overview	Vista general (Inicio)
+bar.menu.teleport	Teletransporte (T)
+bar.menu.legend	Leyenda de colores (L)
+bar.menu.help	Teclas y ratón (H)
+bar.search.tiny	buscar ( / )
+bar.search	buscar nombres o *.glob  ( / )
+bar.hits.pillars	Columnas de luz marcan los primeros {shown}; N y la ventana de teletransporte recorren los {count}
+bar.hits.next	N vuela al siguiente
+bar.next	siguiente
+bar.next.tip	Volar al siguiente resultado (N; Mayús+N teletransporta)
+bar.fly	Vuelo
+bar.fly.tip	Vuelo libre: WASD, Q/E girar, Espacio/C subir/bajar, mirar con el ratón con el botón derecho o M (F alterna)
+bar.orbit	Órbita
+bar.orbit.tip	Órbita y mapa: arrastrar gira, Mayús o el botón central desplaza, la rueda hace zoom, un clic vuela allí
+bar.overview	Vista general
+bar.overview.tip	Todo el mundo (Inicio)
+bar.teleport	Teletransporte
+bar.teleport.tip	Islas, distritos, lugares y resultados (T)
+status.mounts	mirando los puntos de montaje…
+status.walking	recorriendo {count} ({found} encontradas)
+status.axross.connected	axross: conectado
+status.axross.label	axross: {label}
+status.axross.looking	buscando axross…
+status.fps	{fps} fps · {boxes} cajas
+status.drawn_by	dibujado por {adapter}
+status.software.wide	renderizador por software: lento
+status.software	software
+status.software.tip	No se encontró ninguna GPU (o ninguna que pueda dibujar esta ventana): un renderizador por software dibuja la ciudad, unos pocos fotogramas por segundo. Con una GPU, consulta la sección GPU del README (WGPU_BACKEND, WGPU_ADAPTER_NAME, Ajustes > GPU).
+status.guard.wide	el guardián de destellos atenúa
+status.guard	guardián
+status.guard.tip	La imagen iba a destellar aquí más de tres veces por segundo; se ha suavizado.
+status.refused	se rechazaron {count} nombres enviados por un servidor (con una barra, un punto-punto o un carácter de control)
+status.partial.wide	no se muestra todo
+status.partial	parcial
+status.fly	vuelo {speed} m/s
+status.orbit	órbita
+perm.setuid	set-user-id: se ejecuta con los permisos de su propietario
+perm.setgid.dir	set-group-id: lo que se crea en él toma su grupo
+perm.setgid.file	set-group-id: se ejecuta con los permisos de su grupo
+perm.world.sticky	cualquiera puede añadir en él; sticky: solo el propietario elimina lo suyo
+perm.world.dir	cualquiera puede añadir, quitar y reemplazar lo que contiene
+perm.world.file	cualquiera puede cambiarlo
+perm.sticky	sticky: solo el propietario elimina lo suyo
+perm.link	un enlace: no se sigue
+perm.unknown	desconocido
+perm.list	listar
+perm.read	leer
+perm.add_remove	añadir y quitar
+perm.write	escribir
+perm.enter	entrar
+perm.run	ejecutar
+perm.nothing	nada
+inspect.kind	clase
+inspect.holds	contiene
+inspect.holds_value	{size} en {files}
+inspect.entries	entradas
+inspect.read	lectura
+inspect.newest	cambio más reciente
+inspect.type	tipo
+inspect.symlink	enlace simbólico (no se sigue)
+inspect.size	tamaño
+inspect.size_value	{size} ({bytes} bytes)
+inspect.island	isla
+inspect.whose	de quién
+inspect.you_can	puedes
+inspect.note	nota
+inspect.access	acceso
+inspect.access_unknown	desconocido (un backend remoto no indica propietarios Unix)
+inspect.axross.looking	se está buscando axross
+inspect.axross.missing	axross no está instalado
+inspect.axross.too_old	Este axross es demasiado antiguo para abrir una ruta ({version} o posterior sí puede)
+inspect.view	Ver aquí
+inspect.view.tip	Abrirlo en la ciudad (V): imágenes, texto, páginas PDF, etiquetas y ondas de sonidos, archivos comprimidos, tablas SQLite; se lee desde donde está
+inspect.teleport_here	Teletransportar aquí
+inspect.see_island	Ver la isla
+inspect.fly_here	Volar aquí
+inspect.frame	Encuadrar la isla
+inspect.frame.tip	Ver la isla entera (Z); se mantiene encuadrada mientras crece
+inspect.on_desktop	En el escritorio del PC:
+inspect.open_axross	Abrir en axross
+inspect.open_axross_not_ready	Abrir en axross…
+inspect.show_manager	Mostrar en el gestor de archivos
+inspect.show_manager.tip	Su carpeta en el gestor de archivos: no ejecuta nada
+inspect.open	Abrir
+inspect.open.tip	Con el programa predeterminado del sistema (Mayús+O); de programas, scripts y archivos en medios extraíbles o de red se pregunta antes
+inspect.copy_path	Copiar ruta
+inspect.in_viewer	se muestra en el visor (V)
+inspect.reading	leyendo…
+inspect.reading_note	leyendo el archivo elegido … (se muestra el anterior)
+inspect.beginning	el principio (como máximo 64 KB, {lines} líneas)
+inspect.binary	binario: los primeros bytes
+inspect.pixels	{width} × {height} píxeles
+inspect.unreadable	no se pudo leer: {reason}
+viewer.choose_first	Elige primero un archivo (haz clic en un edificio)
+viewer.anonymous_off	El visor está desactivado en modo anónimo (el contenido de un archivo muestra lo que ocultan los nombres)
+viewer.folder	El visor abre archivos; una carpeta es un distrito (vuela hacia él)
+viewer.no_access	No puedes leer este archivo (la vista de acceso: sin acceso)
+viewer.err.not_open	este sistema aún no está abierto: ábrelo primero (menú de teletransporte)
+viewer.through_axross	{name} (a través de axross)
+viewer.demo_made_up	la demo (inventada)
+viewer.err.demo_server	el servidor de la demo no está
+viewer.err.system_tree	los árboles propios del sistema no se abren en el visor (el inspector muestra lo que es seguro)
+viewer.err.synthetic	un archivo inventado: no tiene contenido
+viewer.err.hardware	una pieza del equipo: no es un archivo
+viewer.not_opened	No se abrió en el visor: {reason}
+viewer.demo_size	{size} en la ciudad · su contenido inventado {content}
+viewer.next_failed	No se pudo leer la siguiente parte: {reason}
+viewer.kind.failed	no se pudo leer
+viewer.kind.reading	leyendo
+viewer.close	Cerrar (Esc)
+viewer.open_axross	Abrir en axross
+viewer.open_axross.tip	El visor propio de axross: su visor de imágenes, visor de Markdown, navegador SQLite, reproductor multimedia
+viewer.reading	leyendo … {bytes} de {place}
+viewer.cancel	Cancelar
+viewer.failed	No se pudo leer: {reason}
+viewer.reading_next	leyendo la siguiente parte …
+viewer.read_next	Leer el siguiente megabyte
+viewer.page	página {page} de {pages}  (← →)
+viewer.no_text	(no hay texto en esta página: una imagen, o una fuente que este lector no puede asignar)
+viewer.first_rows	las primeras {count} filas
+viewer.no_tables	sin tablas
+viewer.no_rows	(sin filas: vacía, o una tabla sin rowid)
+viewer.empty	Está vacía.
+ask.risky.title	¿Abrir esto con el programa predeterminado?
+ask.risky.careful	Cuidado: {why}.
+ask.risky.manager_safe	Mostrarlo en el gestor de archivos no ejecuta nada.
+ask.risky.trust	No volver a preguntar por archivos .{ext} (se puede deshacer en Ajustes)
+ask.show_manager	Mostrarlo en el gestor de archivos
+ask.risky.anyway	Abrirlo de todos modos
+ask.risky.keys	Intro lo muestra en el gestor de archivos (no se abre nada); Esc cancela.
+ask.unlock.title	{name} necesita desbloquearse en axross
+ask.unlock.body	Necesita una contraseña o una frase de contraseña de clave que axross no ha guardado. Este programa nunca pide un secreto ni lo envía: guárdalo en el gestor de conexiones de axross (Guardar contraseña) y vuelve a intentarlo.
+ask.unlock.no_manager	(Este axross no puede abrir su gestor de conexiones desde aquí: ábrelo en axross.)
+ask.unlock.manager	Abrir el gestor de conexiones de axross
+ask.try_again	Reintentar
+ask.cancel	Cancelar
+ask.many.title	No se pudo abrir {name}
+ask.many.body	El servidor de axross mantiene abiertos como máximo {max} sistemas a la vez. Abiertos ahora: {open}.
+ask.many.swap	Cerrar {oldest} (visitado hace más tiempo) y abrir {name}
+ask.noaxross.title	axross no puede abrir esto
+ask.noaxross.instead	En su lugar lo pueden abrir el programa predeterminado o el gestor de archivos.
+ask.open_default	Abrir con el programa predeterminado
+askmode.title	¿Cómo quieres volar?
+askmode.read_only	Solo lectura
+askmode.read_write	Lectura y escritura
+askmode.read_write.tip	Aún no disponible: las operaciones con archivos llegarán en una versión posterior.
+askmode.note	(Esta pregunta se puede desactivar en los ajustes.)
+quit.title	Hay una actualización en curso
+quit.keep	Seguir esperando
+quit.now	Salir ahora
+toast.vivid_on	Movimiento intenso: brillo completo en vuelo (fuera de la garantía de destellos; el guardián sigue activo)
+vivid.title	Movimiento intenso: aviso de fotosensibilidad
+vivid.body	El movimiento intenso conserva todo el brillo de la ciudad (ventanas iluminadas, bordes resplandecientes, los nombres) mientras vuelas y giras, con giro y zoom más rápidos. Puede destellar con movimientos rápidos y tasas de refresco altas. El guardián de destellos sigue activo y atenúa los destellos reales, pero este modo queda fuera de la garantía probada (docs/FLASH_SAFETY.md). Si tú o quien mire tenéis epilepsia o sois sensibles a la luz intermitente, mantén el aspecto tranquilo.
+vivid.calm	Mantener el aspecto tranquilo
+vivid.understand	Lo entiendo: activar el movimiento intenso
+empty.title	Aún no hay carpetas que mostrar
+empty.body	Añade una carpeta en Fuentes o inicia el programa con una: axross-files-matrix /ruta/a/la/carpeta. Las conexiones guardadas de axross se abren desde el teletransporte (T).
+empty.sources	Fuentes…
+empty.demo.tip	Una ciudad y un equipo inventados para recorrer volando (--demo)
+hint.try_demo	Probar la demo
+hint.hide	Ocultar esta pista (H muestra las teclas)
+toast.demo_systems_failed	No se pudieron iniciar los sistemas inventados de la demo
+toast.demo	La demo: una ciudad y un equipo inventados; nada de este equipo
+error.server.ended	El servidor de axross terminó
+toast.server_ended	El servidor de axross terminó: se inicia de nuevo en un momento
+toast.server_keeps_ending	El servidor de axross sigue terminando: no se inicia de nuevo (Fuentes)
+toast.search_anonymous	La búsqueda está desactivada en modo anónimo (encontraría los nombres reales)
+toast.demo_file	Un archivo de la demo: no hay nada que abrir en este equipo
+toast.open_anonymous	Abrir está desactivado en modo anónimo (un programa mostraría el nombre real)
+toast.not_a_file	Esto no es un archivo de un disco: no hay nada que abrir
+toast.no_manager	No se encontró ningún gestor de archivos
+toast.no_program	No se encontró ningún programa para abrirlo
+toast.not_opened_anonymous	No se abrió: el modo anónimo está activado
+toast.disk_no_answer	Sin respuesta del disco donde está: no se abrió (se abrirá si el disco responde)
+toast.anonymous_on	Anónimo: nombres inventados u ocultos (la búsqueda, la vista previa y Abrir están desactivadas)
+toast.anonymous_off	Modo anónimo desactivado: los nombres reales
+toast.colours_type	Colores: por tipo
+toast.colours_access	Colores: por acceso - de quién (verde tuyo, azul de root, verde azulado de un usuario del sistema, violeta de otra persona), qué intensidad: lo que puedes hacer; ámbar: set-id
+toast.stuck	Te lo impide una pared o el suelo: gira (Q / E), sube con Espacio o pulsa Inicio
+toast.vr_remote_on	Los sistemas remotos de axross están activados (se preguntó antes; se desactivan en Comodidad)
+toast.vr_now	VR ahora habla con el servidor local de axross (sus sistemas remotos)
+toast.vr_no_more	VR ya no habla con el servidor de axross
+toast.gpu_lost	Se perdió el dispositivo de la GPU (un reinicio del controlador, la GPU retirada): el programa se inició de nuevo
+toast.font_failed	No se pudo dibujar una fuente de este sistema: se usan las fuentes integradas (algunas escrituras aparecen como cuadros)
+update.quit.downloading	Se está descargando e instalando una actualización. Salir ahora la detiene: el programa se queda como está y la actualización se puede descargar de nuevo.
+update.quit.restarting	La nueva versión se está iniciando. Salir ahora detiene la vigilancia de su inicio: si falla, el programa anterior no se restaura por sí solo.
+tour.overview	La ciudad desde arriba: cada carpeta un distrito, cada archivo un edificio
+tour.home	La carpeta personal, a baja altura: la altura es el tamaño, el color el tipo, el brillo lo reciente que es
+tour.search	Búsqueda por nombre: cada *.mkv se ilumina; N vuela al siguiente
+tour.system	Teletransporte (T) a otro sistema: el servidor web, por SSH a través de axross
+tour.machine	El propio equipo: núcleos iluminados según su carga, discos unidos a sus islas
+tour.free	Vuela tú: W A S D, Q / E para girar, Espacio / C arriba y abajo; cualquier tecla toma el control
+tour.caption	el recorrido de la demo: cualquier tecla o clic toma el control
+error.server.gave_up	El servidor de axross terminó una y otra vez: se inició {count} veces y cada vez terminó en menos de un minuto; no se iniciará de nuevo («Reintentar» aquí cuando esté arreglado)
+list.and_more	y {count} más
+source.no_folder	{path}: no es una carpeta (un archivo no es una isla)
+reason.resolve	no se puede resolver el host
+reason.refused	se rechazó la conexión
+reason.timeout	no respondió a tiempo
+reason.secret	necesita un secreto
+reason.denied	permiso denegado
+reason.server	el servidor de axross no está
+reason.failed	no se pudo hacer
+reason.hidden	{kind} (detalles ocultos: anónimo)
+shown.gpu	una GPU
+system.gone	{name} ya no está entre las conexiones guardadas de axross
+system.unavailable	{name} no se puede abrir aquí: {reason}
+system.closed	{name} cerrado
+walk.stopped_by_hand	detenido a mano
+toast.walk_stopped	{title}: recorrido detenido
+source.give_whole_path	{path}: indica la ruta completa (desde / o ~)
+source.no_answer	sin respuesta del disco en un segundo
+source.island_already	{path} ya es una isla
+source.inside	{path} está dentro de la isla {island}: ya se muestra allí
+source.contains	la isla {island} está dentro de {path}: quita primero esa isla
+toast.settings_unsaved	No se pueden guardar los ajustes ({reason}): los cambios duran hasta que se cierre el programa
+system.no_answer	sin respuesta en {seconds} s (puede que el host esté apagado)
+system.cancelled	cancelado
+system.fly_failed	{name}: {reason}
+system.fly_late	no se pudo llegar a {name} a tiempo
+system.state.failed	falló: {reason}
+system.state.unavailable	no se puede abrir aquí: {reason}
+system.state.not_open	no abierto
+system.state.connecting	conectando…
+system.state.walking	recorriendo
+system.state.open	abierto
+system.state.needs_secret	necesita desbloquearse en axross
+update.rolled_back	{why}; se restauró el programa anterior: esto es axross-files-matrix {version}
+update.not_rolled_back	{why}; no se pudo restaurar el programa anterior ({reason}): es {path}
+update.notice.refused	axross-files-matrix {version} no arrancó aquí antes: no se volverá a instalar por sí solo (Ajustes › Buscar actualizaciones…)
+update.notice.not_by_itself	Ya está axross-files-matrix {version}; no se puede instalar por sí solo: {why} (Ajustes › Buscar actualizaciones…)
+update.notice.out	Ya está axross-files-matrix {version}: Ajustes › Buscar actualizaciones…
+update.notice.installed	axross-files-matrix {version} está instalado: se ejecuta desde el próximo inicio (Ajustes › Buscar actualizaciones… lo reinicia ahora)
+update.notice.failed	La actualización no se instaló: {reason}
+update.notice.kept	axross-files-matrix {version} está comprobado y guardado como {path}: no se puede escribir en la carpeta de este programa; instálalo a mano
+update.title	Actualizaciones
+update.this_is	Esto es axross-files-matrix {version}.
+update.not_here	Aquí no se actualiza: {why}.
+update.releases	Las versiones en GitHub
+update.no_key	Esta compilación aún no tiene clave de firma de versiones: no puede buscar actualizaciones. Descarga las versiones nuevas desde GitHub.
+update.latest	La última versión es {version}: nada que actualizar.
+update.failed	La actualización falló: {reason}
+update.as_it_was	El programa está como estaba.
+update.check_now	Buscar ahora
+update.asking	Preguntando a GitHub por la última versión…
+update.is_out	Ya está axross-files-matrix {version}.
+update.explain	«Descargar e instalar» lo descarga, comprueba su firma y suma de verificación y lo coloca en lugar de este programa; surte efecto cuando el programa se inicia de nuevo.
+update.download	Descargar e instalar
+update.release_page	La versión en GitHub
+update.downloading	Descargando axross-files-matrix {version}…
+update.progress	{done} de {total} MB
+update.in_place	axross-files-matrix {version} está instalado; se ejecuta desde el próximo inicio.
+update.old_kept	Si no arranca, el programa anterior se conserva como {previous} durante su primer minuto: colócalo de nuevo en lugar de {path}.
+update.restart	Reiniciar ahora
+update.starting	Iniciando axross-files-matrix {version}…
+update.saved	axross-files-matrix {version} está comprobado, pero no se puede escribir en la carpeta de este programa. El programa nuevo es {path}: colócalo en lugar de este.
+update.mode.title	Actualizaciones (al iniciar, luego una vez al día):
+update.mode.off.tip	Ninguna petición a GitHub salvo que lo pidas
+update.mode.notify.tip	Una petición al día a GitHub: un aviso cuando haya una
+update.mode.install.tip	Se descarga, se comprueban su firma y suma de verificación, se ejecuta una vez y se instala; se ejecuta desde el próximo inicio: no se reinicia nada
+desk.tab.islands	Islas
+desk.tab.teleport	Teletransporte
+desk.tab.sources	Fuentes
+desk.tab.inspector	Inspector
+desk.tab.search	Búsqueda
+desk.tab.viewer	Visor
+desk.tab.map	Mapa
+desk.tab.legend	Leyenda
+desk.tab.settings	Ajustes
+desk.tab.comfort	Comodidad
+desk.teleport	El menú de teletransporte: escribe su filtro abajo.
+desk.sources	Las fuentes: escribe abajo la ruta de una carpeta.
+desk.settings	Los ajustes de la ventana, compartidos con ella. En VR: sin líneas de escaneo (las filas de una pantalla, vistas a través de lentes), sin etiquetas sobre la ciudad (lo que señala el puntero se indica al pie del panel), el visor fija la tasa de fotogramas; «Reducir el movimiento» desactiva el movimiento suave.
+desk.key.space	espacio
+desk.key.shift	Mayús
+desk.key.delete	Borrar
+desk.key.clear	Vaciar
+desk.home	Inicio
+desk.home.tip	Volver a la primera vista
+desk.overview	El mundo desde arriba
+desk.reading	Leyendo los discos...
+desk.go	Ir
+desk.frame	Encuadrar
+desk.frame.tip	Verla entera (Z), se mantiene encuadrada mientras crece
+desk.find	Buscar:
+desk.find.help	Nombres y los términos de la vista de acceso: is:setuid, is:world-writable, is:unreadable, owner:root ...
+desk.prev_hit	Resultado anterior
+desk.next_hit	Siguiente resultado (N)
+desk.found	{count} encontrados
+desk.found_looking	{count} encontrados (aún buscando)
+desk.map.tip	Apunta y aprieta el gatillo: un teletransporte allí.
+desk.comfort.intro	El teletransporte y los giros por pasos son lo predeterminado; el movimiento suave se pide aquí.
+desk.comfort.smooth_turn	Giro suave (en lugar de giros por pasos)
+desk.comfort.smooth_flight	Vuelo suave con el stick izquierdo
+desk.comfort.calm	«Reducir el movimiento» (Ajustes) está activado: sin movimiento suave.
+desk.comfort.vignette	Viñeta en movimiento suave (desactivada: sin impulso; el vuelo sigue lento)
+desk.comfort.blink	Un breve oscurecimiento en teletransportes y giros por pasos
+desk.comfort.height	Altura:
+desk.comfort.standing	De pie
+desk.comfort.seated	Sentado
+desk.comfort.follows	El panel me sigue
+desk.comfort.bring	Traer el panel aquí
+desk.comfort.snap_left	Giro a la izquierda
+desk.comfort.snap_right	Giro a la derecha
+desk.comfort.low_detail	Detalle bajo (una muestra por píxel, sombreado más simple: para una GPU más débil; el tamaño de la imagen es el del visor, fijado al iniciar)
+desk.comfort.anonymous	Nombres anónimos (para retransmitir y grabar)
+desk.comfort.vivid_window	Movimiento intenso: como el ajuste de la ventana (Ajustes).
+desk.comfort.vivid_off	El movimiento intenso no se ofrece en VR: medido en la vista de un visor, destella más allá de la regla (docs/FLASH_SAFETY.md). El ajuste de la ventana sigue siendo el de la ventana.
+desk.comfort.axross	Sistemas remotos de axross (VR entonces habla con el servidor local de axross)
+desk.comfort.axross_note	Desactivado por defecto. Al activarlo, este programa habla con el servidor MCP local de axross, que llega a tus sistemas remotos por la red como en la ventana, aunque «Buscar el servidor MCP de axross» esté desactivado en la ventana; con un axross ya instalado, nunca descargado desde VR. Se recuerda para los próximos inicios y se avisa en cada uno. El entorno de ejecución del visor sigue recibiendo solo las imágenes.
+desk.comfort.axross_ask	¿Activar los sistemas remotos de axross en VR? Habrá tráfico de red hacia tus sistemas remotos.
+desk.comfort.yes_on	Sí, activarlo
+desk.leave.yes	Sí, salir de VR
+desk.leave.stay	Quedarme
+desk.leave	Salir de VR
+headset.point	Apunta a un edificio y aprieta el gatillo.
+headset.view	Ver el archivo elegido
+headset.choose	Elige primero un archivo (apunta a un edificio, aprieta el gatillo).
+label.own_scale	escala propia: {step}
+label.tallest	el más alto:

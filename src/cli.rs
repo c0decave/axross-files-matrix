@@ -114,6 +114,51 @@ impl Default for Window {
     }
 }
 
+/// The `--help` text, in the language chosen (every line a `t!` key; the
+/// option names stay as they are typed).
+pub fn help() -> String {
+    // (an option, its text; a text's further lines hang under its first)
+    const OPTIONS: &[(&str, &str)] = &[
+        ("--synthetic N", "cli.help.synthetic"),
+        ("--no-mcp", "cli.help.no_mcp"),
+        ("--no-hardware", "cli.help.no_hardware"),
+        ("--no-cache", "cli.help.no_cache"),
+        ("--frame-stats", "cli.help.frame_stats"),
+        ("--fixed-lod", "cli.help.fixed_lod"),
+        ("--debug-lod", "cli.help.debug_lod"),
+        ("--demo", "cli.help.demo"),
+        ("--anonymous[=hide|replace]", "cli.help.anonymous"),
+        ("--foreground, -F", "cli.help.foreground"),
+        ("--debug", "cli.help.debug"),
+        ("--dump-city DIR", "cli.help.dump_city"),
+        ("--benchmark [N]", "cli.help.benchmark"),
+        ("--adapters", "cli.help.adapters"),
+        ("--lang de|en|pl|es", "cli.help.lang"),
+    ];
+    let mut out = format!("{}\n\n{}\n\n", t!("cli.help.usage"), t!("cli.help.intro"));
+    for (name, key) in OPTIONS {
+        let text = crate::i18n::tr(key, &[]);
+        let mut lines = text.lines();
+        let first = lines.next().unwrap_or("");
+        // (a long option name leaves the text on the next line)
+        if name.chars().count() > 16 {
+            out.push_str(&format!("  {name}\n{:20}{first}\n", ""));
+        } else {
+            out.push_str(&format!("  {name:<18}{first}\n"));
+        }
+        for l in lines {
+            out.push_str(&format!("{:20}{l}\n", ""));
+        }
+    }
+    out.push_str(&format!(
+        "\n{}\n\n{}\n\n{}\n",
+        t!("cli.help.gpu"),
+        t!("cli.help.keys"),
+        t!("cli.help.env")
+    ));
+    out
+}
+
 /// Why the command line cannot be followed (said on one line, code 2).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Error(pub String);
@@ -209,14 +254,36 @@ fn meant(word: &str, known: &[&str]) -> Option<String> {
 
 fn unknown(word: &str, known: &[&str], what: &str) -> Error {
     let hint = meant(word, known)
-        .map(|k| format!(" - did you mean {k}?"))
+        .map(|k| format!(" - {}", t!("cli.msg.did_you_mean", name = k)))
         .unwrap_or_default();
-    Error(format!("{what} {word}{hint} (--help says which there are)"))
+    Error(t!(what, word = word, hint = hint))
 }
 
 /// Reads the command line (without the program's name). Everything after
 /// `--` is a folder, whatever it looks like.
+/// `--lang xx` / `--lang=xx` taken out of the arguments before `--` (read
+/// by [`crate::i18n::lang_from_args`] at the start, valid for every mode).
+fn without_lang(all: &[OsString]) -> Vec<OsString> {
+    let end = all.iter().position(|a| a == "--").unwrap_or(all.len());
+    let mut out = Vec::with_capacity(all.len());
+    let mut k = 0;
+    while k < all.len() {
+        if k < end && all[k] == "--lang" {
+            k += 2;
+            continue;
+        }
+        if k < end && all[k].to_string_lossy().starts_with("--lang=") {
+            k += 1;
+            continue;
+        }
+        out.push(all[k].clone());
+        k += 1;
+    }
+    out
+}
+
 pub fn parse(all: &[OsString]) -> Result<Command, Error> {
+    let all = &without_lang(all)[..];
     let (raw, rest): (&[OsString], &[OsString]) = match all.iter().position(|a| a == "--") {
         Some(i) => (&all[..i], &all[i + 1..]),
         None => (all, &[]),
@@ -234,15 +301,16 @@ pub fn parse(all: &[OsString]) -> Result<Command, Error> {
         .map(String::as_str)
         .collect();
     if modes.len() > 1 {
-        return Err(Error(format!(
-            "{} and {} cannot be given together",
-            modes[0], modes[1]
+        return Err(Error(t!(
+            "cli.msg.modes_together",
+            a = modes[0],
+            b = modes[1]
         )));
     }
     let alone = |mode: &str| -> Result<(), Error> {
         match args.iter().find(|a| *a != mode) {
-            Some(other) => Err(Error(format!("{mode} takes no other arguments ({other})"))),
-            None if !rest.is_empty() => Err(Error(format!("{mode} takes no folders"))),
+            Some(other) => Err(Error(t!("cli.msg.mode_alone", mode = mode, other = other))),
+            None if !rest.is_empty() => Err(Error(t!("cli.msg.mode_no_folders", mode = mode))),
             None => Ok(()),
         }
     };
@@ -263,9 +331,7 @@ fn anonymous(arg: &str) -> Option<Result<crate::anon::Style, Error>> {
         "" => Ok(crate::anon::Style::Replace),
         r => match r.strip_prefix('=').and_then(crate::anon::Style::parse) {
             Some(s) => Ok(s),
-            None => Err(Error(format!(
-                "{arg}: --anonymous=hide or --anonymous=replace"
-            ))),
+            None => Err(Error(t!("cli.msg.anonymous_value", arg = arg))),
         },
     })
 }
@@ -274,19 +340,19 @@ fn anonymous(arg: &str) -> Option<Result<crate::anon::Style, Error>> {
 fn value(args: &[String], k: usize) -> Result<&str, Error> {
     match args.get(k + 1) {
         Some(v) if !v.starts_with("--") => Ok(v),
-        _ => Err(Error(format!("{} needs a value", args[k]))),
+        _ => Err(Error(t!("cli.msg.needs_value", option = args[k].as_str()))),
     }
 }
 
 fn number<T: std::str::FromStr>(args: &[String], k: usize) -> Result<T, Error> {
     let v = value(args, k)?;
     v.parse()
-        .map_err(|_| Error(format!("{} wants a number, not {v}", args[k])))
+        .map_err(|_| Error(t!("cli.msg.wants_number", option = args[k].as_str(), value = v)))
 }
 
 fn bench(args: &[String], rest: &[OsString]) -> Result<Bench, Error> {
     if !rest.is_empty() {
-        return Err(Error("--benchmark takes no folders".into()));
+        return Err(Error(t!("cli.msg.mode_no_folders", mode = "--benchmark")));
     }
     let mut b = Bench::default();
     let names: Vec<&str> = BENCH.iter().map(|(n, _)| *n).collect();
@@ -317,7 +383,7 @@ fn bench(args: &[String], rest: &[OsString]) -> Result<Bench, Error> {
                     .filter(|(w, h): &(u32, u32)| {
                         *w >= 64 && *h >= 64 && *w <= 16384 && *h <= 16384
                     })
-                    .ok_or_else(|| Error(format!("--size wants WIDTHxHEIGHT, not {v}")))?;
+                    .ok_or_else(|| Error(t!("cli.msg.size_value", value = v)))?;
                 k += 1;
             }
             "--all" => b.all = true,
@@ -337,7 +403,11 @@ fn bench(args: &[String], rest: &[OsString]) -> Result<Bench, Error> {
                 let v = value(args, k)?;
                 let keys: Vec<&str> = crate::theme::THEMES.iter().map(|t| t.key).collect();
                 if !keys.contains(&v) {
-                    return Err(Error(format!("--design {v}: one of {}", keys.join(", "))));
+                    return Err(Error(t!(
+                        "cli.msg.design_value",
+                        value = v,
+                        keys = keys.join(", ")
+                    )));
                 }
                 b.design = v.to_string();
                 k += 1;
@@ -346,27 +416,29 @@ fn bench(args: &[String], rest: &[OsString]) -> Result<Bench, Error> {
                 let v = value(args, k)?;
                 if !PATHS.contains(&v) {
                     let hint = meant(v, PATHS)
-                        .map(|p| format!(" - did you mean {p}?"))
+                        .map(|p| format!(" - {}", t!("cli.msg.did_you_mean", name = p)))
                         .unwrap_or_default();
-                    return Err(Error(format!(
-                        "--path {v}: one of {}{hint}",
-                        PATHS.join(", ")
+                    return Err(Error(t!(
+                        "cli.msg.path_value",
+                        value = v,
+                        keys = PATHS.join(", "),
+                        hint = hint
                     )));
                 }
                 b.path = v.to_string();
                 k += 1;
             }
             other if other.starts_with('-') => {
-                return Err(unknown(other, &names, "unknown option"));
+                return Err(unknown(other, &names, "cli.msg.unknown_option"));
             }
             other => {
                 // (a word where an option was meant: `all` for `--all`)
                 let mut known = names.clone();
                 known.extend(PATHS);
                 let what = if files_given {
-                    "unexpected word"
+                    "cli.msg.unexpected_word"
                 } else {
-                    "--benchmark takes a number of files, not"
+                    "cli.msg.benchmark_files"
                 };
                 return Err(unknown(other, &known, what));
             }
@@ -408,12 +480,10 @@ fn dump(raw: &[OsString], args: &[String], rest: &[OsString]) -> Result<Dump, Er
                 k += 1;
             }
             other if other.starts_with('-') => {
-                return Err(unknown(other, &names, "unknown option"));
+                return Err(unknown(other, &names, "cli.msg.unknown_option"));
             }
             other => {
-                return Err(Error(format!(
-                    "unexpected word {other} (one folder after --dump-city)"
-                )));
+                return Err(Error(t!("cli.msg.dump_one_folder", word = other)));
             }
         }
         k += 1;
@@ -421,9 +491,9 @@ fn dump(raw: &[OsString], args: &[String], rest: &[OsString]) -> Result<Dump, Er
     match (d.dir.is_some(), rest) {
         (false, [one]) => d.dir = Some(PathBuf::from(one)),
         (false, []) if d.synthetic.is_some() => d.dir = Some(PathBuf::from("synthetic")),
-        (false, []) => return Err(Error("--dump-city needs a folder".into())),
+        (false, []) => return Err(Error(t!("cli.msg.dump_needs_folder"))),
         (false, _) | (true, [_, ..]) => {
-            return Err(Error("--dump-city takes one folder".into()));
+            return Err(Error(t!("cli.msg.dump_takes_one_folder")));
         }
         (true, []) => {}
     }
@@ -463,11 +533,9 @@ fn window(raw: &[OsString], args: &[String], rest: &[OsString]) -> Result<Window
                 let mut all = known.clone();
                 all.extend(BENCH.iter().map(|(n, _)| *n));
                 if BENCH.iter().any(|(n, _)| *n == other) || DUMP.iter().any(|(n, _)| *n == other) {
-                    return Err(Error(format!(
-                        "{other} belongs to --benchmark or --dump-city (--help says which there are)"
-                    )));
+                    return Err(Error(t!("cli.msg.belongs_elsewhere", option = other)));
                 }
-                return Err(unknown(other, &all, "unknown option"));
+                return Err(unknown(other, &all, "cli.msg.unknown_option"));
             }
             _ => w.paths.push(PathBuf::from(&raw[k])),
         }

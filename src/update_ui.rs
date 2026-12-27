@@ -242,17 +242,11 @@ impl Updater {
     /// background by itself is no question (it comes again at the next
     /// start; putting it in place is one rename on Linux and macOS, two on
     /// Windows - the old one aside first, a moment's work).
-    pub fn quit_cuts_off(&self) -> Option<&'static str> {
+    pub fn quit_cuts_off(&self) -> Option<String> {
         match self.stage {
             _ if self.handed_over => None,
-            Stage::Downloading(_) if !self.quiet => Some(
-                "An update is being downloaded and put in place. Quitting now stops it: \
-                 the program stays as it is, and the update can be downloaded again.",
-            ),
-            Stage::Restarting(_) => Some(
-                "The new version is starting. Quitting now stops watching its start: \
-                 should it fail, the old program is not put back by itself.",
-            ),
+            Stage::Downloading(_) if !self.quiet => Some(t!("update.quit.downloading")),
+            Stage::Restarting(_) => Some(t!("update.quit.restarting")),
             _ => None,
         }
     }
@@ -377,13 +371,16 @@ impl Updater {
                 std::time::Duration::from_secs(10),
             )
             .map_err(|why| match update::roll_back(&installed) {
-                Ok(()) => format!(
-                    "{why}; the old program was put back - this is axross-files-matrix {}",
-                    Version::current()
+                Ok(()) => t!(
+                    "update.rolled_back",
+                    why = why.to_string(),
+                    version = Version::current().to_string()
                 ),
-                Err(e) => format!(
-                    "{why}; the old program could not be put back ({e}): it is {}",
-                    crate::anon::path(installed.previous.as_os_str())
+                Err(e) => t!(
+                    "update.not_rolled_back",
+                    why = why.to_string(),
+                    reason = e.to_string(),
+                    path = crate::anon::path(installed.previous.as_os_str())
                 ),
             });
             let _ = tx.send(Done::Restarted(result));
@@ -423,22 +420,19 @@ impl Updater {
                 if quiet {
                     let v = release.version;
                     self.notice = Some(if refused {
-                        format!(
-                            "axross-files-matrix {v} did not start here before: it is not put in \
-                             place by itself again (Options › Check for updates…)"
-                        )
+                        t!("update.notice.refused", version = v.to_string())
                     } else if let Some(why) = self
                         .not_by_itself
                         .as_ref()
                         .filter(|_| self.mode == UpdateMode::Install)
                     {
-                        format!(
-                            "axross-files-matrix {v} is out; it cannot be put in place by itself: \
-                             {} (Options › Check for updates…)",
-                            shown(why)
+                        t!(
+                            "update.notice.not_by_itself",
+                            version = v.to_string(),
+                            why = shown(why)
                         )
                     } else {
-                        format!("axross-files-matrix {v} is out: Options › Check for updates…")
+                        t!("update.notice.out", version = v.to_string())
                     });
                 }
                 Stage::Available(release)
@@ -457,11 +451,7 @@ impl Updater {
                 // (the old program now is this one: kept until the new runs)
                 self.cleaned = true;
                 if quiet {
-                    self.notice = Some(format!(
-                        "axross-files-matrix {} is installed: it runs from the next start \
-                         (Options › Check for updates… restarts it now)",
-                        installed.version
-                    ));
+                    self.notice = Some(t!("update.notice.installed", version = installed.version.to_string()));
                 }
                 Stage::Ready(installed)
             }
@@ -470,7 +460,7 @@ impl Updater {
                     "axross-files-matrix: the update was not installed: {}",
                     shown(&e)
                 );
-                self.notice = Some(format!("The update was not installed: {}", shown(&e)));
+                self.notice = Some(t!("update.notice.failed", reason = shown(&e)));
                 Stage::Failed(e)
             }
             Done::Restarted(Ok(())) => {
@@ -481,10 +471,10 @@ impl Updater {
             Done::Restarted(Err(e)) => Stage::Failed(e),
             Done::Downloaded(Ok(Err((path, version)))) => {
                 if quiet {
-                    self.notice = Some(format!(
-                        "axross-files-matrix {version} is checked and kept as {}: this program's \
-                         folder cannot be written - put it in place by hand",
-                        crate::anon::path(path.as_os_str())
+                    self.notice = Some(t!(
+                        "update.notice.kept",
+                        version = version.to_string(),
+                        path = crate::anon::path(path.as_os_str())
                     ));
                 }
                 Stage::Saved(path, version)
@@ -495,7 +485,7 @@ impl Updater {
 
     /// The menu's entries; true when the setting changed.
     pub fn menu(&mut self, ui: &mut Ui, mode: &mut UpdateMode) -> bool {
-        if ui.button("Check for updates…").clicked() {
+        if ui.button(t!("settings.updates.check")).clicked() {
             self.open = true;
             if !self.busy() && self.install.can_update() {
                 self.check(ui.ctx());
@@ -562,23 +552,24 @@ impl Updater {
         }
         let mut open = true;
         let mut changed = false;
-        egui::Window::new("Updates")
+        egui::Window::new(t!("update.title"))
+            .id(egui::Id::unique("afm-win-updates"))
             .collapsible(false)
             .resizable(false)
             .open(&mut open)
             .show(ctx, |ui| {
                 ui.set_max_width(420.0);
-                ui.label(format!("This is axross-files-matrix {}.", Version::current()));
+                ui.label(t!("update.this_is", version = Version::current().to_string()));
                 if let Some(why) = self.install.why_not() {
-                    ui.label(format!("Not updated here: {}.", shown(&why)));
-                    ui.hyperlink_to("The releases on GitHub", update::RELEASES_PAGE);
+                    ui.label(t!("update.not_here", why = shown(&why)));
+                    ui.hyperlink_to(t!("update.releases"), update::RELEASES_PAGE);
                     return;
                 }
                 if !update::usable_key(&self.source.keys) {
                     // (no usable release key is pinned - none, or only weak
                     // ones: nothing could be verified, so nothing is fetched)
-                    ui.label("This build has no release-signing key yet: it cannot check updates. Get new releases from GitHub.");
-                    ui.hyperlink_to("The releases on GitHub", update::RELEASES_PAGE);
+                    ui.label(t!("update.no_key"));
+                    ui.hyperlink_to(t!("update.releases"), update::RELEASES_PAGE);
                     return;
                 }
                 ui.add_space(6.0);
@@ -606,26 +597,26 @@ impl Updater {
             Stage::Idle | Stage::Failed(_) | Stage::UpToDate(_) => {
                 match &self.stage {
                     Stage::UpToDate(v) => {
-                        ui.label(format!("The latest release is {v}: nothing to update."));
+                        ui.label(t!("update.latest", version = v.to_string()));
                     }
                     Stage::Failed(e) => {
                         ui.label(
-                            RichText::new(format!("The update failed: {}", shown(e))).strong(),
+                            RichText::new(t!("update.failed", reason = shown(e))).strong(),
                         );
-                        ui.label("The program is as it was.");
+                        ui.label(t!("update.as_it_was"));
                     }
                     _ => {}
                 }
-                if ui.button("Check now").clicked() {
+                if ui.button(t!("update.check_now")).clicked() {
                     self.check(ui.ctx());
                 }
             }
             Stage::Checking => {
-                ui.label("Asking GitHub for the latest release…");
+                ui.label(t!("update.asking"));
             }
             Stage::Available(release) => {
                 ui.label(
-                    RichText::new(format!("axross-files-matrix {} is out.", release.version))
+                    RichText::new(t!("update.is_out", version = release.version.to_string()))
                         .strong(),
                 );
                 if !release.notes.is_empty() {
@@ -633,16 +624,12 @@ impl Updater {
                         .max_height(160.0)
                         .show(ui, |ui| ui.label(&release.notes));
                 }
-                ui.label(
-                    "Download and install fetches it, checks its signature and checksum and \
-                     puts it in place of this program; it takes effect when the program starts \
-                     again.",
-                );
+                ui.label(t!("update.explain"));
                 ui.horizontal(|ui| {
-                    if ui.button("Download and install").clicked() {
+                    if ui.button(t!("update.download")).clicked() {
                         self.download(ui.ctx(), release.clone());
                     }
-                    ui.hyperlink_to("The release on GitHub", release.page());
+                    ui.hyperlink_to(t!("update.release_page"), release.page());
                 });
             }
             Stage::Downloading(version) => {
@@ -650,51 +637,45 @@ impl Updater {
                     self.done.load(Ordering::Relaxed),
                     self.total.load(Ordering::Relaxed),
                 );
-                ui.label(format!("Downloading axross-files-matrix {version}…"));
+                ui.label(t!("update.downloading", version = version.to_string()));
                 let part = if total > 0 {
                     done as f32 / total as f32
                 } else {
                     0.0
                 };
-                ui.add(egui::ProgressBar::new(part).text(format!(
-                    "{} of {} MB",
-                    done >> 20,
-                    total >> 20
+                ui.add(egui::ProgressBar::new(part).text(t!(
+                    "update.progress",
+                    done = done >> 20,
+                    total = total >> 20
                 )));
-                if ui.button("Cancel").clicked() {
+                if ui.button(t!("ask.cancel")).clicked() {
                     self.cancel.store(true, Ordering::Relaxed);
                 }
             }
             Stage::Ready(installed) => {
-                ui.label(format!(
-                    "axross-files-matrix {} is in place; it runs from the next start on.",
-                    installed.version
-                ));
-                ui.label(format!(
-                    "Should it not start, the old program is kept as {} for its first \
-                     minute: put it back in place of {}.",
-                    installed
+                ui.label(t!("update.in_place", version = installed.version.to_string()));
+                ui.label(t!(
+                    "update.old_kept",
+                    previous = installed
                         .previous
                         .file_name()
                         .unwrap_or_default()
-                        .to_string_lossy(),
-                    crate::anon::path(installed.path.as_os_str())
+                        .to_string_lossy()
+                        .to_string(),
+                    path = crate::anon::path(installed.path.as_os_str())
                 ));
-                if ui.button("Restart now").clicked() {
+                if ui.button(t!("update.restart")).clicked() {
                     self.restart(ui.ctx(), installed.clone());
                 }
             }
             Stage::Restarting(installed) => {
-                ui.label(format!(
-                    "Starting axross-files-matrix {}…",
-                    installed.version
-                ));
+                ui.label(t!("update.starting", version = installed.version.to_string()));
             }
             Stage::Saved(path, version) => {
-                ui.label(format!(
-                    "axross-files-matrix {version} is checked, but this program's folder cannot be \
-                     written. The new program is {}: put it in place of this one.",
-                    crate::anon::path(path.as_os_str())
+                ui.label(t!(
+                    "update.saved",
+                    version = version.to_string(),
+                    path = crate::anon::path(path.as_os_str())
                 ));
             }
         }
@@ -705,17 +686,14 @@ impl Updater {
 /// themselves (once a day, and at the start).
 fn mode_choice(ui: &mut Ui, mode: &mut UpdateMode) -> bool {
     let mut changed = false;
-    ui.label("Updates (at the start, then once a day):");
+    ui.label(t!("update.mode.title"));
     for m in UpdateMode::ALL {
         if ui
             .radio(*mode == m, m.label())
             .on_hover_text(match m {
-                UpdateMode::Off => "No request to GitHub unless asked",
-                UpdateMode::Notify => "One request to GitHub a day: a word when one is out",
-                UpdateMode::Install => {
-                    "Fetched, its signature and checksum checked, run once and put in \
-                     place; it runs from the next start - nothing is restarted"
-                }
+                UpdateMode::Off => t!("update.mode.off.tip"),
+                UpdateMode::Notify => t!("update.mode.notify.tip"),
+                UpdateMode::Install => t!("update.mode.install.tip"),
             })
             .clicked()
             && *mode != m

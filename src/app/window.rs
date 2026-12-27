@@ -63,10 +63,7 @@ impl App {
         ctx.set_fonts(egui::FontDefinitions::default());
         self.fonts_ready = false;
         self.fonts_dropped = true;
-        self.toast(
-            "A font of this system could not be drawn: the built-in fonts are used (some scripts show as boxes)"
-                .into(),
-        );
+        self.toast(t!("toast.font_failed"));
         eprintln!("axross-files-matrix: a font failed while drawing; the built-in fonts are used");
         ctx.request_repaint();
     }

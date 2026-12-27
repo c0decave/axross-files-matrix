@@ -709,13 +709,13 @@ fn the_first_start_shows_the_keys_until_a_key_moves() {
     let mut opts = options(&s);
     opts.synthetic = Some(800);
     let mut h = window(opts, egui::vec2(1100.0, 700.0));
-    h.get_by_label(axross_files_matrix::app::KEY_HINT);
+    h.get_by_label(&axross_files_matrix::app::key_hint());
     h.key_down(Key::W);
     h.run_steps(2);
     h.key_up(Key::W);
     h.run_steps(2);
     assert!(
-        h.query_by_label(axross_files_matrix::app::KEY_HINT)
+        h.query_by_label(&axross_files_matrix::app::key_hint())
             .is_none()
     );
     assert!(h.state_mut().settings.hint_seen);
@@ -725,13 +725,13 @@ fn the_first_start_shows_the_keys_until_a_key_moves() {
     opts.synthetic = Some(800);
     let mut h = window(opts, egui::vec2(1100.0, 700.0));
     assert!(
-        h.query_by_label(axross_files_matrix::app::KEY_HINT)
+        h.query_by_label(&axross_files_matrix::app::key_hint())
             .is_none()
     );
     // the Help window keeps it
     h.key_press(Key::H);
     h.run_steps(2);
-    h.get_by_label(axross_files_matrix::app::KEY_HINT);
+    h.get_by_label(&axross_files_matrix::app::key_hint());
 }
 
 #[test]
@@ -1034,13 +1034,13 @@ fn the_key_hint_goes_for_a_mouse_user_too() {
     let mut opts = options(&s);
     opts.synthetic = Some(500);
     let mut h = window(opts, egui::vec2(1000.0, 650.0));
-    h.get_by_label(axross_files_matrix::app::KEY_HINT);
+    h.get_by_label(&axross_files_matrix::app::key_hint());
     // the Teleport menu opened from the bar (no key that moves)
     h.state_mut().teleport_open = true;
     h.run_steps(2);
     assert!(h.state_mut().settings.hint_seen);
     assert!(
-        h.query_by_label(axross_files_matrix::app::KEY_HINT)
+        h.query_by_label(&axross_files_matrix::app::key_hint())
             .is_none()
     );
 }

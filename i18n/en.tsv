@@ -1,0 +1,649 @@
+cli.help.usage	axross-files-matrix [OPTIONS] [--] [FOLDER ...]\n       axross-files-matrix --dump-city FOLDER [--json] [--depth N] [--anonymous[=hide|replace]]\n       axross-files-matrix --benchmark [FILES] [--frames N] [--size WxH] [--all] [--flat] [--no-msaa]\n                           [--no-bloom] [--no-guard] [--no-sky] [--no-post] [--path P]\n                           [--design D] [--low-detail] [--json]\n       axross-files-matrix --help | --version | --self-test | --adapters\n       axross-files-matrix --lang de|en|pl|es ...
+cli.help.intro	Without folders every mountpoint the system shows is an island (pseudo file\nsystems hidden), with axross's remote backends when axross-headless-mcp or\naxross is installed, and the machine's own island in the middle. With\nfolders: islands of those alone. After `--` everything is a folder, even\na name that starts with a dash.
+cli.help.synthetic	a made-up city of N files (to look at, to measure)
+cli.help.no_mcp	do not look for axross's MCP server
+cli.help.no_hardware	no island of the machine
+cli.help.no_cache	neither read nor write the walk cache
+cli.help.frame_stats	times of the frames drawn to stderr, at most once a\nsecond (it makes no frames itself: an idle window\nreports nothing until something moves)
+cli.help.fixed_lod	no adaptive level of detail (measurements)
+cli.help.debug_lod	the level of detail's state over the view and once a\nsecond on stderr: districts changing form a second,\nboxes, the eye's height, the near plane and the depth,\nMSAA, the adapter and its API - to capture a flicker
+cli.help.demo	the demo: a made-up town (a home folder, a NAS, a phone,\na cloud bucket, a web server) and computer - nothing of\nthis machine's is read, no MCP server started;\n--demo-scale F makes it F times as big
+cli.help.anonymous	every name made up (replace, the default) or hidden\n(hide) - for screenshots and showing the program (F9 in\nthe window; --dump-city takes it too)
+cli.help.foreground	stay in the terminal (else it goes to the background;\n--debug, --frame-stats and --debug-lod stay there too)
+cli.help.debug	more in the log file, and on stderr. The log, and\ncrash.log beside it: ~/.local/state/axross-files-matrix/\nlogs (macOS ~/Library/Logs/axross-files-matrix, Windows\n%LOCALAPPDATA%\\axross-files-matrix\\logs). kill -USR1\n<pid> writes every thread (the window's with its stack) to crash.log; a window\nthat stops answering for 5 s writes one by itself
+cli.help.dump_city	walk DIR, lay it out, print the city (text, or --json),\ndown to --depth N levels (default 3); no window
+cli.help.benchmark	a city of N files (default 200000) flown through for\n--frames frames (600) at --size (1920x1080), offscreen,\nno vsync: the adapter, boxes and draw calls per frame,\nCPU and whole-frame times (median, p95, p99) and\nwhere the CPU's time goes, the city's making, the peak\nmemory; --all draws every building (no level of\ndetail), --flat puts the files in one folder,\n--no-msaa draws without smooth edges, --no-bloom\nwithout the bloom, --no-guard without the flash\nguard's measuring, --no-sky without the sky and its\nrain, --no-post without all three (what each costs);\n--path spiral|fly|orbit|teleport the camera's way;\n--design matrix|datastream|lightgrid the design\ndrawn, --low-detail with its low detail (one\nsample a pixel, the designs' detail as its mean);\n--json. Each frame is drawn into a texture (no window,\nno vsync) and waited for; the GPU's own time is said\nwhere the backend has timestamp queries
+cli.help.adapters	every GPU adapter found, API by API, and the one used
+cli.help.lang	the language: de, en, pl or es (else the setting, then\nAXROSS_LANG, then the system's; German if it is none of them)
+cli.help.gpu	The GPU: a dedicated one by default (Settings > GPU); WGPU_ADAPTER_NAME\npicks one by a part of its name, WGPU_BACKEND the API (vulkan, metal,\ndx12, gl), WGPU_POWER_PREF (high, low) the preference.
+cli.help.keys	Keys: W A S D fly (faster the higher), Q / E turn left and right, Space /\nC up and down (Page Up / Page Down, Ctrl alone down too), Shift faster,\nthe wheel a speed factor, right drag or M looks around, F switches free\nflight and orbit, / searches, N the next hit, T teleports, 1-9 saved spots\n(Ctrl saves), Home back to the first view, Z frames the chosen island, O\nopens in axross, L the legend, H the help. Read-only: nothing on any disk\nis changed.
+cli.help.env	Environment: AXROSS_LANG sets the language (de, en, pl, es).
+cli.msg.did_you_mean	did you mean {name}?
+cli.msg.unknown_option	unknown option {word}{hint} (--help says which there are)
+cli.msg.unexpected_word	unexpected word {word}{hint} (--help says which there are)
+cli.msg.benchmark_files	--benchmark takes a number of files, not {word}{hint} (--help says which there are)
+cli.msg.modes_together	{a} and {b} cannot be given together
+cli.msg.mode_alone	{mode} takes no other arguments ({other})
+cli.msg.mode_no_folders	{mode} takes no folders
+cli.msg.anonymous_value	{arg}: --anonymous=hide or --anonymous=replace
+cli.msg.needs_value	{option} needs a value
+cli.msg.wants_number	{option} wants a number, not {value}
+cli.msg.size_value	--size wants WIDTHxHEIGHT, not {value}
+cli.msg.design_value	--design {value}: one of {keys}
+cli.msg.path_value	--path {value}: one of {keys}{hint}
+cli.msg.dump_one_folder	unexpected word {word} (one folder after --dump-city)
+cli.msg.dump_needs_folder	--dump-city needs a folder
+cli.msg.dump_takes_one_folder	--dump-city takes one folder
+cli.msg.belongs_elsewhere	{option} belongs to --benchmark or --dump-city (--help says which there are)
+cli.msg.wgpu_backend_empty	WGPU_BACKEND is empty: taken as unset (any API)
+cli.msg.no_vr	this build has no VR (it was built without the `vr` feature)
+cli.msg.window_cannot_open	the window cannot be opened: {reason}
+cli.msg.benchmark_cannot_run	the benchmark cannot run: {reason}
+cli.msg.rolled_back	{version} did not start here; the program it replaced is back
+cli.msg.window_retry_integrated	the window could not be made on the dedicated GPU; again on the integrated one
+cli.msg.window_not_made	the window could not be made: {reason}
+cli.msg.library_missing	{library} is not installed (Debian and Ubuntu: {debian}, Fedora: {fedora}, Arch: {arch})
+color.mode.type	by type
+color.mode.access	by access
+settings.gpu.auto	Automatic (the fastest GPU)
+settings.gpu.high_performance	High performance (a dedicated GPU)
+settings.gpu.low_power	Low power (an integrated GPU)
+tree.listing.unlisted	not read yet
+tree.listing.pending	reading
+tree.listing.partial	read in part
+tree.listing.listed	read
+tree.listing.denied	permission denied
+tree.listing.failed	could not be read
+tree.listing.skipped	another file system
+tree.listing.not_entered	not entered (read only so deep)
+tree.type.folder	folder
+tree.type.code	source code
+tree.type.document	document
+tree.type.image	image
+tree.type.video	video
+tree.type.audio	audio
+tree.type.archive	archive
+tree.type.binary	program / library
+tree.type.data	data
+tree.type.config	configuration
+tree.type.misc	other
+tree.owner.unknown	owner unknown
+tree.owner.me	yours
+tree.owner.root	root's
+tree.owner.system	a system user's
+tree.owner.another	another user's
+layout.size.skyline	Skyline
+layout.size.log	Logarithmic
+layout.size.true	True size
+systems.family.shell	shell login
+systems.family.share	file share
+systems.family.cloud	cloud store
+systems.family.phone	phone or device
+systems.family.mail	mail
+systems.family.database	database
+systems.family.vcs	version control
+systems.family.legacy	old network service
+systems.family.memory	memory
+systems.family.generic	remote system
+settings.update_mode.off	Off
+settings.update_mode.notify	Say when one is out
+settings.update_mode.install	Download and install by themselves
+viewer.kind.image	image
+viewer.kind.text	text
+viewer.kind.markdown	Markdown
+viewer.kind.code	source code
+viewer.kind.pdf	PDF
+viewer.kind.audio	sound
+viewer.kind.video	video
+viewer.kind.archive	archive
+viewer.kind.sqlite	SQLite database
+viewer.kind.hex	binary
+viewer.kind.empty	empty
+theme.matrix.words	green glass towers under the digital rain
+theme.datastream.words	towers of glowing text in deep blue space, curved fly-throughs
+theme.lightgrid.words	edge-lit blocks on a glossy neon grid, gliding flights
+count.islands.one	{count} island
+count.islands.other	{count} islands
+count.entries.one	{count} entry
+count.entries.other	{count} entries
+count.files.one	{count} file
+count.files.other	{count} files
+count.hits.one	{count} hit
+count.hits.other	{count} hits
+settings.title	Settings
+settings.language	Language
+settings.language.system	System
+settings.access	Access
+settings.read_only	Read-only (nothing on any disk is changed)
+settings.read_only.later	File operations come in a later release; until then the city only reads.
+settings.ask_mode	Ask "read-only or write?" before the flight
+settings.opening	Opening
+settings.opening.ask_unknown	Every type this program does not know is asked about first.
+settings.opening.without_asking	Opened without asking: {list}
+settings.opening.ask_again	Ask again for every type
+settings.opening.always_asked	Programs, scripts, shortcuts and special files are always asked about.
+settings.islands	Islands
+settings.islands.pseudo	Show pseudo file systems (proc, sysfs, tmpfs, …) - at the next start
+settings.islands.bind	Show bind mounts of what another island shows - at the next start
+settings.islands.hardware	The machine's own island - at the next start
+settings.islands.system_trees	The system's own trees (/dev, /proc, /sys) as islands - at the next start
+settings.islands.by_allocated	Size buildings by the space on the disk (a sparse file is small)
+settings.heights	Heights (B):
+settings.per_island	Logarithmic and true heights: each island on its own scale (Shift+B; off: one scale for the whole city)
+settings.colours	Colours (P):
+settings.mcp.look	Look for axross's MCP server
+settings.mcp.uvx	Let uvx fetch axross-headless-mcp when it does not have it
+settings.mcp.command	Server command:
+settings.mcp.found_by_itself	found by itself
+settings.mcp.hidden_anonymous	(hidden: anonymous)
+settings.cache	Walk cache
+settings.cache.what	What the walks found, kept to show the city at once next time (only you can read it).
+settings.cache.sensitive	Also keep removable media, network and remote islands
+settings.cache.mib	MiB at most
+settings.cache.days	days at most
+settings.cache.now	now {size} in {files}
+settings.cache.clear	Clear the cache
+settings.look	Look
+settings.design	Design:
+settings.labels	Labels
+settings.rain	Sky in motion (the digital rain, the data streams)
+settings.bloom	Bloom
+settings.scanlines	Scanlines
+settings.msaa	Smooth edges (four samples a pixel)
+settings.low_detail	Low detail (weaker GPUs: one sample a pixel; the designs' text, streams and sheen as their mean light)
+settings.idle_fps	frames a second while nothing moves (the rain; 0: none)
+settings.reduce_motion	Reduce motion (no warp, still rain, slower flights)
+settings.vivid	Vivid motion (full sparkle in flight - asks first: photosensitivity)
+settings.gpu	GPU:
+settings.gpu.at_start	(the GPU is chosen at the start)
+settings.anonymous	Anonymous mode (F9)
+settings.anonymous.replace	made-up names
+settings.anonymous.hide	no names
+settings.anonymous.at_start	Anonymous from the start
+settings.anonymous.pinned	The same made-up names at every start
+settings.anonymous.pinned.tip	A key kept in the settings: the same names next time. Without it, each start draws a new key.
+settings.anonymous.note	A way of showing, not encryption: the cache and the settings on this disk keep the real names; search, preview and Open are off while it is on.
+settings.flight	Flight
+settings.mouse	mouse
+settings.invert_y	Invert the mouse's up and down
+settings.updates	Updates
+settings.updates.check	Check for updates…
+settings.size_words.skyline	skyline - grows with the size, not in proportion (a city to fly through)
+settings.size_words.true	true size - the height in proportion to the bytes
+settings.size_words.log	logarithmic - every tenfold the same step up
+legend.owner.me	yours
+legend.owner.root	root's
+legend.owner.system	a system user's
+legend.owner.another	another person's
+legend.owner.unknown	owner unknown
+legend.half_bright	half bright: read only
+legend.dim_unreadable	dim: you cannot read
+legend.setid	set-user/group-id
+legend.world	anyone may change
+legend.hw.busy	bright: busy (load, use)
+legend.hw.idle	dim: idle or empty
+legend.hw.beam	beam: a disk's mountpoint
+legend.find.unreadable	find what you cannot read
+legend.find.world	find what anyone may change
+legend.find.setid	find set-id programs
+legend.changed	bright: changed lately
+legend.not_read	dashed, dim: not read yet
+legend.no_access	amber edge: no access
+legend.this_machine	this machine · L hides
+legend.size.skyline	skyline
+legend.size.log	logarithmic
+legend.size.true	true size
+legend.color.access	by access
+legend.color.type	by type
+legend.height	height: {mode} (B)
+legend.colour	colour: {mode} (P) · L hides
+legend.hw.cores	processor cores
+legend.hw.modules	memory modules
+legend.hw.memory	memory in use
+legend.hw.disks	disks, storage
+legend.hw.gpu	graphics card
+legend.hw.network	network ports
+legend.hw.usb	USB devices
+legend.hw.board	board, chips
+legend.scale.true	{metres} = {bytes} · tallest {tallest}
+legend.scale.tenfold	every tenfold a step · tallest {tallest}
+legend.scale.pending	the scale comes with the layout
+legend.scale.island	this island's own scale
+legend.scale.city	one scale for the city
+legend.scale.line	{which}: {scale}
+toast.design	Design: {name} - {words}
+teleport.title	Teleport
+teleport.filter	filter
+teleport.filter.hint	name, protocol, host, …
+teleport.saved.one	{count} saved connection
+teleport.saved.other	{count} saved connections
+teleport.saved_match	{shown} of {count} saved connections match
+teleport.systems	Systems (axross's connection manager)
+teleport.none	No saved connections in axross.
+teleport.none_match	No saved connection matches the filter.
+teleport.cancel	cancel
+teleport.retry	retry
+teleport.unlock	unlock
+teleport.go	go
+teleport.close	close
+teleport.close.tip	Close it (frees one of the server's open systems)
+teleport.islands	Islands
+teleport.spots	Spots (1-9 jump, Ctrl+1-9 save)
+teleport.save_here	save here
+teleport.hits	Search hits ({count})
+teleport.hits_filtered	Search hits ({count} match the filter)
+teleport.hits_looking	Search hits ({count}, still looking)
+teleport.hits_filtered_looking	Search hits ({count} match the filter, still looking)
+teleport.more.one	{count} more
+teleport.more.other	{count} more
+sources.title	Sources
+sources.demo_again	Start the demo again
+sources.demo	Start the demo
+sources.demo.tip	A made-up town and computer to fly through, with a tour - nothing of this machine's is read (--demo)
+sources.tour	Tour
+sources.tour.tip	The demo's tour again
+sources.machine	the machine
+sources.unreadable_cached	could not be read ({reason}); the city from {time}
+sources.unreadable	could not be read: {reason}
+sources.cached	cached; walking ({found} found)
+sources.done	{entries} in {seconds} s
+sources.walking	walking: {found} found
+sources.stop	stop
+sources.stop.tip	Stop this walk: what it found stays
+sources.walk_again	walk again
+sources.remove	remove
+sources.remove.tip	Take this island out of the city (nothing on the disk changes)
+sources.add	Add a folder:
+sources.add.hint	/path/to/folder
+sources.add.button	add
+sources.axross.ready	axross: {path} - opens paths and saved connections ({version} or later)
+sources.axross.too_old	axross: {path} is too old to open a path; {version} or later can
+sources.axross.missing	axross not found: install it ({version} or later: pip install axross, or the releases page) for Open in axross and its connection manager; local folders and mounts work without it
+sources.axross.looking	axross: looking for it…
+sources.mcp.off	Off (Settings).
+sources.mcp.looking	Looking for axross-headless-mcp…
+sources.mcp.not_found	axross's MCP server not found: local folders and mounts work without it.
+sources.mcp.install	For other systems (axross's saved connections), install axross {version} or later (its server runs as axross --mcp-server), or axross-headless-mcp (pip install axross-headless-mcp, or uvx), or give its command in Settings.
+sources.mcp.not_started	axross could not be started: {reason}
+error.server.prefix	axross's server
+sources.try_again	try again
+sources.mcp.server	MCP server: {label} ({name} {version}), {tools} tools
+sources.mcp.started_as	started as: {command}
+sources.mcp.no_connections	No saved connections: {reason}.
+sources.mcp.connections	{profiles} saved connections; axross has backends for {protocols} protocols. Teleport (T) opens them.
+sources.teleport	teleport
+toast.island_removed	{title}: taken out of the city
+keys.hint	WASD fly · Q/E turn · Space/C up/down · F orbit · / search · T teleport · Home back · H help
+keys.name.wheel	wheel
+keys.name.right_drag	right drag
+keys.name.drag	drag
+keys.name.click	click
+keys.name.search	/ or Ctrl+F
+keys.name.overview	Overview
+keys.help.fly	fly forward, left, back, right (arrows too)
+keys.help.turn	turn left / right (orbit: round the point)
+keys.help.updown	up / down (Page Up / Page Down, Ctrl alone down too)
+keys.help.shift	five times as fast, turns faster (flight is faster the higher it flies)
+keys.help.wheel	flight speed factor; in orbit: zoom
+keys.help.right_drag	look around (fly) / turn (orbit)
+keys.help.capture	capture the mouse to look (Esc lets go)
+keys.help.orbit	free flight / orbit and map
+keys.help.drag	orbit: turn; Shift+drag or middle: pan
+keys.help.click	choose (orbit: and fly there); double-click: fly there
+keys.help.search	search (text, a glob like *.iso, or by access: is:setuid, is:unreadable, is:world-writable, owner:root ...)
+keys.help.next_hit	fly to the next hit (Shift: teleport)
+keys.help.teleport	teleport: other systems, islands, districts, spots, hits (Down/Up, Enter)
+keys.help.spot_jump	jump to a saved spot
+keys.help.spot_save	save this spot
+keys.help.home	back to the first view (the biggest city, low)
+keys.help.frame	frame the chosen island whole (kept while it grows)
+keys.help.overview	the map: the whole world from above (the bar's button)
+keys.help.open	open in axross / with the default program (asks first for programs)
+keys.help.legend	the colour legend
+keys.help.heights	heights: skyline / logarithmic / true size (Shift+B: each island its own scale)
+keys.help.colours	colours: by type / by access (whose, what you may, set-id)
+keys.help.view	view the chosen file here: pictures, text, PDF pages, sounds, archives, SQLite (Esc closes; arrows scroll, Left/Right turn pages)
+keys.help.escape	let the mouse go, close the menu and windows, give a connect up, then clear the choice
+keys.help.help	this help (Ctrl+Q quits; ⌘Q on macOS)
+keys.help.anonymous	anonymous mode: every name made up or hidden (screenshots, showing the program)
+help.title	Keys and mouse
+help.drawn_by	drawn by
+help.software	{adapter} (a software renderer)
+bar.read_only	READ-ONLY
+bar.read_only.tip	Nothing is changed on any disk. File operations (copy, move, rename, delete) come in a later release.
+bar.anonymous	anonymous
+bar.anonymous_on	ANONYMOUS
+bar.anonymous.tip	Anonymous mode (F9): every name made up or hidden - for screenshots and showing the program. The real names stay on the disk and in the cache.
+bar.demo	DEMO
+bar.demo.tip	The demo: a made-up town and computer - nothing of this machine's is read
+bar.vivid	VIVID
+bar.vivid.tip	Vivid motion is on: fast flights and turns may flash - outside the flash guarantee. Click to turn it off (Settings: Vivid motion).
+bar.write_mode	write mode
+bar.write_mode.tip	Not available yet: this release only reads.
+bar.quit	Quit
+bar.quit.tip_keys	Close the program ({keys}) - asked first while an update is being downloaded
+bar.quit.tip	Close the program - asked first while an update is being downloaded
+bar.help.tip	Keys and mouse (H)
+bar.settings	Settings
+bar.sources	Sources
+bar.menu	Menu
+bar.menu.overview	Overview (Home)
+bar.menu.teleport	Teleport (T)
+bar.menu.legend	Colour legend (L)
+bar.menu.help	Keys and mouse (H)
+bar.search.tiny	search ( / )
+bar.search	search names or *.glob  ( / )
+bar.hits.pillars	Pillars of light stand over the first {shown}; N and the teleport window go through all {count}
+bar.hits.next	N flies to the next one
+bar.next	next
+bar.next.tip	Fly to the next hit (N; Shift+N teleports)
+bar.fly	Fly
+bar.fly.tip	Free flight: WASD, Q/E turn, Space/C up/down, mouse look with the right button or M (F switches)
+bar.orbit	Orbit
+bar.orbit.tip	Orbit and map: drag to turn, Shift or the middle button to pan, wheel to zoom, click to fly there
+bar.overview	Overview
+bar.overview.tip	The whole world (Home)
+bar.teleport	Teleport
+bar.teleport.tip	Islands, districts, spots and hits (T)
+status.mounts	looking at the mounts…
+status.walking	walking {count} ({found} found)
+status.axross.connected	axross: connected
+status.axross.label	axross: {label}
+status.axross.looking	looking for axross…
+status.fps	{fps} fps · {boxes} boxes
+status.drawn_by	drawn by {adapter}
+status.software.wide	software renderer: slow
+status.software	software
+status.software.tip	No GPU was found (or none that can draw this window): a software renderer draws the city, a few frames a second. With a GPU, see the README's GPU section (WGPU_BACKEND, WGPU_ADAPTER_NAME, Settings > GPU).
+status.guard.wide	flash guard veiling
+status.guard	guard
+status.guard.tip	The picture was about to flash faster than three times a second here; it is softened.
+status.refused	{count} names a server sent were refused (a slash, a dot-dot or a control character in them)
+status.partial.wide	not all shown
+status.partial	partial
+status.fly	fly {speed} m/s
+status.orbit	orbit
+perm.setuid	set-user-id: runs with its owner's rights
+perm.setgid.dir	set-group-id: what is made in it takes its group
+perm.setgid.file	set-group-id: runs with its group's rights
+perm.world.sticky	anyone may add to it; sticky: only an owner removes theirs
+perm.world.dir	anyone may add, remove and swap what is in it
+perm.world.file	anyone may change it
+perm.sticky	sticky: only an owner removes theirs
+perm.link	a link: not followed
+perm.unknown	not known
+perm.list	list
+perm.read	read
+perm.add_remove	add and remove
+perm.write	write
+perm.enter	enter
+perm.run	run
+perm.nothing	nothing
+inspect.kind	kind
+inspect.holds	holds
+inspect.holds_value	{size} in {files}
+inspect.entries	entries
+inspect.read	read
+inspect.newest	newest change
+inspect.type	type
+inspect.symlink	symbolic link (not followed)
+inspect.size	size
+inspect.size_value	{size} ({bytes} bytes)
+inspect.island	island
+inspect.whose	whose
+inspect.you_can	you can
+inspect.note	note
+inspect.access	access
+inspect.access_unknown	unknown (a remote backend tells no Unix owners)
+inspect.axross.looking	axross is being looked for
+inspect.axross.missing	axross is not installed
+inspect.axross.too_old	This axross is too old to open a path ({version} or later can)
+inspect.view	View here
+inspect.view.tip	Open it in the city (V): pictures, text, PDF pages, sounds' tags and waveforms, archives, SQLite tables - read from where it lies
+inspect.teleport_here	Teleport here
+inspect.see_island	See the island
+inspect.fly_here	Fly here
+inspect.frame	Frame island
+inspect.frame.tip	See its whole island (Z); kept framed while it grows
+inspect.on_desktop	On the PC's desktop:
+inspect.open_axross	Open in axross
+inspect.open_axross_not_ready	Open in axross…
+inspect.show_manager	Show in file manager
+inspect.show_manager.tip	Its folder, in the file manager: runs nothing
+inspect.open	Open
+inspect.open.tip	With the system's default program (Shift+O); programs, scripts and files on removable or network media ask first
+inspect.copy_path	Copy path
+inspect.in_viewer	shown in the viewer (V)
+inspect.reading	reading…
+inspect.reading_note	reading the chosen file … (shown: the one before)
+inspect.beginning	the beginning (at most 64 KB, {lines} lines)
+inspect.binary	binary: the first bytes
+inspect.pixels	{width} × {height} pixels
+inspect.unreadable	could not be read: {reason}
+viewer.choose_first	Choose a file first (click a building)
+viewer.anonymous_off	The viewer is off in anonymous mode (a file's content shows what the names hide)
+viewer.folder	The viewer opens files; a folder is a district (fly in)
+viewer.no_access	You may not read this file (the access view: no access)
+viewer.err.not_open	this system is not open yet: open it first (Teleport menu)
+viewer.through_axross	{name} (through axross)
+viewer.demo_made_up	the demo (made up)
+viewer.err.demo_server	the demo's server is not there
+viewer.err.system_tree	the system's own trees are not opened in the viewer (the inspector shows what is safe)
+viewer.err.synthetic	a made-up file: it has no content
+viewer.err.hardware	a part of the machine: no file
+viewer.not_opened	Not opened in the viewer: {reason}
+viewer.demo_size	{size} in the town · its made-up content {content}
+viewer.next_failed	The next part could not be read: {reason}
+viewer.kind.failed	could not be read
+viewer.kind.reading	reading
+viewer.close	Close (Esc)
+viewer.open_axross	Open in axross
+viewer.open_axross.tip	axross's own viewer: its image viewer, Markdown viewer, SQLite browser, media player
+viewer.reading	reading … {bytes} from {place}
+viewer.cancel	Cancel
+viewer.failed	It could not be read: {reason}
+viewer.reading_next	reading the next part …
+viewer.read_next	Read the next megabyte
+viewer.page	page {page} of {pages}  (← →)
+viewer.no_text	(no text on this page - a picture, or a font this reader cannot map)
+viewer.first_rows	the first {count} rows
+viewer.no_tables	no tables
+viewer.no_rows	(no rows shown - empty, or a table without rowid)
+viewer.empty	It is empty.
+ask.risky.title	Open this with the default program?
+ask.risky.careful	Careful: {why}.
+ask.risky.manager_safe	Showing it in the file manager runs nothing.
+ask.risky.trust	Do not ask again for .{ext} files (Settings can undo it)
+ask.show_manager	Show it in the file manager
+ask.risky.anyway	Open it anyway
+ask.risky.keys	Enter shows it in the file manager (nothing is opened); Esc cancels.
+ask.unlock.title	{name} needs unlocking in axross
+ask.unlock.body	It needs a password or a key passphrase that axross has not stored. This program never asks for a secret and never sends one: store it in axross's connection manager (Store password), then try again.
+ask.unlock.no_manager	(This axross cannot open its connection manager from here: open it in axross.)
+ask.unlock.manager	Open axross's connection manager
+ask.try_again	Try again
+ask.cancel	Cancel
+ask.many.title	{name} could not be opened
+ask.many.body	axross's server keeps at most {max} systems open at once. Open now: {open}.
+ask.many.swap	Close {oldest} (visited longest ago) and open {name}
+ask.noaxross.title	axross cannot open this
+ask.noaxross.instead	The default program or the file manager can open it instead.
+ask.open_default	Open with the default program
+askmode.title	How do you want to fly?
+askmode.read_only	Read-only
+askmode.read_write	Read and write
+askmode.read_write.tip	Not available yet: file operations come in a later release.
+askmode.note	(This question can be turned off in the settings.)
+quit.title	An update is under way
+quit.keep	Keep waiting
+quit.now	Quit now
+toast.vivid_on	Vivid motion: full sparkle in flight (outside the flash guarantee; the guard stays on)
+vivid.title	Vivid motion - photosensitivity warning
+vivid.body	Vivid motion keeps the city's full sparkle - lit windows, glowing edges, the names - while you fly and turn, with the faster turn and zoom. It may flash on fast motion at high refresh rates. The flash guard stays active and dims real flashes, but this mode is outside the tested guarantee (docs/FLASH_SAFETY.md). If you or anyone watching has epilepsy or is sensitive to flashing light, keep the calm look.
+vivid.calm	Keep the calm look
+vivid.understand	I understand - turn on Vivid motion
+empty.title	No folders to show yet
+empty.body	Add a folder in Sources, or start the program with one: axross-files-matrix /path/to/folder. Saved connections of axross open from Teleport (T).
+empty.sources	Sources…
+empty.demo.tip	A made-up town and computer to fly through (--demo)
+hint.try_demo	Try the demo
+hint.hide	Hide this hint (H shows the keys)
+toast.demo_systems_failed	The demo's made-up systems could not start
+toast.demo	The demo: a made-up town and computer - nothing of this machine's
+error.server.ended	axross's server ended
+toast.server_ended	axross's server ended: it is started again in a moment
+toast.server_keeps_ending	axross's server keeps ending: not started again (Sources)
+toast.search_anonymous	Search is off in anonymous mode (it would find the real names)
+toast.demo_file	A demo file: nothing on this machine to open
+toast.open_anonymous	Open is off in anonymous mode (a program would show the real name)
+toast.not_a_file	This is not a file on a disk: there is nothing to open
+toast.no_manager	No file manager was found
+toast.no_program	No program to open it with was found
+toast.not_opened_anonymous	Not opened: anonymous mode is on
+toast.disk_no_answer	No answer from the disk it lies on: not opened (it opens if the disk answers)
+toast.anonymous_on	Anonymous: names made up or hidden (search, preview and Open are off)
+toast.anonymous_off	Anonymous mode off: the real names
+toast.colours_type	Colours: by type
+toast.colours_access	Colours: by access - whose (green yours, blue root's, teal a system user's, violet another's), how strong: what you may; amber: set-id
+toast.stuck	A wall or the ground is in the way: turn (Q / E), rise with Space, or Home
+toast.vr_remote_on	axross's remote systems are on (asked before; off in Comfort)
+toast.vr_now	VR now talks to axross's local server (its remote systems)
+toast.vr_no_more	VR no longer talks to axross's server
+toast.gpu_lost	The GPU's device was lost (a driver reset, the GPU taken away): the program was started again
+toast.font_failed	A font of this system could not be drawn: the built-in fonts are used (some scripts show as boxes)
+update.quit.downloading	An update is being downloaded and put in place. Quitting now stops it: the program stays as it is, and the update can be downloaded again.
+update.quit.restarting	The new version is starting. Quitting now stops watching its start: should it fail, the old program is not put back by itself.
+tour.overview	The town from above: every folder a district, every file a building
+tour.home	The home folder, low: height is size, colour is type, glow is how new
+tour.search	Search by name: every *.mkv lights up - N flies to the next one
+tour.system	Teleport (T) to another system: the web server, over SSH through axross
+tour.machine	The computer itself: cores lit by their load, disks tied to their islands
+tour.free	Fly yourself: W A S D, Q / E to turn, Space / C up and down - any key takes over
+tour.caption	the demo's tour - any key or click takes over
+error.server.gave_up	axross's server ended again and again - started {count} times, each ending within a minute; not started again ("try again" here when it is fixed)
+list.and_more	and {count} more
+source.no_folder	{path}: no folder (a file is no island)
+reason.resolve	the host is not resolvable
+reason.refused	the connection was refused
+reason.timeout	it did not answer in time
+reason.secret	it needs a secret
+reason.denied	permission denied
+reason.server	axross's server is not there
+reason.failed	it could not be done
+reason.hidden	{kind} (details hidden: anonymous)
+shown.gpu	a GPU
+system.gone	{name} is no longer among axross's saved connections
+system.unavailable	{name} cannot be opened here: {reason}
+system.closed	{name} closed
+walk.stopped_by_hand	stopped by hand
+toast.walk_stopped	{title}: walk stopped
+source.give_whole_path	{path}: give the whole path (from / or ~)
+source.no_answer	no answer from the disk within a second
+source.island_already	{path} is an island already
+source.inside	{path} lies inside the island {island}: it is shown there already
+source.contains	the island {island} lies inside {path}: take that island out first
+toast.settings_unsaved	Settings cannot be saved ({reason}): changes last until the program is closed
+system.no_answer	no answer within {seconds} s (the host may be down)
+system.cancelled	cancelled
+system.fly_failed	{name}: {reason}
+system.fly_late	{name} could not be reached in time
+system.state.failed	failed: {reason}
+system.state.unavailable	cannot be opened here: {reason}
+system.state.not_open	not open
+system.state.connecting	connecting…
+system.state.walking	walking
+system.state.open	open
+system.state.needs_secret	needs unlocking in axross
+update.rolled_back	{why}; the old program was put back - this is axross-files-matrix {version}
+update.not_rolled_back	{why}; the old program could not be put back ({reason}): it is {path}
+update.notice.refused	axross-files-matrix {version} did not start here before: it is not put in place by itself again (Settings › Check for updates…)
+update.notice.not_by_itself	axross-files-matrix {version} is out; it cannot be put in place by itself: {why} (Settings › Check for updates…)
+update.notice.out	axross-files-matrix {version} is out: Settings › Check for updates…
+update.notice.installed	axross-files-matrix {version} is installed: it runs from the next start (Settings › Check for updates… restarts it now)
+update.notice.failed	The update was not installed: {reason}
+update.notice.kept	axross-files-matrix {version} is checked and kept as {path}: this program's folder cannot be written - put it in place by hand
+update.title	Updates
+update.this_is	This is axross-files-matrix {version}.
+update.not_here	Not updated here: {why}.
+update.releases	The releases on GitHub
+update.no_key	This build has no release-signing key yet: it cannot check updates. Get new releases from GitHub.
+update.latest	The latest release is {version}: nothing to update.
+update.failed	The update failed: {reason}
+update.as_it_was	The program is as it was.
+update.check_now	Check now
+update.asking	Asking GitHub for the latest release…
+update.is_out	axross-files-matrix {version} is out.
+update.explain	Download and install fetches it, checks its signature and checksum and puts it in place of this program; it takes effect when the program starts again.
+update.download	Download and install
+update.release_page	The release on GitHub
+update.downloading	Downloading axross-files-matrix {version}…
+update.progress	{done} of {total} MB
+update.in_place	axross-files-matrix {version} is in place; it runs from the next start on.
+update.old_kept	Should it not start, the old program is kept as {previous} for its first minute: put it back in place of {path}.
+update.restart	Restart now
+update.starting	Starting axross-files-matrix {version}…
+update.saved	axross-files-matrix {version} is checked, but this program's folder cannot be written. The new program is {path}: put it in place of this one.
+update.mode.title	Updates (at the start, then once a day):
+update.mode.off.tip	No request to GitHub unless asked
+update.mode.notify.tip	One request to GitHub a day: a word when one is out
+update.mode.install.tip	Fetched, its signature and checksum checked, run once and put in place; it runs from the next start - nothing is restarted
+desk.tab.islands	Islands
+desk.tab.teleport	Teleport
+desk.tab.sources	Sources
+desk.tab.inspector	Inspector
+desk.tab.search	Search
+desk.tab.viewer	Viewer
+desk.tab.map	Map
+desk.tab.legend	Legend
+desk.tab.settings	Settings
+desk.tab.comfort	Comfort
+desk.teleport	The Teleport menu - type its filter below.
+desk.sources	The Sources - type a folder's path below.
+desk.settings	The window's Settings, shared with it. In VR: no scanlines (a display's rows, seen through lenses), no labels over the city (what the pointer is on is said at the panel's foot), the headset sets the frame rate; Reduce motion turns smooth motion off.
+desk.key.space	space
+desk.key.shift	Shift
+desk.key.delete	Delete
+desk.key.clear	Clear
+desk.home	Home
+desk.home.tip	Back to the first view
+desk.overview	The world from above
+desk.reading	Reading the disks...
+desk.go	Go
+desk.frame	Frame
+desk.frame.tip	See it whole (Z), kept framed while it grows
+desk.find	Find:
+desk.find.help	Names, and the access view's terms: is:setuid, is:world-writable, is:unreadable, owner:root ...
+desk.prev_hit	Previous hit
+desk.next_hit	Next hit (N)
+desk.found	{count} found
+desk.found_looking	{count} found (still looking)
+desk.map.tip	Point and pull the trigger: a teleport there.
+desk.comfort.intro	Teleport and snap turns are the default; smooth motion is asked for here.
+desk.comfort.smooth_turn	Smooth turning (instead of snap turns)
+desk.comfort.smooth_flight	Smooth flight with the left stick
+desk.comfort.calm	Reduce motion (Settings) is on: no smooth motion.
+desk.comfort.vignette	Vignette in smooth motion (off: no boost - the flight stays slow)
+desk.comfort.blink	A short dim at teleports and snap turns
+desk.comfort.height	Height:
+desk.comfort.standing	Standing
+desk.comfort.seated	Seated
+desk.comfort.follows	The panel follows me
+desk.comfort.bring	Bring the panel here
+desk.comfort.snap_left	Snap left
+desk.comfort.snap_right	Snap right
+desk.comfort.low_detail	Low detail (one sample a pixel, simpler shading: for a weaker GPU; the picture's size is the headset's, set at start)
+desk.comfort.anonymous	Anonymous names (for casting and recording)
+desk.comfort.vivid_window	Vivid motion: as the window's setting (Settings).
+desk.comfort.vivid_off	Vivid motion is not offered in VR: measured in a headset's view, it flashes past the rule (docs/FLASH_SAFETY.md). The window's setting stays the window's.
+desk.comfort.axross	axross's remote systems (VR then talks to axross's local server)
+desk.comfort.axross_note	Off by default. On, this program talks to axross's local MCP server, which reaches your remote systems over the network as in the window - even if the window's "Look for axross's MCP server" is off; an axross installed already, never downloaded from VR. Kept for the next starts, said at each. The headset's runtime still gets only the pictures.
+desk.comfort.axross_ask	Turn on axross's remote systems in VR - network traffic to your remote systems?
+desk.comfort.yes_on	Yes, turn it on
+desk.leave.yes	Yes, leave VR
+desk.leave.stay	Stay
+desk.leave	Leave VR
+headset.point	Point at a building and pull the trigger.
+headset.view	View the chosen file
+headset.choose	Choose a file first (point at a building, pull the trigger).
+label.own_scale	its own scale: {step}
+label.tallest	tallest:

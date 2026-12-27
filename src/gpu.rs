@@ -33,11 +33,11 @@ impl Preference {
             Preference::LowPower => "low",
         }
     }
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Preference::Auto => "Automatic (the fastest GPU)",
-            Preference::HighPerformance => "High performance (a dedicated GPU)",
-            Preference::LowPower => "Low power (an integrated GPU)",
+            Preference::Auto => t!("settings.gpu.auto"),
+            Preference::HighPerformance => t!("settings.gpu.high_performance"),
+            Preference::LowPower => t!("settings.gpu.low_power"),
         }
     }
     /// Whether it asks for the dedicated GPU (`env`: WGPU_POWER_PREF).

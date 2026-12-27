@@ -28,18 +28,20 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [(Tab, &'static str); 10] = [
-        (Tab::Islands, "Islands"),
-        (Tab::Teleport, "Teleport"),
-        (Tab::Sources, "Sources"),
-        (Tab::Inspector, "Inspector"),
-        (Tab::Search, "Search"),
-        (Tab::Viewer, "Viewer"),
-        (Tab::Map, "Map"),
-        (Tab::Legend, "Legend"),
-        (Tab::Settings, "Settings"),
-        (Tab::Comfort, "Comfort"),
-    ];
+    pub fn all() -> [(Tab, String); 10] {
+        [
+            (Tab::Islands, t!("desk.tab.islands")),
+            (Tab::Teleport, t!("desk.tab.teleport")),
+            (Tab::Sources, t!("desk.tab.sources")),
+            (Tab::Inspector, t!("desk.tab.inspector")),
+            (Tab::Search, t!("desk.tab.search")),
+            (Tab::Viewer, t!("desk.tab.viewer")),
+            (Tab::Map, t!("desk.tab.map")),
+            (Tab::Legend, t!("desk.tab.legend")),
+            (Tab::Settings, t!("desk.tab.settings")),
+            (Tab::Comfort, t!("desk.tab.comfort")),
+        ]
+    }
 
     /// The window's window the tab shows.
     fn window(self) -> HeadsetWindow {
@@ -160,7 +162,7 @@ impl Desk {
                 ui.set_min_size(ui.available_size());
                 ui.horizontal_wrapped(|ui| {
                     ui.label(egui::RichText::new("VR").color(green).strong());
-                    for (t, label) in Tab::ALL {
+                    for (t, label) in Tab::all() {
                         let on = self.tab == t || self.want_tab == Some(t);
                         if ui.selectable_label(on, label).clicked() && self.tab != t {
                             self.want_tab = Some(t);
@@ -214,10 +216,10 @@ impl Desk {
                         .show(ui, |ui| match self.tab {
                             Tab::Islands => self.islands(ui, app),
                             Tab::Teleport => {
-                                ui.label("The Teleport menu - type its filter below.");
+                                ui.label(t!("desk.teleport"));
                             }
                             Tab::Sources => {
-                                ui.label("The Sources - type a folder's path below.");
+                                ui.label(t!("desk.sources"));
                             }
                             Tab::Inspector => app.inspector_ui(ui),
                             Tab::Search => self.search_ui(ui, app),
@@ -225,13 +227,7 @@ impl Desk {
                             Tab::Map => self.map(ui, app),
                             Tab::Legend => {}
                             Tab::Settings => {
-                                ui.label(
-                                    "The window's Settings, shared with it. In VR: no scanlines \
-                                     (a display's rows, seen through lenses), no labels over the \
-                                     city (what the pointer is on is said at the panel's foot), \
-                                     the headset sets the frame rate; Reduce motion turns smooth \
-                                     motion off.",
-                                );
+                                ui.label(t!("desk.settings"));
                             }
                             Tab::Comfort => self.comfort(ui, app, comfort, low),
                         });
@@ -281,7 +277,7 @@ impl Desk {
                         c
                     };
                     let label = if c == ' ' {
-                        "space".to_string()
+                        t!("desk.key.space")
                     } else {
                         c.to_string()
                     };
@@ -293,11 +289,11 @@ impl Desk {
                     }
                 }
                 if row.ends_with(' ') {
-                    if ui.selectable_label(self.shift, "Shift").clicked() {
+                    if ui.selectable_label(self.shift, t!("desk.key.shift")).clicked() {
                         self.shift = !self.shift;
                     }
-                    back = ui.button("Delete").clicked();
-                    clear = ui.button("Clear").clicked();
+                    back = ui.button(t!("desk.key.delete")).clicked();
+                    clear = ui.button(t!("desk.key.clear")).clicked();
                 }
             });
         }
@@ -328,32 +324,32 @@ impl Desk {
     fn islands(&mut self, ui: &mut egui::Ui, app: &mut App) {
         ui.horizontal(|ui| {
             if ui
-                .button("Home")
-                .on_hover_text("Back to the first view")
+                .button(t!("desk.home"))
+                .on_hover_text(t!("desk.home.tip"))
                 .clicked()
             {
                 app.home();
             }
-            if ui.button("The world from above").clicked() {
+            if ui.button(t!("desk.overview")).clicked() {
                 app.overview(false);
             }
         });
         let rows = app.island_rows();
         if rows.is_empty() {
-            ui.label("Reading the disks...");
+            ui.label(t!("desk.reading"));
             return;
         }
         for r in rows {
             ui.horizontal(|ui| {
                 if ui
-                    .add_enabled(r.standing, egui::Button::new("Go"))
+                    .add_enabled(r.standing, egui::Button::new(t!("desk.go")))
                     .clicked()
                 {
                     app.ask_headset_go(HeadsetGo::Island(r.index));
                 }
                 if ui
-                    .add_enabled(r.standing, egui::Button::new("Frame"))
-                    .on_hover_text("See it whole (Z), kept framed while it grows")
+                    .add_enabled(r.standing, egui::Button::new(t!("desk.frame")))
+                    .on_hover_text(t!("desk.frame.tip"))
                     .clicked()
                 {
                     app.frame_island(r.index);
@@ -367,7 +363,7 @@ impl Desk {
 
     fn search_ui(&mut self, ui: &mut egui::Ui, app: &mut App) {
         ui.horizontal(|ui| {
-            ui.label("Find:");
+            ui.label(t!("desk.find"));
             ui.label(
                 egui::RichText::new(format!("{}_", self.query))
                     .monospace()
@@ -375,17 +371,14 @@ impl Desk {
             );
         });
         ui.label(
-            egui::RichText::new(
-                "Names, and the access view's terms: is:setuid, is:world-writable, \
-                 is:unreadable, owner:root ...",
-            )
+            egui::RichText::new(t!("desk.find.help"))
             .color(egui::Color32::GRAY),
         );
         ui.horizontal(|ui| {
-            if ui.button("Previous hit").clicked() {
+            if ui.button(t!("desk.prev_hit")).clicked() {
                 app.previous_hit(true);
             }
-            if ui.button("Next hit (N)").clicked() {
+            if ui.button(t!("desk.next_hit")).clicked() {
                 app.next_hit(true);
             }
         });
@@ -393,10 +386,9 @@ impl Desk {
         let Some(s) = app.search.as_ref() else {
             return;
         };
-        ui.label(format!(
-            "{} found{}",
-            s.hits.len(),
-            if s.done { "" } else { " (still looking)" }
+        ui.label(t!(
+            if s.done { "desk.found" } else { "desk.found_looking" },
+            count = s.hits.len() as u64
         ));
         let hits: Vec<_> = s.hits.iter().take(40).copied().collect();
         for (i, n) in hits {
@@ -411,7 +403,7 @@ impl Desk {
     /// way; pointed at with the trigger, a teleport there.
     fn map(&mut self, ui: &mut egui::Ui, app: &mut App) {
         let Some(world) = app.world_bounds() else {
-            ui.label("Reading the disks...");
+            ui.label(t!("desk.reading"));
             return;
         };
         let avail = ui.available_size();
@@ -460,59 +452,59 @@ impl Desk {
             self.map_go = Some(from(at));
         }
         ui.label(
-            egui::RichText::new("Point and pull the trigger: a teleport there.")
+            egui::RichText::new(t!("desk.map.tip"))
                 .color(egui::Color32::GRAY),
         );
     }
 
     fn comfort(&mut self, ui: &mut egui::Ui, app: &mut App, c: &mut Comfort, low: &mut bool) {
-        ui.label("Teleport and snap turns are the default; smooth motion is asked for here.");
+        ui.label(t!("desk.comfort.intro"));
         let calm = app.settings.reduce_motion;
         ui.add_enabled(
             !calm,
-            egui::Checkbox::new(&mut c.smooth_turn, "Smooth turning (instead of snap turns)"),
+            egui::Checkbox::new(&mut c.smooth_turn, t!("desk.comfort.smooth_turn")),
         );
         ui.add_enabled(
             !calm,
-            egui::Checkbox::new(&mut c.smooth_flight, "Smooth flight with the left stick"),
+            egui::Checkbox::new(&mut c.smooth_flight, t!("desk.comfort.smooth_flight")),
         );
         if calm {
             ui.label(
-                egui::RichText::new("Reduce motion (Settings) is on: no smooth motion.")
+                egui::RichText::new(t!("desk.comfort.calm"))
                     .color(egui::Color32::GRAY),
             );
         }
         ui.checkbox(
             &mut c.vignette,
-            "Vignette in smooth motion (off: no boost - the flight stays slow)",
+            t!("desk.comfort.vignette"),
         );
-        ui.checkbox(&mut c.blink, "A short dim at teleports and snap turns");
+        ui.checkbox(&mut c.blink, t!("desk.comfort.blink"));
         ui.horizontal(|ui| {
-            ui.label("Height:");
-            if ui.selectable_label(!c.seated, "Standing").clicked() && c.seated {
+            ui.label(t!("desk.comfort.height"));
+            if ui.selectable_label(!c.seated, t!("desk.comfort.standing")).clicked() && c.seated {
                 self.seated = Some(false);
             }
-            if ui.selectable_label(c.seated, "Seated").clicked() && !c.seated {
+            if ui.selectable_label(c.seated, t!("desk.comfort.seated")).clicked() && !c.seated {
                 self.seated = Some(true);
             }
         });
         ui.horizontal(|ui| {
-            ui.checkbox(&mut c.panel_follows, "The panel follows me");
-            if ui.button("Bring the panel here").clicked() {
+            ui.checkbox(&mut c.panel_follows, t!("desk.comfort.follows"));
+            if ui.button(t!("desk.comfort.bring")).clicked() {
                 self.bring_panel = true;
             }
         });
         ui.horizontal(|ui| {
-            if ui.button("Snap left").clicked() {
+            if ui.button(t!("desk.comfort.snap_left")).clicked() {
                 self.snap = Some(false);
             }
-            if ui.button("Snap right").clicked() {
+            if ui.button(t!("desk.comfort.snap_right")).clicked() {
                 self.snap = Some(true);
             }
         });
         ui.separator();
         ui.horizontal(|ui| {
-            ui.label("Design:");
+            ui.label(t!("settings.design"));
             let now = app.design();
             for (key, label) in DESIGNS {
                 if ui.selectable_label(now == key, label).clicked() && now != key {
@@ -524,25 +516,20 @@ impl Desk {
         });
         ui.checkbox(
             low,
-            "Low detail (one sample a pixel, simpler shading: for a weaker GPU; the picture's \
-             size is the headset's, set at start)",
+            t!("desk.comfort.low_detail"),
         );
         let mut anon = crate::anon::on();
         if ui
-            .checkbox(&mut anon, "Anonymous names (for casting and recording)")
+            .checkbox(&mut anon, t!("desk.comfort.anonymous"))
             .changed()
         {
             app.set_anonymous(anon);
         }
         if super::run::VIVID_IN_VR {
-            ui.label("Vivid motion: as the window's setting (Settings).");
+            ui.label(t!("desk.comfort.vivid_window"));
         } else {
             ui.label(
-                egui::RichText::new(
-                    "Vivid motion is not offered in VR: measured in a headset's view, it \
-                     flashes past the rule (docs/FLASH_SAFETY.md). The window's setting \
-                     stays the window's.",
-                )
+                egui::RichText::new(t!("desk.comfort.vivid_off"))
                 .color(egui::Color32::GRAY),
             );
         }
@@ -551,7 +538,7 @@ impl Desk {
         if ui
             .checkbox(
                 &mut ax,
-                "axross's remote systems (VR then talks to axross's local server)",
+                t!("desk.comfort.axross"),
             )
             .changed()
         {
@@ -564,26 +551,18 @@ impl Desk {
             }
         }
         ui.label(
-            egui::RichText::new(
-                "Off by default. On, this program talks to axross's local MCP server, \
-                 which reaches your remote systems over the network as in the window - \
-                 even if the window's \"Look for axross's MCP server\" is off; an axross \
-                 installed already, never downloaded from VR. Kept for the next starts, \
-                 said at each. The headset's runtime still gets only the pictures.",
-            )
+            egui::RichText::new(t!("desk.comfort.axross_note"))
             .color(egui::Color32::GRAY),
         );
         if self.axross_confirm && !app.headset_axross() {
-            ui.label(
-                "Turn on axross's remote systems in VR - network traffic to your remote systems?",
-            );
+            ui.label(t!("desk.comfort.axross_ask"));
             ui.horizontal(|ui| {
-                if ui.button("Cancel").clicked() {
+                if ui.button(t!("ask.cancel")).clicked() {
                     self.axross_confirm = false;
                 }
                 // (apart from Cancel: a trigger pulled twice lands on nothing)
                 ui.add_space(48.0);
-                if ui.button("Yes, turn it on").clicked() {
+                if ui.button(t!("desk.comfort.yes_on")).clicked() {
                     self.axross_confirm = false;
                     app.set_headset_axross(true);
                 }
@@ -592,14 +571,14 @@ impl Desk {
         ui.add_space(8.0);
         if self.leave_armed {
             ui.horizontal(|ui| {
-                if ui.button("Yes, leave VR").clicked() {
+                if ui.button(t!("desk.leave.yes")).clicked() {
                     self.leave = true;
                 }
-                if ui.button("Stay").clicked() {
+                if ui.button(t!("desk.leave.stay")).clicked() {
                     self.leave_armed = false;
                 }
             });
-        } else if ui.button("Leave VR").clicked() {
+        } else if ui.button(t!("desk.leave")).clicked() {
             self.leave_armed = true;
         }
     }

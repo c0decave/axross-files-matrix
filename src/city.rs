@@ -145,10 +145,10 @@ impl ColorMode {
             .into_iter()
             .find(|m| m.key() == k)
     }
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            ColorMode::Type => "by type",
-            ColorMode::Access => "by access",
+            ColorMode::Type => t!("color.mode.type"),
+            ColorMode::Access => t!("color.mode.access"),
         }
     }
 }

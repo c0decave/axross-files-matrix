@@ -41,19 +41,19 @@ pub enum ViewKind {
 }
 
 impl ViewKind {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            ViewKind::Image => "image",
-            ViewKind::Text => "text",
-            ViewKind::Markdown => "Markdown",
-            ViewKind::Code => "source code",
-            ViewKind::Pdf => "PDF",
-            ViewKind::Audio => "sound",
-            ViewKind::Video => "video",
-            ViewKind::Archive => "archive",
-            ViewKind::Sqlite => "SQLite database",
-            ViewKind::Hex => "binary",
-            ViewKind::Empty => "empty",
+            ViewKind::Image => t!("viewer.kind.image"),
+            ViewKind::Text => t!("viewer.kind.text"),
+            ViewKind::Markdown => t!("viewer.kind.markdown"),
+            ViewKind::Code => t!("viewer.kind.code"),
+            ViewKind::Pdf => t!("viewer.kind.pdf"),
+            ViewKind::Audio => t!("viewer.kind.audio"),
+            ViewKind::Video => t!("viewer.kind.video"),
+            ViewKind::Archive => t!("viewer.kind.archive"),
+            ViewKind::Sqlite => t!("viewer.kind.sqlite"),
+            ViewKind::Hex => t!("viewer.kind.hex"),
+            ViewKind::Empty => t!("viewer.kind.empty"),
         }
     }
 }

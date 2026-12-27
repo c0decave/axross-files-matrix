@@ -58,11 +58,11 @@ impl SizeMode {
     pub fn from_key(k: &str) -> Option<SizeMode> {
         SizeMode::ALL.into_iter().find(|m| m.key() == k)
     }
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            SizeMode::Skyline => "Skyline",
-            SizeMode::Log => "Logarithmic",
-            SizeMode::True => "True size",
+            SizeMode::Skyline => t!("layout.size.skyline"),
+            SizeMode::Log => t!("layout.size.log"),
+            SizeMode::True => t!("layout.size.true"),
         }
     }
     /// The next one (the key cycles through them).

@@ -65,8 +65,7 @@ impl FlightStyle {
 pub struct Theme {
     pub key: &'static str,
     pub name: &'static str,
-    /// What it is, in a few words (Settings).
-    pub words: &'static str,
+
     pub style: Style,
     pub flight: FlightStyle,
     // the window's chrome
@@ -108,6 +107,17 @@ pub struct Theme {
     pub title_plate: [u8; 3],
 }
 
+impl Theme {
+    /// What it is, in a few words (Settings), in the language chosen.
+    pub fn words(&self) -> String {
+        match self.key {
+            "matrix" => t!("theme.matrix.words"),
+            "datastream" => t!("theme.datastream.words"),
+            _ => t!("theme.lightgrid.words"),
+        }
+    }
+}
+
 const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
@@ -115,7 +125,7 @@ const fn rgb(hex: u32) -> Color32 {
 pub const MATRIX: Theme = Theme {
     key: "matrix",
     name: "Matrix",
-    words: "green glass towers under the digital rain",
+
     style: Style::Matrix,
     flight: FlightStyle::CLASSIC,
     ground: rgb(0x020803),
@@ -169,7 +179,7 @@ pub const MATRIX: Theme = Theme {
 pub const DATASTREAM: Theme = Theme {
     key: "datastream",
     name: "Datastream",
-    words: "towers of glowing text in deep blue space, curved fly-throughs",
+
     style: Style::Datastream,
     flight: FlightStyle {
         swing: 0.2,
@@ -227,7 +237,7 @@ pub const DATASTREAM: Theme = Theme {
 pub const LIGHTGRID: Theme = Theme {
     key: "lightgrid",
     name: "Lightgrid",
-    words: "edge-lit blocks on a glossy neon grid, gliding flights",
+
     style: Style::Lightgrid,
     flight: FlightStyle {
         swing: 0.12,
@@ -523,10 +533,10 @@ mod tests {
         for (k, t) in THEMES.iter().enumerate() {
             assert!(std::ptr::eq(find(t.key), &THEMES[k]));
             assert_eq!(t.style as usize, k, "{}: its shader's design", t.key);
-            assert!(!t.words.is_empty());
+            assert!(!t.words().is_empty());
             // (original names: no film's title, place or vehicle named in
             // what the window shows)
-            let shown = format!("{} {} {}", t.key, t.name, t.words).to_lowercase();
+            let shown = format!("{} {} {}", t.key, t.name, t.words()).to_lowercase();
             for word in ["tron", "hacker", "gibson", "cycle", "1995", "1982"] {
                 assert!(!shown.contains(word), "{}: {word}", t.key);
             }
