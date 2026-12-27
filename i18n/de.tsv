@@ -678,3 +678,131 @@ open.err.path	der Pfad lässt sich nicht an axross übergeben
 open.err.not_started	{label} ließ sich nicht starten: {reason}
 open.err.ended	{label} endete sofort ({status})
 toast.opened_with	Geöffnet mit {how}
+vinfo.size	Größe
+vinfo.from	von
+vinfo.pixels	Pixel
+vinfo.pages	Seiten
+vinfo.page_size	Seitengröße
+vinfo.version	Version
+vinfo.format	Format
+vinfo.channels	Kanäle
+vinfo.sample_rate	Abtastrate
+vinfo.bits	Bits
+vinfo.length	Länge
+vinfo.bitrate	Bitrate
+vinfo.picture	Bild
+vinfo.note	Hinweis
+vinfo.tables	Tabellen
+vinfo.title	Titel
+vinfo.artist	Interpret
+vinfo.album	Album
+vinfo.date	Datum
+vinfo.note.zip64	ZIP64: die Liste kann unvollständig sein
+vinfo.note.utf16	sein Text ist UTF-16: als Bytes angezeigt
+vinfo.note.tables.one	die erste Tabelle
+vinfo.note.tables.other	die ersten {count} Tabellen
+vinfo.about	etwa {value}
+pv.kind	Art
+pv.points_to	zeigt auf
+pv.size	Größe
+pv.changed	geändert
+pv.accessed	Zugriff
+pv.created	erstellt
+pv.mode	Modus
+pv.owner	Besitzer
+pv.group	Gruppe
+pv.you_can	du kannst
+pv.device	Gerät
+pv.read_only	schreibgeschützt
+pv.error	Fehler
+pv.note	Hinweis
+pv.path	Pfad
+pv.backend	Backend
+pv.k.symlink	symbolischer Link
+pv.k.file	Datei
+pv.k.special	Spezialdatei
+pv.unknown	unbekannt
+pv.too_big	das Bild ist zu groß für die Vorschau hier
+pv.device.block	Blockgerät {major}:{minor}
+pv.device.char	Zeichengerät {major}:{minor}
+hw.zone.cpu	CPU
+hw.zone.memory	Speicher
+hw.zone.pci	PCI-Geräte
+hw.zone.disks	Datenträger
+hw.zone.ports	Anschlüsse
+hw.zone.mainboard	Hauptplatine
+hw.zone.usb	USB-Geräte
+hw.k.mainboard	Hauptplatine
+hw.k.board_version	Platinenversion
+hw.k.system	System
+hw.k.firmware	Firmware
+hw.k.system_software	Systemsoftware
+hw.k.kernel	Kernel
+hw.k.model	Modell
+hw.k.vendor	Hersteller
+hw.k.packages	Sockel
+hw.k.logical_core	logischer Kern
+hw.k.clock	Takt
+hw.k.max_clock	maximaler Takt
+hw.k.installed	eingebaut
+hw.k.in_use	in Benutzung
+hw.k.type	Typ
+hw.k.modules	Module
+hw.k.module	Modul
+hw.k.devices	Geräte
+hw.k.shown	angezeigt
+hw.k.disks	Datenträger
+hw.k.kind	Art
+hw.k.size	Größe
+hw.k.slot	Steckplatz
+hw.k.speed	Geschwindigkeit
+hw.k.maker	Hersteller
+hw.k.device	Gerät
+hw.k.part	Teil
+hw.k.state	Zustand
+hw.k.interface	Schnittstelle
+hw.k.network	Netzwerk
+hw.k.ids	IDs
+hw.not_readable	ohne root nicht lesbar
+hw.title	Dieser Rechner
+walk.limit	beim Limit von {count} Einträgen gestoppt: der Rest wird nicht angezeigt
+walk.first_entries	die ersten {count} Einträge
+walk.too_long	teilweise gelesen: es dauerte zu lange
+walk.partial	teilweise gelesen
+viewer.note.picture	dieses Bild wird hier nicht gezeichnet ({reason}) - öffne es in axross
+viewer.note.too_big	zu groß
+viewer.note.format	ein Format, das dieses Programm nicht decodiert
+viewer.note.first_32	nur die ersten 32 MB wurden gelesen
+viewer.note.pages_text	der Text der Seiten - öffne es in axross, um sie gezeichnet zu sehen
+viewer.note.no_sound	hier nicht abgespielt (dieses Programm hat keine Tonausgabe) - öffne es im Player von axross
+viewer.note.no_video	hier nicht abgespielt (dieses Programm hat keinen Videodecoder) - öffne es im Player von axross
+mcp.gone	der Server ist weg ({reason})
+mcp.ended	der Server wurde beendet
+mcp.no_tool	der Server hat kein Werkzeug {tool}
+mcp.no_profiles	der MCP-Server dieses axross kann gespeicherte Verbindungen nicht öffnen
+mcp.no_content	read_file: kein Inhalt
+mcp.too_big	die Antwort des Servers ist über {mib} MiB groß: abgelehnt
+mcp.old_offset	dieses axross liest Dateien nur von ihrem Anfang (es ignoriert einen Offset: älter als 0.15.177) - aktualisiere axross, um weiter zu lesen
+bench.on	an
+bench.off	aus
+bench.yes	ja
+bench.no	nein
+bench.flat	in einem Ordner
+bench.all_drawn	jedes Gebäude gezeichnet
+bench.low	wenig Details
+bench.head	axross-files-matrix Benchmark: {files} Dateien{flat}, {frames} Bilder bei {width} x {height}, {samples} Samples pro Pixel{all}
+bench.variant	Variante: Weg {path}, Design {design}{low}, jeder Bezirk offen: {open}, Bloom {bloom}, Messung des Blitzschutzes {guard}, Himmel {sky}, {samples} Samples pro Pixel
+bench.adapter	Adapter: {name} ({backend}, {kind})
+bench.software	Hinweis: ein Software-Renderer - das sind keine GPU-Zahlen
+bench.city	Stadt: {nodes} Knoten, {buildings} Gebäude, {districts} Bezirke, aufgebaut in {build} s (Lauf {walk}, Layout {layout}, Auswahlquader {boxes}, Instanzen {instances})
+bench.frame_boxes	pro Bild: {min} - {max} Quader (Median {median}), davon {bmin} - {bmax} Gebäude; {calls} Zeichenaufrufe, davon {instanced} instanziert
+bench.cpu	CPU-Seite (Detailgrad, Instanzen, Kodierung): Median {median} ms, p95 {p95} ms, p99 {p99} ms
+bench.cpu_parts	davon (Median, p95): Detailgrad {lod}, {lod95}; übergebene Instanzen {hand}, {hand95}; Kodierung und Upload {enc}, {enc95} ms
+bench.frame	Bild (CPU und GPU, abgewartet): Median {median} ms, p95 {p95} ms, p99 {p99} ms - {fps} Bilder pro Sekunde
+bench.gpu	GPU-Zeit (Zeitstempel-Abfragen): Median {median} ms, p95 {p95} ms, p99 {p99} ms
+bench.gpu_none	GPU-Zeit: bei diesem Backend nicht verfügbar (keine Zeitstempel-Abfragen); das Bild oben ist CPU und GPU zusammen
+bench.offscreen	(außerhalb des Bildschirms in eine Textur: kein Fenster, kein Swap, kein VSync - jedes Bild wird mit einem Fence abgewartet)
+bench.memory	Speicher auf dem Höhepunkt: {mib} MiB
+dump.head	Stadt von {name}: {nodes} Knoten, {files} Dateien, {bytes} Bytes; Insel {side} m, {districts} Bezirke, {buildings} Gebäude, höchstes {tallest} m; durchlaufen in {walk} s, ausgelegt in {layout} s
+dump.unreadable	konnte nicht gelesen werden
+dump.walk	Lauf: {reason}

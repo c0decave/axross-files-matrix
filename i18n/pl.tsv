@@ -690,3 +690,133 @@ open.err.path	ścieżki nie można przekazać do axross
 open.err.not_started	nie udało się uruchomić: {label}: {reason}
 open.err.ended	{label} natychmiast zakończył działanie ({status})
 toast.opened_with	Otwarto przez: {how}
+vinfo.size	rozmiar
+vinfo.from	z
+vinfo.pixels	piksele
+vinfo.pages	strony
+vinfo.page_size	rozmiar strony
+vinfo.version	wersja
+vinfo.format	format
+vinfo.channels	kanały
+vinfo.sample_rate	częstotliwość próbkowania
+vinfo.bits	bity
+vinfo.length	długość
+vinfo.bitrate	przepływność
+vinfo.picture	obraz
+vinfo.note	uwaga
+vinfo.tables	tabele
+vinfo.title	tytuł
+vinfo.artist	wykonawca
+vinfo.album	album
+vinfo.date	data
+vinfo.note.zip64	ZIP64: lista może być niepełna
+vinfo.note.utf16	jego tekst to UTF-16: pokazany jako bajty
+vinfo.note.tables.one	pierwsza tabela
+vinfo.note.tables.other	pierwsze tabele: {count}
+vinfo.note.tables.few	pierwsze {count} tabele
+vinfo.note.tables.many	pierwszych {count} tabel
+vinfo.about	około {value}
+pv.kind	rodzaj
+pv.points_to	wskazuje na
+pv.size	rozmiar
+pv.changed	zmieniono
+pv.accessed	dostęp
+pv.created	utworzono
+pv.mode	tryb
+pv.owner	właściciel
+pv.group	grupa
+pv.you_can	możesz
+pv.device	urządzenie
+pv.read_only	tylko do odczytu
+pv.error	błąd
+pv.note	uwaga
+pv.path	ścieżka
+pv.backend	backend
+pv.k.symlink	dowiązanie symboliczne
+pv.k.file	plik
+pv.k.special	plik specjalny
+pv.unknown	nieznany
+pv.too_big	obraz jest zbyt duży na podgląd tutaj
+pv.device.block	urządzenie blokowe {major}:{minor}
+pv.device.char	urządzenie znakowe {major}:{minor}
+hw.zone.cpu	CPU
+hw.zone.memory	Pamięć
+hw.zone.pci	Urządzenia PCI
+hw.zone.disks	Dyski
+hw.zone.ports	Porty
+hw.zone.mainboard	Płyta główna
+hw.zone.usb	Urządzenia USB
+hw.k.mainboard	płyta główna
+hw.k.board_version	wersja płyty
+hw.k.system	system
+hw.k.firmware	oprogramowanie sprzętowe
+hw.k.system_software	oprogramowanie systemowe
+hw.k.kernel	jądro
+hw.k.model	model
+hw.k.vendor	producent
+hw.k.packages	procesory fizyczne
+hw.k.logical_core	rdzeń logiczny
+hw.k.clock	zegar
+hw.k.max_clock	maks. zegar
+hw.k.installed	zainstalowana
+hw.k.in_use	w użyciu
+hw.k.type	typ
+hw.k.modules	moduły
+hw.k.module	moduł
+hw.k.devices	urządzenia
+hw.k.shown	pokazane
+hw.k.disks	dyski
+hw.k.kind	rodzaj
+hw.k.size	rozmiar
+hw.k.slot	gniazdo
+hw.k.speed	szybkość
+hw.k.maker	wytwórca
+hw.k.device	urządzenie
+hw.k.part	część
+hw.k.state	stan
+hw.k.interface	interfejs
+hw.k.network	sieć
+hw.k.ids	identyfikatory
+hw.not_readable	nie do odczytu bez roota
+hw.title	Ten komputer
+walk.limit	zatrzymano na limicie {count} wpisów: reszta nie jest pokazana
+walk.first_entries	pierwsze wpisy: {count}
+walk.too_long	odczytano częściowo: trwało zbyt długo
+walk.partial	odczytano częściowo
+viewer.note.picture	ten obraz nie jest tu rysowany ({reason}) - otwórz go w axross
+viewer.note.too_big	zbyt duży
+viewer.note.format	format, którego ten program nie dekoduje
+viewer.note.first_32	odczytano tylko pierwsze 32 MB
+viewer.note.pages_text	tekst stron - otwórz w axross, aby zobaczyć je tak, jak narysowano
+viewer.note.no_sound	nie odtwarzane tutaj (ten program nie ma wyjścia dźwięku) - otwórz w odtwarzaczu axross
+viewer.note.no_video	nie odtwarzane tutaj (ten program nie ma dekodera wideo) - otwórz w odtwarzaczu axross
+mcp.gone	serwer zniknął ({reason})
+mcp.ended	serwer zakończył działanie
+mcp.no_tool	serwer nie ma narzędzia {tool}
+mcp.no_profiles	serwer MCP tego axross nie może otwierać zapisanych połączeń
+mcp.no_content	read_file: brak zawartości
+mcp.too_big	odpowiedź serwera przekracza {mib} MiB: odrzucona
+mcp.old_offset	ten axross czyta pliki tylko od początku (ignoruje przesunięcie: starszy niż 0.15.177) - zaktualizuj axross, aby czytać dalej
+bench.on	włączone
+bench.off	wyłączone
+bench.yes	tak
+bench.no	nie
+bench.flat	w jednym folderze
+bench.all_drawn	każdy budynek narysowany
+bench.low	niski poziom szczegółów
+bench.head	axross-files-matrix test wydajności: {files} plików{flat}, {frames} klatek przy {width} x {height}, {samples} próbek na piksel{all}
+bench.variant	wariant: trasa {path}, wygląd {design}{low}, każda dzielnica otwarta: {open}, poświata {bloom}, pomiar strażnika błysków {guard}, niebo {sky}, {samples} próbek na piksel
+bench.adapter	adapter: {name} ({backend}, {kind})
+bench.software	uwaga: renderer programowy - to nie są liczby GPU
+bench.city	miasto: {nodes} węzłów, {buildings} budynków, {districts} dzielnic, zbudowane w {build} s (przeglądanie {walk}, układ {layout}, bryły wyboru {boxes}, instancje {instances})
+bench.frame_boxes	na klatkę: {min} - {max} brył (mediana {median}), w tym {bmin} - {bmax} budynków; {calls} wywołań rysowania, w tym {instanced} instancjonowanych
+bench.cpu	strona CPU (poziom szczegółowości, instancje, kodowanie): mediana {median} ms, p95 {p95} ms, p99 {p99} ms
+bench.cpu_parts	z tego (mediana, p95): poziom szczegółowości {lod}, {lod95}; przekazane instancje {hand}, {hand95}; kodowanie i wysyłanie {enc}, {enc95} ms
+bench.frame	klatka (CPU i GPU, oczekiwana): mediana {median} ms, p95 {p95} ms, p99 {p99} ms - {fps} klatek na sekundę
+bench.gpu	czas GPU (zapytania o znaczniki czasu): mediana {median} ms, p95 {p95} ms, p99 {p99} ms
+bench.gpu_none	czas GPU: niedostępny w tym backendzie (brak zapytań o znaczniki czasu); klatka powyżej to CPU i GPU razem
+bench.offscreen	(poza ekranem do tekstury: bez okna, bez wymiany buforów, bez vsync - każda klatka jest oczekiwana za pomocą fence)
+bench.memory	pamięć w szczycie: {mib} MiB
+dump.head	miasto {name}: {nodes} węzłów, {files} plików, {bytes} bajtów; wyspa {side} m, {districts} dzielnic, {buildings} budynków, najwyższy {tallest} m; przejrzane w {walk} s, rozłożone w {layout} s
+dump.unreadable	nie udało się odczytać
+dump.walk	przeglądanie: {reason}

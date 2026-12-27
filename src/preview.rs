@@ -242,10 +242,7 @@ fn classify(bytes: &[u8], name: &str, total: u64) -> (Content, bool) {
         match decode_image(bytes) {
             Ok((img, size)) => return (Content::Image(Arc::new(img), size), false),
             Err(image::ImageError::Limits(_)) => {
-                return (
-                    Content::Error("the picture is too big to preview here".into()),
-                    false,
-                );
+                return (Content::Error(t!("pv.too_big")), false);
             }
             // (not a picture after all: its bytes)
             Err(_) => {}
@@ -464,8 +461,9 @@ pub fn user_name(passwd: &str, uid: u32) -> Option<String> {
 
 /// A time for people (UTC; seconds since 1970).
 pub fn time_string(secs: i64) -> String {
+    crate::ensure_catalogs();
     if secs <= 0 {
-        return "unknown".into();
+        return t!("pv.unknown");
     }
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
@@ -532,50 +530,48 @@ fn system_time(t: std::io::Result<std::time::SystemTime>) -> i64 {
 
 /// A local file's details (lstat: a link is described as the link).
 pub fn local_details(path: &Path) -> Details {
-    let mut rows = vec![(
-        "path".to_string(),
-        crate::tree::display_text(path.as_os_str()),
-    )];
+    crate::ensure_catalogs();
+    let mut rows = vec![(t!("pv.path"), crate::tree::display_text(path.as_os_str()))];
     match std::fs::symlink_metadata(path) {
-        Err(e) => rows.push(("error".into(), e.to_string())),
+        Err(e) => rows.push((t!("pv.error"), e.to_string())),
         Ok(m) => {
             let ft = m.file_type();
             rows.push((
-                "kind".into(),
+                t!("pv.kind"),
                 if ft.is_symlink() {
-                    "symbolic link".into()
+                    t!("pv.k.symlink")
                 } else if ft.is_dir() {
-                    "folder".into()
+                    t!("tree.type.folder")
                 } else if ft.is_file() {
-                    "file".into()
+                    t!("pv.k.file")
                 } else {
-                    "special file".into()
+                    t!("pv.k.special")
                 },
             ));
             if ft.is_symlink()
                 && let Ok(target) = std::fs::read_link(path)
             {
                 rows.push((
-                    "points to".into(),
+                    t!("pv.points_to"),
                     crate::tree::display_text(target.as_os_str()),
                 ));
             }
             if !ft.is_dir() {
                 rows.push((
-                    "size".into(),
+                    t!("pv.size"),
                     format!("{} ({} bytes)", crate::hw::human_bytes(m.len()), m.len()),
                 ));
             }
-            rows.push(("changed".into(), time_local(system_time(m.modified()))));
-            rows.push(("accessed".into(), time_local(system_time(m.accessed()))));
+            rows.push((t!("pv.changed"), time_local(system_time(m.modified()))));
+            rows.push((t!("pv.accessed"), time_local(system_time(m.accessed()))));
             if let Ok(t) = m.created() {
-                rows.push(("created".into(), time_local(system_time(Ok(t)))));
+                rows.push((t!("pv.created"), time_local(system_time(Ok(t)))));
             }
             #[cfg(unix)]
             {
                 use std::os::unix::fs::MetadataExt;
                 rows.push((
-                    "mode".into(),
+                    t!("pv.mode"),
                     format!(
                         "{} ({:04o})",
                         mode_string(m.mode(), ft.is_dir(), ft.is_symlink()),
@@ -586,8 +582,8 @@ pub fn local_details(path: &Path) -> Details {
                 let groups = std::fs::read_to_string("/etc/group").unwrap_or_default();
                 let owner = user_name(&passwd, m.uid()).unwrap_or_else(|| m.uid().to_string());
                 let group = group_name(&groups, m.gid()).unwrap_or_else(|| m.gid().to_string());
-                rows.push(("owner".into(), format!("{owner} (uid {})", m.uid())));
-                rows.push(("group".into(), format!("{group} (gid {})", m.gid())));
+                rows.push((t!("pv.owner"), format!("{owner} (uid {})", m.uid())));
+                rows.push((t!("pv.group"), format!("{group} (gid {})", m.gid())));
                 let kind = if ft.is_symlink() {
                     crate::tree::Kind::Link
                 } else if ft.is_dir() {
@@ -598,31 +594,32 @@ pub fn local_details(path: &Path) -> Details {
                     crate::tree::Kind::Other
                 };
                 let perm = crate::walk::perm_of(&m, kind);
-                rows.push(("you can".into(), perm.may_words(kind)));
+                rows.push((t!("pv.you_can"), perm.may_words(kind)));
                 for w in special_words(perm, kind) {
-                    rows.push(("note".into(), w.into()));
+                    rows.push((t!("pv.note"), w.into()));
                 }
                 use std::os::unix::fs::FileTypeExt;
                 if ft.is_block_device() || ft.is_char_device() {
                     let (major, minor) = dev_numbers(m.rdev());
                     rows.push((
-                        "device".into(),
-                        format!(
-                            "{} device {major}:{minor}",
-                            if ft.is_block_device() {
-                                "block"
-                            } else {
-                                "character"
-                            }
-                        ),
+                        t!("pv.device"),
+                        if ft.is_block_device() {
+                            t!(
+                                "pv.device.block",
+                                major = major as u64,
+                                minor = minor as u64
+                            )
+                        } else {
+                            t!("pv.device.char", major = major as u64, minor = minor as u64)
+                        },
                     ));
                 }
             }
             #[cfg(not(unix))]
             {
-                rows.push(("read-only".into(), m.permissions().readonly().to_string()));
+                rows.push((t!("pv.read_only"), m.permissions().readonly().to_string()));
                 rows.push((
-                    "you can".into(),
+                    t!("pv.you_can"),
                     if m.permissions().readonly() {
                         "read (the read-only attribute; the access lists are not read)".into()
                     } else {
@@ -849,23 +846,20 @@ pub fn load(at: &Where, name: &str, size: u64, is_dir: bool) -> Preview {
             path,
         } => {
             let shown = crate::tree::display_text(&crate::tree::os_from_bytes(path));
-            let mut rows = vec![
-                ("path".to_string(), shown),
-                ("backend".to_string(), backend.clone()),
-            ];
+            let mut rows = vec![(t!("pv.path"), shown), (t!("pv.backend"), backend.clone())];
             let arg = PathArg::from_bytes(path);
             if let Ok(v) = client.stat(backend, &arg, Duration::from_secs(30)) {
                 if let Some(s) = v.size {
                     rows.push((
-                        "size".into(),
+                        t!("pv.size"),
                         format!("{} ({s} bytes)", crate::hw::human_bytes(s)),
                     ));
                 }
                 if let Some(m) = v.modified {
-                    rows.push(("changed".into(), time_local(m)));
+                    rows.push((t!("pv.changed"), time_local(m)));
                 }
                 if let Some(m) = v.mode {
-                    rows.push(("mode".into(), m));
+                    rows.push((t!("pv.mode"), m));
                 }
             }
             let details = Details { rows };

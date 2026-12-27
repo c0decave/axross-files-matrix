@@ -1127,10 +1127,7 @@ fn walk_local(
         for f in done.found {
             if out.entries >= limits.hard_cap as u64 {
                 // (the limit of all: said so, the folder read in part)
-                out.note = Some(format!(
-                    "stopped at the limit of {} entries: the rest is not shown",
-                    limits.hard_cap
-                ));
+                out.note = Some(t!("walk.limit", count = limits.hard_cap as u64));
                 out.listing(done.dir, Listing::Partial);
                 break;
             }
@@ -1377,10 +1374,7 @@ fn walk_mcp(
         let mut ended = Listing::Listed;
         loop {
             if out.entries >= limits.hard_cap as u64 {
-                out.note = Some(format!(
-                    "stopped at the limit of {} entries: the rest is not shown",
-                    limits.hard_cap
-                ));
+                out.note = Some(t!("walk.limit", count = limits.hard_cap as u64));
                 ended = Listing::Partial;
                 break;
             }

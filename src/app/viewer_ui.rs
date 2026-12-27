@@ -706,6 +706,47 @@ fn cut(s: &str, max: usize) -> std::borrow::Cow<'_, str> {
 /// The most characters of one line of a body laid out.
 const LINE_CHARS: usize = 2000;
 
+/// A detail's name in the language chosen: the words the readers use are
+/// translated, a tag's own name (a file's data) is shown as it is.
+fn info_key(k: &str) -> String {
+    match k {
+        "size" => t!("vinfo.size"),
+        "from" => t!("vinfo.from"),
+        "pixels" => t!("vinfo.pixels"),
+        "pages" => t!("vinfo.pages"),
+        "page size" => t!("vinfo.page_size"),
+        "version" => t!("vinfo.version"),
+        "format" => t!("vinfo.format"),
+        "channels" => t!("vinfo.channels"),
+        "sample rate" => t!("vinfo.sample_rate"),
+        "bits" => t!("vinfo.bits"),
+        "length" => t!("vinfo.length"),
+        "bitrate" => t!("vinfo.bitrate"),
+        "picture" => t!("vinfo.picture"),
+        "note" => t!("vinfo.note"),
+        "tables" => t!("vinfo.tables"),
+        "title" => t!("vinfo.title"),
+        "artist" => t!("vinfo.artist"),
+        "album" => t!("vinfo.album"),
+        "date" => t!("vinfo.date"),
+        other => other.to_string(),
+    }
+}
+
+/// A detail's value: the readers' fixed notes translated.
+fn info_val(k: &str, v: &str) -> String {
+    match (k, v) {
+        ("note", "ZIP64: the listing may be short") => t!("vinfo.note.zip64"),
+        ("note", "its text is UTF-16: shown as bytes") => t!("vinfo.note.utf16"),
+        ("note", v) if v.starts_with("the first ") && v.ends_with(" tables") => {
+            let n = v["the first ".len()..v.len() - " tables".len()].to_string();
+            t!("vinfo.note.tables", count = n.parse::<u64>().unwrap_or(0))
+        }
+        ("length", v) if v.starts_with("about ") => t!("vinfo.about", value = v[6..].to_string()),
+        _ => v.to_string(),
+    }
+}
+
 /// A grid of details.
 fn details(ui: &mut Ui, view: &View, text: Color32, muted: Color32) {
     egui::Grid::new("afm-viewer-info")
@@ -713,10 +754,14 @@ fn details(ui: &mut Ui, view: &View, text: Color32, muted: Color32) {
         .spacing(vec2(10.0, 2.0))
         .show(ui, |ui| {
             for (k, val) in view.info.iter().filter(|(k, _)| k != "kind") {
-                ui.label(RichText::new(cut(k, 40)).color(muted));
+                ui.label(RichText::new(cut(&info_key(k), 40)).color(muted));
                 ui.add(
-                    egui::Label::new(RichText::new(cut(val, 300)).monospace().color(text))
-                        .truncate(),
+                    egui::Label::new(
+                        RichText::new(cut(&info_val(k, val), 300))
+                            .monospace()
+                            .color(text),
+                    )
+                    .truncate(),
                 );
                 ui.end_row();
             }

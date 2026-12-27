@@ -38,3 +38,17 @@ identical-key tree.type.folder
 identical-key update.title
 identical-key viewer.kind.markdown
 identical-key viewer.kind.pdf
+unused-key mcp.*
+identical-key bench.adapter
+identical-key bench.no
+identical-key hw.k.firmware
+identical-key hw.k.ids
+identical-key hw.k.kernel
+identical-key hw.k.model
+identical-key hw.k.system
+identical-key hw.zone.cpu
+identical-key pv.backend
+identical-key pv.error
+identical-key vinfo.album
+identical-key vinfo.bits
+identical-key vinfo.format

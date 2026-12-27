@@ -678,3 +678,131 @@ open.err.path	la ruta no se puede pasar a axross
 open.err.not_started	no se pudo iniciar {label}: {reason}
 open.err.ended	{label} terminó de inmediato ({status})
 toast.opened_with	Abierto con {how}
+vinfo.size	tamaño
+vinfo.from	de
+vinfo.pixels	píxeles
+vinfo.pages	páginas
+vinfo.page_size	tamaño de página
+vinfo.version	versión
+vinfo.format	formato
+vinfo.channels	canales
+vinfo.sample_rate	frecuencia de muestreo
+vinfo.bits	bits
+vinfo.length	duración
+vinfo.bitrate	tasa de bits
+vinfo.picture	imagen
+vinfo.note	nota
+vinfo.tables	tablas
+vinfo.title	título
+vinfo.artist	artista
+vinfo.album	álbum
+vinfo.date	fecha
+vinfo.note.zip64	ZIP64: el listado puede ser incompleto
+vinfo.note.utf16	su texto es UTF-16: se muestra como bytes
+vinfo.note.tables.one	la primera tabla
+vinfo.note.tables.other	las primeras {count} tablas
+vinfo.about	unos {value}
+pv.kind	clase
+pv.points_to	apunta a
+pv.size	tamaño
+pv.changed	modificado
+pv.accessed	acceso
+pv.created	creado
+pv.mode	modo
+pv.owner	propietario
+pv.group	grupo
+pv.you_can	puedes
+pv.device	dispositivo
+pv.read_only	solo lectura
+pv.error	error
+pv.note	nota
+pv.path	ruta
+pv.backend	backend
+pv.k.symlink	enlace simbólico
+pv.k.file	archivo
+pv.k.special	archivo especial
+pv.unknown	desconocido
+pv.too_big	la imagen es demasiado grande para la vista previa aquí
+pv.device.block	dispositivo de bloques {major}:{minor}
+pv.device.char	dispositivo de caracteres {major}:{minor}
+hw.zone.cpu	CPU
+hw.zone.memory	Memoria
+hw.zone.pci	Dispositivos PCI
+hw.zone.disks	Discos
+hw.zone.ports	Puertos
+hw.zone.mainboard	Placa base
+hw.zone.usb	Dispositivos USB
+hw.k.mainboard	placa base
+hw.k.board_version	versión de la placa
+hw.k.system	sistema
+hw.k.firmware	firmware
+hw.k.system_software	software del sistema
+hw.k.kernel	kernel
+hw.k.model	modelo
+hw.k.vendor	fabricante
+hw.k.packages	paquetes
+hw.k.logical_core	núcleo lógico
+hw.k.clock	reloj
+hw.k.max_clock	reloj máximo
+hw.k.installed	instalada
+hw.k.in_use	en uso
+hw.k.type	tipo
+hw.k.modules	módulos
+hw.k.module	módulo
+hw.k.devices	dispositivos
+hw.k.shown	mostrados
+hw.k.disks	discos
+hw.k.kind	clase
+hw.k.size	tamaño
+hw.k.slot	ranura
+hw.k.speed	velocidad
+hw.k.maker	fabricante
+hw.k.device	dispositivo
+hw.k.part	pieza
+hw.k.state	estado
+hw.k.interface	interfaz
+hw.k.network	red
+hw.k.ids	ids
+hw.not_readable	no legible sin root
+hw.title	Este equipo
+walk.limit	detenido en el límite de {count} entradas: el resto no se muestra
+walk.first_entries	las primeras {count} entradas
+walk.too_long	leído en parte: tardó demasiado
+walk.partial	leído en parte
+viewer.note.picture	esta imagen no se dibuja aquí ({reason}); ábrela en axross
+viewer.note.too_big	demasiado grande
+viewer.note.format	un formato que este programa no decodifica
+viewer.note.first_32	solo se leyeron los primeros 32 MB
+viewer.note.pages_text	el texto de las páginas; ábrelo en axross para verlas dibujadas
+viewer.note.no_sound	no se reproduce aquí (este programa no tiene salida de sonido); ábrelo en el reproductor de axross
+viewer.note.no_video	no se reproduce aquí (este programa no tiene decodificador de vídeo); ábrelo en el reproductor de axross
+mcp.gone	el servidor ya no está ({reason})
+mcp.ended	el servidor ha terminado
+mcp.no_tool	el servidor no tiene la herramienta {tool}
+mcp.no_profiles	el servidor MCP de este axross no puede abrir conexiones guardadas
+mcp.no_content	read_file: sin contenido
+mcp.too_big	la respuesta del servidor supera {mib} MiB: rechazada
+mcp.old_offset	este axross solo lee archivos desde su inicio (ignora un desplazamiento: anterior a 0.15.177); actualiza axross para leer más
+bench.on	activado
+bench.off	desactivado
+bench.yes	sí
+bench.no	no
+bench.flat	en una carpeta
+bench.all_drawn	cada edificio dibujado
+bench.low	detalle bajo
+bench.head	axross-files-matrix prueba de rendimiento: {files} archivos{flat}, {frames} fotogramas a {width} x {height}, {samples} muestras por píxel{all}
+bench.variant	variante: recorrido {path}, diseño {design}{low}, cada distrito abierto: {open}, resplandor {bloom}, medición del guardián de destellos {guard}, cielo {sky}, {samples} muestras por píxel
+bench.adapter	adaptador: {name} ({backend}, {kind})
+bench.software	nota: un renderizador por software; estas no son cifras de GPU
+bench.city	ciudad: {nodes} nodos, {buildings} edificios, {districts} distritos, construida en {build} s (recorrido {walk}, disposición {layout}, cajas de selección {boxes}, instancias {instances})
+bench.frame_boxes	por fotograma: {min} - {max} cajas (mediana {median}), de ellas {bmin} - {bmax} edificios; {calls} llamadas de dibujo, {instanced} de ellas instanciadas
+bench.cpu	lado de CPU (nivel de detalle, instancias, codificación): mediana {median} ms, p95 {p95} ms, p99 {p99} ms
+bench.cpu_parts	de ello (mediana, p95): nivel de detalle {lod}, {lod95}; instancias entregadas {hand}, {hand95}; codificación y subida {enc}, {enc95} ms
+bench.frame	fotograma (CPU y GPU, esperado): mediana {median} ms, p95 {p95} ms, p99 {p99} ms - {fps} fotogramas por segundo
+bench.gpu	tiempo de GPU (consultas de marca de tiempo): mediana {median} ms, p95 {p95} ms, p99 {p99} ms
+bench.gpu_none	tiempo de GPU: no disponible en este backend (sin consultas de marca de tiempo); el fotograma anterior es CPU y GPU juntos
+bench.offscreen	(fuera de pantalla a una textura: sin ventana, sin intercambio, sin vsync; cada fotograma se espera con un fence)
+bench.memory	memoria en su punto máximo: {mib} MiB
+dump.head	ciudad de {name}: {nodes} nodos, {files} archivos, {bytes} bytes; isla {side} m, {districts} distritos, {buildings} edificios, el más alto {tallest} m; recorrida en {walk} s, dispuesta en {layout} s
+dump.unreadable	no se pudo leer
+dump.walk	recorrido: {reason}

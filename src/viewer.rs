@@ -651,13 +651,11 @@ fn open_inner(
                     }
                 }
                 Err(e) => {
-                    note = Some(format!(
-                        "this picture is not drawn here ({}) - open it in axross",
-                        match e {
-                            image::ImageError::Limits(_) => "too big".to_string(),
-                            image::ImageError::Unsupported(_) => {
-                                "a format this program does not decode".to_string()
-                            }
+                    note = Some(t!(
+                        "viewer.note.picture",
+                        reason = match e {
+                            image::ImageError::Limits(_) => t!("viewer.note.too_big"),
+                            image::ImageError::Unsupported(_) => t!("viewer.note.format"),
                             other => other.to_string(),
                         }
                     ));
@@ -675,12 +673,13 @@ fn open_inner(
             info.extend(doc.info);
             info.push(("pages".into(), doc.pages.len().to_string()));
             if too_big {
-                note = Some("only the first 32 MB were read".into());
+                note = Some(t!("viewer.note.first_32"));
             }
             let n = note.take();
             note = Some(format!(
-                "{}the pages' text - open it in axross to see them as drawn",
-                n.map(|x| format!("{x}; ")).unwrap_or_default()
+                "{}{}",
+                n.map(|x| format!("{x}; ")).unwrap_or_default(),
+                t!("viewer.note.pages_text")
             ));
             Body::Pdf {
                 // (its text as safe text: control and bidirectional
@@ -697,18 +696,12 @@ fn open_inner(
             let bytes = if wav { whole(p)? } else { head.clone() };
             let (i, wave) = audio::read(&bytes, size);
             info.extend(i);
-            note = Some(
-                "not played here (no sound output in this program) - open it in axross's player"
-                    .into(),
-            );
+            note = Some(t!("viewer.note.no_sound"));
             Body::Audio { wave }
         }
         ViewKind::Video => {
             info.extend(video::read_info(src, &head, size, p));
-            note = Some(
-                "not played here (no video decoder in this program) - open it in axross's player"
-                    .into(),
-            );
+            note = Some(t!("viewer.note.no_video"));
             Body::Video
         }
         ViewKind::Archive => {

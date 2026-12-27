@@ -263,9 +263,9 @@ fn read_tree(
     while let Some((dir, id, level)) = queue.pop_front() {
         if r.found.len() >= MAX_ENTRIES || started.elapsed() >= MAX_TIME {
             r.note = Some(if r.found.len() >= MAX_ENTRIES {
-                format!("the first {MAX_ENTRIES} entries")
+                t!("walk.first_entries", count = MAX_ENTRIES as u64)
             } else {
-                "read in part: it took too long".into()
+                t!("walk.too_long")
             });
             set_listing(&mut r, id, Listing::Partial);
             break;
@@ -416,7 +416,7 @@ fn read_proc(root: &Path, started: Instant) -> Reading {
     items.sort_by(|a, b| a.0.cmp(&b.0));
     for (name, m) in items {
         if r.found.len() >= MAX_ENTRIES || started.elapsed() >= MAX_TIME {
-            r.note = Some("read in part".into());
+            r.note = Some(t!("walk.partial"));
             r.root_listing = Some(Listing::Partial);
             return r;
         }

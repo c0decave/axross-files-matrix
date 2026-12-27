@@ -12,6 +12,15 @@
 //! Nothing goes through a shell: the program and each argument are passed
 //! as they are.
 
+/// `t!` for the server's texts that reach the window (the catalogs there at
+/// the first one, in a test too).
+macro_rules! mt {
+    ($($a:tt)*) => {{
+        crate::ensure_catalogs();
+        t!($($a)*)
+    }};
+}
+
 use crate::wire::{Bounded, Flag, Num, Text};
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -603,7 +612,7 @@ impl Client {
         let mut w = self.writer.lock().unwrap_or_else(|p| p.into_inner());
         w.write_all(line.as_bytes())
             .and_then(|_| w.flush())
-            .map_err(|e| format!("the server is gone ({e})"))
+            .map_err(|e| mt!("mcp.gone", reason = e.to_string()))
     }
 
     pub fn notify(&self, method: &str, params: Value) -> Result<(), String> {
@@ -620,7 +629,7 @@ impl Client {
         max_line: usize,
     ) -> Result<Box<RawValue>, String> {
         if !self.is_alive() {
-            return Err("the server has ended".into());
+            return Err(mt!("mcp.ended"));
         }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = channel();
@@ -655,7 +664,7 @@ impl Client {
                         timeout.as_secs()
                     ))
                 } else {
-                    Err("the server has ended".into())
+                    Err(mt!("mcp.ended"))
                 }
             }
         }
@@ -710,7 +719,7 @@ impl Client {
         }
         let name = self
             .tool_name(tool)
-            .ok_or_else(|| format!("the server has no {} tool", tool.names()[0]))?;
+            .ok_or_else(|| mt!("mcp.no_tool", tool = tool.names()[0].to_string()))?;
         let raw = self.request_raw(
             "tools/call",
             json!({"name": name, "arguments": args}),
@@ -885,7 +894,7 @@ impl Client {
     /// Opens a saved remote profile: it becomes a backend of this session.
     pub fn open_profile(&self, name: &str, timeout: Duration) -> Result<Opened, String> {
         if !self.has(Tool::OpenProfile) {
-            return Err("this axross's MCP server cannot open saved connections".into());
+            return Err(mt!("mcp.no_profiles"));
         }
         #[derive(Default, Deserialize)]
         #[serde(default)]
@@ -1045,7 +1054,7 @@ impl Client {
             bytes.truncate(max as usize);
             Ok(bytes)
         } else {
-            Err("read_file: no content".into())
+            Err(mt!("mcp.no_content"))
         }
     }
 
@@ -1080,7 +1089,7 @@ impl Client {
         // hands out the file's start again: said, never shown as the
         // part asked for)
         if offset > 0 && v.offset != Some(offset) {
-            return Err("this axross reads files from their start only (it ignores an offset: older than 0.15.177) - update axross to read further".into());
+            return Err(mt!("mcp.old_offset"));
         }
         let b = v.content_b64.get().ok_or("read_file: no content")?;
         let mut bytes = b64_decode(b).ok_or("read_file: bad base64")?;
@@ -1400,10 +1409,7 @@ fn read_loop(reader: impl Read, waiters: Waiters, alive: Arc<AtomicBool>, writer
         // waiting out its timeout - and is read past without keeping it)
         let max = line_bound(&waiters);
         let read = read_line_bounded(&mut r, &mut line, max, || {
-            fail_all(
-                &waiters,
-                &format!("the server's answer is over {} MiB: refused", max >> 20),
-            )
+            fail_all(&waiters, &mt!("mcp.too_big", mib = (max >> 20) as u64))
         });
         let text = match read {
             Ok(Line::Text(t)) => t,

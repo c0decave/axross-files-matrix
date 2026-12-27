@@ -151,7 +151,7 @@ impl Island {
             }
             IslandSource::Synthetic { .. } => "synthetic".into(),
             IslandSource::Demo { place, .. } => place.name().into(),
-            IslandSource::Hardware => "This machine".into(),
+            IslandSource::Hardware => t!("hw.title").into(),
             IslandSource::System { kind, root } => root.join(kind.dir()).as_os_str().to_os_string(),
         };
         Island {

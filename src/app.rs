@@ -1873,12 +1873,7 @@ impl App {
         if let (Some(m), Some(hwi)) = (found.machine, found.hw) {
             let id = self.next_id;
             self.next_id += 1;
-            let mut isl = Island::new(
-                id,
-                IslandSource::Hardware,
-                "This machine".into(),
-                Ring::Hardware,
-            );
+            let mut isl = Island::new(id, IslandSource::Hardware, t!("hw.title"), Ring::Hardware);
             isl.tree = Arc::new(hwi.tree.clone());
             let l = Arc::new(hwi.layout.clone());
             let boxes = Arc::new(city::boxes_of(&l));
@@ -5746,7 +5741,7 @@ impl App {
                             std::thread::sleep(d);
                         }
                         let id = open::identity(&path);
-                        let risk = open::risk_of(&path, untrusted, &trusted);
+                        let risk = open::risk_of(&path, untrusted.as_deref(), &trusted);
                         let _ = tx.send(Bg::OpenChecked(
                             gen_,
                             Box::new(OpenCheck { path, risk, id }),

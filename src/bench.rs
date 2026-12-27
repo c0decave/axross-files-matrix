@@ -174,91 +174,128 @@ pub fn peak_mib() -> u64 {
 
 impl BenchReport {
     pub fn text(&self) -> String {
+        crate::ensure_catalogs();
+        let onoff = |b: bool| if b { t!("bench.on") } else { t!("bench.off") };
         let mut s = String::new();
-        s.push_str(&format!(
-            "axross-files-matrix benchmark: {} files{}, {} frames at {} x {}, {} samples a pixel{}\n",
-            self.files,
-            if self.flat { " in one folder" } else { "" },
-            self.frames,
-            self.size[0],
-            self.size[1],
-            self.samples,
-            if self.level_of_detail {
-                ""
+        s.push_str(&t!(
+            "bench.head",
+            files = self.files as u64,
+            flat = if self.flat {
+                format!(" {}", t!("bench.flat"))
             } else {
-                ", every building drawn"
+                String::new()
+            },
+            frames = self.frames as u64,
+            width = self.size[0] as u64,
+            height = self.size[1] as u64,
+            samples = self.samples as u64,
+            all = if self.level_of_detail {
+                String::new()
+            } else {
+                format!(", {}", t!("bench.all_drawn"))
             }
         ));
-        s.push_str(&format!(
-            "variant: path {}, design {}{}, every district open: {}, bloom {}, flash guard measuring {}, sky {}, {} samples a pixel\n",
-            self.path,
-            self.design,
-            if self.low_detail { " (low detail)" } else { "" },
-            if self.level_of_detail { "no" } else { "yes" },
-            if self.bloom { "on" } else { "off" },
-            if self.guard { "on" } else { "off" },
-            if self.sky { "on" } else { "off" },
-            self.samples
+        s.push('\n');
+        s.push_str(&t!(
+            "bench.variant",
+            path = self.path.clone(),
+            design = self.design.clone(),
+            low = if self.low_detail {
+                format!(" ({})", t!("bench.low"))
+            } else {
+                String::new()
+            },
+            open = if self.level_of_detail {
+                t!("bench.no")
+            } else {
+                t!("bench.yes")
+            },
+            bloom = onoff(self.bloom),
+            guard = onoff(self.guard),
+            sky = onoff(self.sky),
+            samples = self.samples as u64
         ));
-        s.push_str(&format!(
-            "adapter: {} ({}, {})\n",
-            self.adapter, self.backend, self.device_type
+        s.push('\n');
+        s.push_str(&t!(
+            "bench.adapter",
+            name = self.adapter.clone(),
+            backend = self.backend.to_string(),
+            kind = self.device_type.to_string()
         ));
+        s.push('\n');
         if self.software {
-            s.push_str("note: a software renderer - these are no GPU numbers\n");
+            s.push_str(&t!("bench.software"));
+            s.push('\n');
         }
-        s.push_str(&format!(
-            "city: {} nodes, {} buildings, {} districts, built in {:.2} s (walk {:.2}, layout {:.2}, picking boxes {:.2}, instances {:.2})\n",
-            self.nodes,
-            self.buildings,
-            self.districts,
-            self.build_seconds,
-            self.walk_seconds,
-            self.layout_seconds,
-            self.bvh_seconds,
-            self.instances_seconds
+        s.push_str(&t!(
+            "bench.city",
+            nodes = self.nodes as u64,
+            buildings = self.buildings as u64,
+            districts = self.districts as u64,
+            build = format!("{:.2}", self.build_seconds),
+            walk = format!("{:.2}", self.walk_seconds),
+            layout = format!("{:.2}", self.layout_seconds),
+            boxes = format!("{:.2}", self.bvh_seconds),
+            instances = format!("{:.2}", self.instances_seconds)
         ));
-        s.push_str(&format!(
-            "per frame: {} - {} boxes (median {}), of them {} - {} buildings; {} draw calls, {} of them instanced\n",
-            self.instances.min,
-            self.instances.max,
-            self.instances.median,
-            self.buildings_drawn.min,
-            self.buildings_drawn.max,
-            self.draw_calls,
-            self.instanced_draw_calls
+        s.push('\n');
+        s.push_str(&t!(
+            "bench.frame_boxes",
+            min = self.instances.min as u64,
+            max = self.instances.max as u64,
+            median = self.instances.median as u64,
+            bmin = self.buildings_drawn.min as u64,
+            bmax = self.buildings_drawn.max as u64,
+            calls = self.draw_calls as u64,
+            instanced = self.instanced_draw_calls as u64
         ));
-        s.push_str(&format!(
-            "CPU side (level of detail, instances, encoding): median {:.2} ms, p95 {:.2} ms, p99 {:.2} ms\n",
-            self.cpu_ms.median, self.cpu_ms.p95, self.cpu_ms.p99
+        s.push('\n');
+        s.push_str(&t!(
+            "bench.cpu",
+            median = format!("{:.2}", self.cpu_ms.median),
+            p95 = format!("{:.2}", self.cpu_ms.p95),
+            p99 = format!("{:.2}", self.cpu_ms.p99)
         ));
-        s.push_str(&format!(
-            "  of it (median, p95): level of detail {:.2}, {:.2}; instances handed over {:.2}, {:.2}; encoding and upload {:.2}, {:.2} ms\n",
-            self.lod_ms.median,
-            self.lod_ms.p95,
-            self.hand_ms.median,
-            self.hand_ms.p95,
-            self.encode_ms.median,
-            self.encode_ms.p95
+        s.push('\n');
+        s.push_str("  ");
+        s.push_str(&t!(
+            "bench.cpu_parts",
+            lod = format!("{:.2}", self.lod_ms.median),
+            lod95 = format!("{:.2}", self.lod_ms.p95),
+            hand = format!("{:.2}", self.hand_ms.median),
+            hand95 = format!("{:.2}", self.hand_ms.p95),
+            enc = format!("{:.2}", self.encode_ms.median),
+            enc95 = format!("{:.2}", self.encode_ms.p95)
         ));
-        s.push_str(&format!(
-            "frame (CPU and GPU, waited for): median {:.2} ms, p95 {:.2} ms, p99 {:.2} ms - {:.0} frames a second\n",
-            self.frame_ms.median, self.frame_ms.p95, self.frame_ms.p99, self.fps_median
+        s.push('\n');
+        s.push_str(&t!(
+            "bench.frame",
+            median = format!("{:.2}", self.frame_ms.median),
+            p95 = format!("{:.2}", self.frame_ms.p95),
+            p99 = format!("{:.2}", self.frame_ms.p99),
+            fps = format!("{:.0}", self.fps_median)
         ));
+        s.push('\n');
         match &self.gpu_ms {
-            Some(g) => s.push_str(&format!(
-                "GPU time (timestamp queries): median {:.2} ms, p95 {:.2} ms, p99 {:.2} ms\n",
-                g.median, g.p95, g.p99
-            )),
-            None => s.push_str(
-                "GPU time: not available on this backend (no timestamp queries); the frame above is CPU and GPU together\n",
-            ),
+            Some(g) => {
+                s.push_str(&t!(
+                    "bench.gpu",
+                    median = format!("{:.2}", g.median),
+                    p95 = format!("{:.2}", g.p95),
+                    p99 = format!("{:.2}", g.p99)
+                ));
+                s.push('\n');
+            }
+            None => {
+                s.push_str(&t!("bench.gpu_none"));
+                s.push('\n');
+            }
         }
-        s.push_str(
-            "(offscreen into a texture: no window, no swap, no vsync - each frame is waited for with a fence)\n",
-        );
+        s.push_str(&t!("bench.offscreen"));
+        s.push('\n');
         if self.peak_mib > 0 {
-            s.push_str(&format!("memory at its peak: {} MiB\n", self.peak_mib));
+            s.push_str(&t!("bench.memory", mib = self.peak_mib as u64));
+            s.push('\n');
         }
         s
     }

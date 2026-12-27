@@ -678,3 +678,131 @@ open.err.path	the path cannot be handed to axross
 open.err.not_started	{label} could not be started: {reason}
 open.err.ended	{label} ended at once ({status})
 toast.opened_with	Opened with {how}
+vinfo.size	size
+vinfo.from	from
+vinfo.pixels	pixels
+vinfo.pages	pages
+vinfo.page_size	page size
+vinfo.version	version
+vinfo.format	format
+vinfo.channels	channels
+vinfo.sample_rate	sample rate
+vinfo.bits	bits
+vinfo.length	length
+vinfo.bitrate	bitrate
+vinfo.picture	picture
+vinfo.note	note
+vinfo.tables	tables
+vinfo.title	title
+vinfo.artist	artist
+vinfo.album	album
+vinfo.date	date
+vinfo.note.zip64	ZIP64: the listing may be short
+vinfo.note.utf16	its text is UTF-16: shown as bytes
+vinfo.note.tables.one	the first table
+vinfo.note.tables.other	the first {count} tables
+vinfo.about	about {value}
+pv.kind	kind
+pv.points_to	points to
+pv.size	size
+pv.changed	changed
+pv.accessed	accessed
+pv.created	created
+pv.mode	mode
+pv.owner	owner
+pv.group	group
+pv.you_can	you can
+pv.device	device
+pv.read_only	read-only
+pv.error	error
+pv.note	note
+pv.path	path
+pv.backend	backend
+pv.k.symlink	symbolic link
+pv.k.file	file
+pv.k.special	special file
+pv.unknown	unknown
+pv.too_big	the picture is too big to preview here
+pv.device.block	block device {major}:{minor}
+pv.device.char	character device {major}:{minor}
+hw.zone.cpu	CPU
+hw.zone.memory	Memory
+hw.zone.pci	PCI devices
+hw.zone.disks	Disks
+hw.zone.ports	Ports
+hw.zone.mainboard	Mainboard
+hw.zone.usb	USB devices
+hw.k.mainboard	mainboard
+hw.k.board_version	board version
+hw.k.system	system
+hw.k.firmware	firmware
+hw.k.system_software	system software
+hw.k.kernel	kernel
+hw.k.model	model
+hw.k.vendor	vendor
+hw.k.packages	packages
+hw.k.logical_core	logical core
+hw.k.clock	clock
+hw.k.max_clock	max clock
+hw.k.installed	installed
+hw.k.in_use	in use
+hw.k.type	type
+hw.k.modules	modules
+hw.k.module	module
+hw.k.devices	devices
+hw.k.shown	shown
+hw.k.disks	disks
+hw.k.kind	kind
+hw.k.size	size
+hw.k.slot	slot
+hw.k.speed	speed
+hw.k.maker	maker
+hw.k.device	device
+hw.k.part	part
+hw.k.state	state
+hw.k.interface	interface
+hw.k.network	network
+hw.k.ids	ids
+hw.not_readable	not readable without root
+hw.title	This machine
+walk.limit	stopped at the limit of {count} entries: the rest is not shown
+walk.first_entries	the first {count} entries
+walk.too_long	read in part: it took too long
+walk.partial	read in part
+viewer.note.picture	this picture is not drawn here ({reason}) - open it in axross
+viewer.note.too_big	too big
+viewer.note.format	a format this program does not decode
+viewer.note.first_32	only the first 32 MB were read
+viewer.note.pages_text	the pages' text - open it in axross to see them as drawn
+viewer.note.no_sound	not played here (no sound output in this program) - open it in axross's player
+viewer.note.no_video	not played here (no video decoder in this program) - open it in axross's player
+mcp.gone	the server is gone ({reason})
+mcp.ended	the server has ended
+mcp.no_tool	the server has no {tool} tool
+mcp.no_profiles	this axross's MCP server cannot open saved connections
+mcp.no_content	read_file: no content
+mcp.too_big	the server's answer is over {mib} MiB: refused
+mcp.old_offset	this axross reads files from their start only (it ignores an offset: older than 0.15.177) - update axross to read further
+bench.on	on
+bench.off	off
+bench.yes	yes
+bench.no	no
+bench.flat	in one folder
+bench.all_drawn	every building drawn
+bench.low	low detail
+bench.head	axross-files-matrix benchmark: {files} files{flat}, {frames} frames at {width} x {height}, {samples} samples a pixel{all}
+bench.variant	variant: path {path}, design {design}{low}, every district open: {open}, bloom {bloom}, flash guard measuring {guard}, sky {sky}, {samples} samples a pixel
+bench.adapter	adapter: {name} ({backend}, {kind})
+bench.software	note: a software renderer - these are no GPU numbers
+bench.city	city: {nodes} nodes, {buildings} buildings, {districts} districts, built in {build} s (walk {walk}, layout {layout}, picking boxes {boxes}, instances {instances})
+bench.frame_boxes	per frame: {min} - {max} boxes (median {median}), of them {bmin} - {bmax} buildings; {calls} draw calls, {instanced} of them instanced
+bench.cpu	CPU side (level of detail, instances, encoding): median {median} ms, p95 {p95} ms, p99 {p99} ms
+bench.cpu_parts	of it (median, p95): level of detail {lod}, {lod95}; instances handed over {hand}, {hand95}; encoding and upload {enc}, {enc95} ms
+bench.frame	frame (CPU and GPU, waited for): median {median} ms, p95 {p95} ms, p99 {p99} ms - {fps} frames a second
+bench.gpu	GPU time (timestamp queries): median {median} ms, p95 {p95} ms, p99 {p99} ms
+bench.gpu_none	GPU time: not available on this backend (no timestamp queries); the frame above is CPU and GPU together
+bench.offscreen	(offscreen into a texture: no window, no swap, no vsync - each frame is waited for with a fence)
+bench.memory	memory at its peak: {mib} MiB
+dump.head	city of {name}: {nodes} nodes, {files} files, {bytes} bytes; island {side} m, {districts} districts, {buildings} buildings, tallest {tallest} m; walked in {walk} s, laid out in {layout} s
+dump.unreadable	could not be read
+dump.walk	walk: {reason}

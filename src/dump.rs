@@ -185,26 +185,29 @@ pub fn render(
         out.push('\n');
         return out;
     }
-    let mut out = format!(
-        "city of {}: {} nodes, {} files, {} bytes; island {} m, {} districts, {} buildings, tallest {} m; walked in {:.3} s, laid out in {:.3} s\n",
-        display_name(&root.name, 200),
-        tree.len(),
-        root.count,
-        root.total,
-        r2(l.side),
-        l.districts.len(),
-        l.buildings.len(),
-        r2(l.top),
-        walk_secs,
-        layout_secs
+    crate::ensure_catalogs();
+    let mut out = t!(
+        "dump.head",
+        name = display_name(&root.name, 200),
+        nodes = tree.len() as u64,
+        files = u64::from(root.count),
+        bytes = root.total,
+        side = r2(l.side).to_string(),
+        districts = l.districts.len() as u64,
+        buildings = l.buildings.len() as u64,
+        tallest = r2(l.top).to_string(),
+        walk = format!("{:.3}", walk_secs),
+        layout = format!("{:.3}", layout_secs)
     );
+    out.push('\n');
     if let Some(e) = &status.error {
         let e = if crate::anon::on() {
-            "could not be read"
+            t!("dump.unreadable")
         } else {
-            e.as_str()
+            e.clone()
         };
-        out.push_str(&format!("walk: {e}\n"));
+        out.push_str(&t!("dump.walk", reason = e));
+        out.push('\n');
     }
     for &(id, depth) in &order {
         let n = &tree.nodes[id as usize];

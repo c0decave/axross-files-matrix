@@ -481,7 +481,7 @@ impl Builder {
     /// A zone of the board (a district) at `rect`.
     fn zone(&mut self, name: &str, rect: Rect, info: Vec<(String, String)>) -> NodeId {
         self.close();
-        let id = self.node(0, name, Kind::Dir, info);
+        let id = self.node(0, &hw_word(name), Kind::Dir, info);
         let index = self.layout.districts.len();
         let first = self.layout.buildings.len() as u32;
         self.layout.placed[id as usize] = Placed::District(index as u32);
@@ -552,12 +552,62 @@ impl Builder {
 }
 
 fn kv(k: &str, v: impl Into<String>) -> (String, String) {
-    (k.to_string(), v.into())
+    (hw_word(k), v.into())
+}
+
+/// The machine island's own words (a part's name, the name of a row) in
+/// the language chosen; what the machine says of itself (a model, a
+/// serial) is data and stays as it is.
+fn hw_word(k: &str) -> String {
+    crate::ensure_catalogs();
+    match k {
+        "CPU" => t!("hw.zone.cpu"),
+        "Memory" => t!("hw.zone.memory"),
+        "PCI devices" => t!("hw.zone.pci"),
+        "Disks" => t!("hw.zone.disks"),
+        "Ports" => t!("hw.zone.ports"),
+        "Mainboard" => t!("hw.zone.mainboard"),
+        "USB devices" => t!("hw.zone.usb"),
+        "mainboard" => t!("hw.k.mainboard"),
+        "board version" => t!("hw.k.board_version"),
+        "system" => t!("hw.k.system"),
+        "firmware" => t!("hw.k.firmware"),
+        "system software" => t!("hw.k.system_software"),
+        "kernel" => t!("hw.k.kernel"),
+        "model" => t!("hw.k.model"),
+        "vendor" => t!("hw.k.vendor"),
+        "packages" => t!("hw.k.packages"),
+        "logical core" => t!("hw.k.logical_core"),
+        "clock" => t!("hw.k.clock"),
+        "max clock" => t!("hw.k.max_clock"),
+        "installed" => t!("hw.k.installed"),
+        "in use" => t!("hw.k.in_use"),
+        "type" => t!("hw.k.type"),
+        "modules" => t!("hw.k.modules"),
+        "module" => t!("hw.k.module"),
+        "devices" => t!("hw.k.devices"),
+        "shown" => t!("hw.k.shown"),
+        "disks" => t!("hw.k.disks"),
+        "kind" => t!("hw.k.kind"),
+        "size" => t!("hw.k.size"),
+        "slot" => t!("hw.k.slot"),
+        "speed" => t!("hw.k.speed"),
+        "maker" => t!("hw.k.maker"),
+        "device" => t!("hw.k.device"),
+        "part" => t!("hw.k.part"),
+        "state" => t!("hw.k.state"),
+        "interface" => t!("hw.k.interface"),
+        "network" => t!("hw.k.network"),
+        "ids" => t!("hw.k.ids"),
+        other => other.to_string(),
+    }
 }
 
 /// Lays the machine out as its island.
 pub fn island(m: &Machine) -> HwIsland {
-    let title = "This machine";
+    crate::ensure_catalogs();
+    let title = t!("hw.title");
+    let title = title.as_str();
     let mut b = Builder {
         tree: Tree::new(OsStr::new(title), 0),
         layout: CityLayout {
@@ -685,7 +735,7 @@ pub fn island(m: &Machine) -> HwIsland {
             format!("{} ({} filled)", m.memory.modules.len(), filled),
         ));
     } else {
-        mem_info.push(kv("modules", "not readable without root"));
+        mem_info.push(kv("modules", t!("hw.not_readable")));
     }
     if m.memory.swap_total > 0 {
         mem_info.push(kv(
