@@ -125,6 +125,11 @@ prints JSON.
 .B \-\-adapters
 Every GPU adapter found, API by API, and the one used.
 .TP
+.BI \-\-lang " de|en|pl|es"
+The language of the window and of this text (else the setting, then
+.BR AXROSS_LANG ,
+then the system's language; German if it is none of the four).
+.TP
 .BR \-h ", " \-\-help
 Print the usage and the keys, and exit.
 .TP
@@ -146,6 +151,9 @@ Writes every thread into \fIcrash.log\fR (the window's thread with its
 stack) and the window goes on. The same dump is written by itself when the
 window stops answering for 5 seconds.
 .SH ENVIRONMENT
+.TP
+.B AXROSS_LANG
+The language (de, en, pl or es), as \fB\-\-lang\fR but weaker than it and than the setting.
 .TP
 .B AXROSS_DIAG_STALL_SECS
 Seconds without an answer from the window before the dump above (default

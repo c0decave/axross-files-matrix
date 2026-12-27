@@ -39,13 +39,12 @@ fn options(text: &str) -> Vec<String> {
 
 #[test]
 fn the_man_page_has_every_option_of_help() {
-    let main = read(&Path::new(ROOT).join("src/main.rs"));
-    let usage = main
-        .split_once("const USAGE: &str = \"")
-        .and_then(|(_, rest)| rest.split_once("\";"))
-        .expect("USAGE in src/main.rs")
-        .0;
-    let help = options(usage);
+    axross_files_matrix::i18n::load(
+        axross_files_matrix::CATALOGS,
+        axross_files_matrix::i18n::Lang::En,
+    );
+    let usage = axross_files_matrix::cli::help();
+    let help = options(&usage);
     assert!(help.len() >= 5, "{help:?}");
     let man =
         read(&Path::new(ROOT).join("packaging/linux/axross-files-matrix.1")).replace("\\-", "-");

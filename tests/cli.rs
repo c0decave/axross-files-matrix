@@ -7,6 +7,8 @@ fn exe() -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_axross-files-matrix"));
     // (never to the background, never an update check)
     c.env("AXROSS_FILES_MATRIX_NO_UPDATE_CHECK", "1");
+    // (the texts asserted here are the English ones; tests/i18n.rs has the rest)
+    c.env("AXROSS_LANG", "en");
     c
 }
 
