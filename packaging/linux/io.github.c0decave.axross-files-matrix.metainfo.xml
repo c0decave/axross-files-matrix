@@ -4,6 +4,9 @@
   <id>io.github.c0decave.axross-files-matrix</id>
   <name>axross files matrix</name>
   <summary>Fly through the data on your mountpoints as a 3D city</summary>
+  <summary xml:lang="de">Fliege durch die Daten deiner Einhängepunkte als 3D-Stadt</summary>
+  <summary xml:lang="pl">Przelatuj nad danymi swoich punktów montowania jako nad miastem 3D</summary>
+  <summary xml:lang="es">Vuela por los datos de tus puntos de montaje como una ciudad 3D</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>Apache-2.0</project_license>
   <developer id="io.github.c0decave">
@@ -15,6 +18,15 @@
       districts, files are buildings, every mount an island. It walks hundreds of thousands of
       files, grows the city while it walks and starts at once from its cache.
     </p>
+    <p xml:lang="de">
+      axross-files-matrix zeigt deine Einhängepunkte als 3D-Stadt, durch die du fliegst: Ordner sind Bezirke, Dateien sind Gebäude, jeder Mount ist eine Insel. Es durchläuft Hunderttausende Dateien, lässt die Stadt beim Laufen wachsen und startet sofort aus seinem Cache.
+    </p>
+    <p xml:lang="pl">
+      axross-files-matrix pokazuje twoje punkty montowania jako miasto 3D, nad którym przelatujesz: foldery to dzielnice, pliki to budynki, każdy punkt montowania to wyspa. Przegląda setki tysięcy plików, rozbudowuje miasto w trakcie i uruchamia się od razu z pamięci podręcznej.
+    </p>
+    <p xml:lang="es">
+      axross-files-matrix muestra tus puntos de montaje como una ciudad 3D por la que vuelas: las carpetas son distritos, los archivos son edificios y cada montaje es una isla. Recorre cientos de miles de archivos, hace crecer la ciudad mientras recorre y arranca al instante desde su caché.
+    </p>
     <p>
       Three designs (Matrix rain, Datastream and Lightgrid), true-size mode to see where the
       space went, colours by access and a search for setuid or world-writable files. A viewer
@@ -22,8 +34,26 @@
       its remote systems are islands too. The program is read-only: it changes nothing on any
       disk.
     </p>
+    <p xml:lang="de">
+      Drei Designs (Matrix-Regen, Datastream und Lightgrid), der Modus „wahre Größe“, um zu sehen, wohin der Platz gegangen ist, Farben nach Zugriff und eine Suche nach Setuid- oder für alle beschreibbaren Dateien. Ein Betrachter zeigt Bilder, Text, PDF, SQLite, Archive und Hex in der Stadt. Ist axross installiert, sind auch dessen entfernte Systeme Inseln. Das Programm ist nur lesend: Es ändert nichts auf einem Datenträger.
+    </p>
+    <p xml:lang="pl">
+      Trzy wyglądy (deszcz Matrixa, Datastream i Lightgrid), tryb rzeczywistego rozmiaru, by zobaczyć, gdzie podziało się miejsce, kolory według dostępu i wyszukiwanie plików setuid lub zapisywalnych przez wszystkich. Przeglądarka pokazuje w mieście obrazy, tekst, PDF, SQLite, archiwa i zrzut szesnastkowy. Gdy zainstalowano axross, jego zdalne systemy też są wyspami. Program działa tylko do odczytu: niczego na dysku nie zmienia.
+    </p>
+    <p xml:lang="es">
+      Tres diseños (lluvia Matrix, Datastream y Lightgrid), el modo de tamaño real para ver adónde fue el espacio, colores por acceso y una búsqueda de archivos setuid o escribibles por cualquiera. Un visor muestra en la ciudad imágenes, texto, PDF, SQLite, archivos comprimidos y hexadecimal. Con axross instalado, sus sistemas remotos también son islas. El programa es de solo lectura: no cambia nada en ningún disco.
+    </p>
     <p>
       The whole window is measured against flashes and held to WCAG 2.3.1 and 2.3.2.
+    </p>
+    <p xml:lang="de">
+      Das ganze Fenster wird gegen Blitzen gemessen und an WCAG 2.3.1 und 2.3.2 gebunden.
+    </p>
+    <p xml:lang="pl">
+      Całe okno jest mierzone pod kątem błysków i podlega WCAG 2.3.1 i 2.3.2.
+    </p>
+    <p xml:lang="es">
+      Toda la ventana se mide contra destellos y se ajusta a WCAG 2.3.1 y 2.3.2.
     </p>
   </description>
   <launchable type="desktop-id">io.github.c0decave.axross-files-matrix.desktop</launchable>
