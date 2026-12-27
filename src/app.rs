@@ -616,7 +616,10 @@ pub fn server_backoff(n: u32) -> Duration {
 pub fn shortlist(items: &[String], n: usize) -> String {
     let mut s = items.iter().take(n).cloned().collect::<Vec<_>>().join(", ");
     if items.len() > n {
-        s.push_str(&format!(" {}", t!("list.and_more", count = (items.len() - n) as u64)));
+        s.push_str(&format!(
+            " {}",
+            t!("list.and_more", count = (items.len() - n) as u64)
+        ));
     }
     s
 }
@@ -1834,11 +1837,7 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(12, 6))
                     .show(ui, |ui| {
                         ui.label(RichText::new(tour_steps()[tour.step].1.clone()).color(t.strong));
-                        ui.label(
-                            RichText::new(t!("tour.caption"))
-                                .size(11.0)
-                                .color(t.muted),
-                        );
+                        ui.label(RichText::new(t!("tour.caption")).size(11.0).color(t.muted));
                     });
             });
     }
@@ -2575,7 +2574,10 @@ impl App {
     /// Err: why not.
     pub fn add_source(&mut self, root: PathBuf) -> Result<usize, String> {
         if !root.is_absolute() {
-            return Err(t!("source.give_whole_path", path = shown_path(root.as_os_str())));
+            return Err(t!(
+                "source.give_whole_path",
+                path = shown_path(root.as_os_str())
+            ));
         }
         let roots = self.local_roots();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -2618,7 +2620,10 @@ impl App {
                 .find(|(g, _)| g == given)
                 .map_or(given, |(_, real)| real);
             if *r == root {
-                return Err(t!("source.island_already", path = shown_path(root.as_os_str())));
+                return Err(t!(
+                    "source.island_already",
+                    path = shown_path(root.as_os_str())
+                ));
             }
             if root.starts_with(r) {
                 return Err(t!(
@@ -2854,7 +2859,10 @@ impl App {
         }
         if Instant::now() > f.deadline {
             self.pending_fly = None;
-            self.toast(t!("system.fly_late", name = shown_text(&f.what, "place", 80)));
+            self.toast(t!(
+                "system.fly_late",
+                name = shown_text(&f.what, "place", 80)
+            ));
             return;
         }
         let shown = self.islands[i]
@@ -3349,7 +3357,7 @@ impl App {
                         self.show_waiting_preview();
                     }
                 }
-                Bg::Opened(Ok(how)) => self.toast(format!("Opened with {how}")),
+                Bg::Opened(Ok(how)) => self.toast(t!("toast.opened_with", how = how)),
                 Bg::Opened(Err(e)) => self.toast(e),
                 // (a start before the demo came: what it found is this
                 // machine's - not shown)
@@ -5178,11 +5186,7 @@ impl App {
         let mut answer = None;
         egui::Modal::new(egui::Id::unique("afm-quit-ask")).show(ctx, |ui| {
             ui.set_max_width(420.0);
-            ui.label(
-                RichText::new(t!("quit.title"))
-                    .strong()
-                    .color(t.warn),
-            );
+            ui.label(RichText::new(t!("quit.title")).strong().color(t.warn));
             ui.add_space(6.0);
             ui.label(what);
             ui.add_space(8.0);
@@ -5255,11 +5259,7 @@ impl App {
         let mut answer = None;
         egui::Modal::new(egui::Id::unique("afm-vivid")).show(ctx, |ui| {
             ui.set_max_width(460.0);
-            ui.label(
-                RichText::new(t!("vivid.title"))
-                    .strong()
-                    .color(t.warn),
-            );
+            ui.label(RichText::new(t!("vivid.title")).strong().color(t.warn));
             ui.add_space(6.0);
             ui.label(t!("vivid.body"));
             ui.add_space(8.0);
@@ -5628,11 +5628,11 @@ impl App {
 
     /// What may happen when the default program opens a file on this
     /// island's medium (None: a local disk).
-    fn untrusted_medium(&self, i: usize) -> Option<&'static str> {
+    fn untrusted_medium(&self, i: usize) -> Option<String> {
         match &self.islands.get(i)?.source {
             IslandSource::Local { mount: Some(m), .. } => match m.kind {
-                MountKind::Network => Some("a network file system"),
-                MountKind::Removable => Some("a removable medium"),
+                MountKind::Network => Some(t!("open.place.network")),
+                MountKind::Removable => Some(t!("open.place.removable")),
                 _ => None,
             },
             _ => None,
@@ -5822,7 +5822,7 @@ impl App {
             if let Ok(mut v) = log.lock() {
                 v.push(l.clone());
             }
-            self.toast(format!("Opened with {}", l.label));
+            self.toast(t!("toast.opened_with", how = l.label.clone()));
             return;
         }
         let tx = self.bg_tx.clone();
@@ -5865,11 +5865,7 @@ impl App {
                     unknown,
                     id,
                 } => {
-                    ui.label(
-                        RichText::new(t!("ask.risky.title"))
-                            .strong()
-                            .size(16.0),
-                    );
+                    ui.label(RichText::new(t!("ask.risky.title")).strong().size(16.0));
                     ui.add_space(4.0);
                     ui.label(
                         RichText::new(shown_path(path.as_os_str()))
@@ -5877,7 +5873,9 @@ impl App {
                             .color(t.strong),
                     );
                     ui.add_space(4.0);
-                    ui.label(RichText::new(t!("ask.risky.careful", why = why.clone())).color(t.warn));
+                    ui.label(
+                        RichText::new(t!("ask.risky.careful", why = why.clone())).color(t.warn),
+                    );
                     ui.label(RichText::new(t!("ask.risky.manager_safe")).color(t.muted));
                     if let Some(ext) = unknown {
                         // (only for a type nobody listed - never for one that runs;
@@ -5885,10 +5883,7 @@ impl App {
                         // review 12 confirmation, I-6)
                         let mut ticked = self.trust_type;
                         if ui
-                            .checkbox(
-                                &mut ticked,
-                                t!("ask.risky.trust", ext = ext.clone()),
-                            )
+                            .checkbox(&mut ticked, t!("ask.risky.trust", ext = ext.clone()))
                             .changed()
                             && !settling
                         {
@@ -5924,24 +5919,31 @@ impl App {
                     // (what the keys do, said: Enter is the safe button's)
                     ui.label(
                         RichText::new(t!("ask.risky.keys"))
-                        .size(12.0)
-                        .color(t.muted),
+                            .size(12.0)
+                            .color(t.muted),
                     );
                 }
                 OpenAsk::Unlock { name } => {
-                    ui.label(RichText::new(t!("ask.unlock.title", name = shown_text(name, "system", 80))).strong().size(16.0));
+                    ui.label(
+                        RichText::new(t!(
+                            "ask.unlock.title",
+                            name = shown_text(name, "system", 80)
+                        ))
+                        .strong()
+                        .size(16.0),
+                    );
                     ui.add_space(4.0);
                     ui.label(t!("ask.unlock.body"));
                     if manager.is_none() {
-                        ui.label(
-                            RichText::new(t!("ask.unlock.no_manager"))
-                                .color(t.muted),
-                        );
+                        ui.label(RichText::new(t!("ask.unlock.no_manager")).color(t.muted));
                     }
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
                         if ui
-                            .add_enabled(manager.is_some(), egui::Button::new(t!("ask.unlock.manager")))
+                            .add_enabled(
+                                manager.is_some(),
+                                egui::Button::new(t!("ask.unlock.manager")),
+                            )
                             .clicked()
                         {
                             unlock = Some((name.clone(), true));
@@ -5958,12 +5960,20 @@ impl App {
                     let shown = shown_text(name, "system", 80);
                     let shown_open: Vec<String> =
                         open.iter().map(|n| shown_text(n, "system", 80)).collect();
-                    ui.label(RichText::new(t!("ask.many.title", name = shown.clone())).strong().size(16.0));
+                    ui.label(
+                        RichText::new(t!("ask.many.title", name = shown.clone()))
+                            .strong()
+                            .size(16.0),
+                    );
                     ui.add_space(4.0);
                     ui.label(t!(
                         "ask.many.body",
                         max = open.len().max(1) as u64,
-                        open = if open.is_empty() { "-".to_string() } else { shown_open.join(", ") }
+                        open = if open.is_empty() {
+                            "-".to_string()
+                        } else {
+                            shown_open.join(", ")
+                        }
                     ));
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
@@ -6828,7 +6838,11 @@ impl App {
         } else {
             t!("legend.scale.city")
         };
-        t!("legend.scale.line", which = which, scale = scale_text(mode, s))
+        t!(
+            "legend.scale.line",
+            which = which,
+            scale = scale_text(mode, s)
+        )
     }
 
     /// Whether the machine's island is what the camera looks at: near
@@ -7054,11 +7068,7 @@ impl App {
                     c.layout.scale.map(|s| {
                         // (its tallest is said already: the scale's step only)
                         let words = scale_text(self.size_mode(), s);
-                        let step = words
-                            .split(" · ")
-                            .next()
-                            .unwrap_or(&words)
-                            .to_string();
+                        let step = words.split(" · ").next().unwrap_or(&words).to_string();
                         format!(" · {}", t!("label.own_scale", step = step))
                     })
                 })
@@ -7306,7 +7316,12 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(16, 12))
                     .show(ui, |ui| {
                         ui.set_max_width(420.0);
-                        ui.label(RichText::new(t!("empty.title")).strong().size(17.0).color(t.strong));
+                        ui.label(
+                            RichText::new(t!("empty.title"))
+                                .strong()
+                                .size(17.0)
+                                .color(t.strong),
+                        );
                         ui.add_space(4.0);
                         ui.label(t!("empty.body"));
                         ui.add_space(6.0);
@@ -7495,7 +7510,9 @@ impl App {
         }
         if wide {
             right.push(
-                s.icon_width + s.icon_spacing + width(&t!("bar.write_mode"), egui::TextStyle::Button),
+                s.icon_width
+                    + s.icon_spacing
+                    + width(&t!("bar.write_mode"), egui::TextStyle::Button),
             );
             right.push(separator);
             right.push(button(&t!("bar.quit")));
@@ -7514,10 +7531,7 @@ impl App {
         let mut left = Vec::new();
         if let Some(found) = &self.search {
             let state = if found.done { "" } else { " …" };
-            left.push(body(&format!(
-                "{}{state}",
-                hits_n(found.hits.len() as u64)
-            )));
+            left.push(body(&format!("{}{state}", hits_n(found.hits.len() as u64))));
             left.push(button(&t!("bar.next")));
         }
         left.push(separator);
@@ -7560,14 +7574,26 @@ impl App {
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // the write mode: visibly off (file operations come later)
-                let badge = RichText::new(format!(" {} ", t!("bar.read_only"))).monospace().strong().color(t.ground).background_color(t.accent);
+                let badge = RichText::new(format!(" {} ", t!("bar.read_only")))
+                    .monospace()
+                    .strong()
+                    .color(t.ground)
+                    .background_color(t.accent);
                 ui.label(badge).on_hover_text(t!("bar.read_only.tip"));
                 // anonymous mode: a badge as plain as the read-only one -
                 // a click (or F9) switches it
                 let anon_on = crate::anon::on();
-                let label = if anon_on { format!(" {} ", t!("bar.anonymous_on")) } else { t!("bar.anonymous") };
+                let label = if anon_on {
+                    format!(" {} ", t!("bar.anonymous_on"))
+                } else {
+                    t!("bar.anonymous")
+                };
                 let badge = if anon_on {
-                    RichText::new(label).monospace().strong().color(t.ground).background_color(t.warn)
+                    RichText::new(label)
+                        .monospace()
+                        .strong()
+                        .color(t.ground)
+                        .background_color(t.warn)
                 } else {
                     RichText::new(label).color(t.muted)
                 };
@@ -7579,14 +7605,22 @@ impl App {
                     toggle_anonymous = true;
                 }
                 if self.opts.demo {
-                    let demo = RichText::new(format!(" {} ", t!("bar.demo"))).monospace().strong().color(t.ground).background_color(t.strong);
+                    let demo = RichText::new(format!(" {} ", t!("bar.demo")))
+                        .monospace()
+                        .strong()
+                        .color(t.ground)
+                        .background_color(t.strong);
                     ui.label(demo).on_hover_text(t!("bar.demo.tip"));
                 }
                 // vivid motion: always in sight while it is on (it outlasts
                 // a restart - the next one at the machine sees it); a click
                 // turns it off, no question
                 if self.vivid() {
-                    let vivid = RichText::new(format!(" {} ", t!("bar.vivid"))).monospace().strong().color(t.ground).background_color(t.warn);
+                    let vivid = RichText::new(format!(" {} ", t!("bar.vivid")))
+                        .monospace()
+                        .strong()
+                        .color(t.ground)
+                        .background_color(t.warn);
                     if ui
                         .add(egui::Button::new(vivid).frame(false))
                         .on_hover_text(t!("bar.vivid.tip"))
@@ -7597,12 +7631,17 @@ impl App {
                 }
                 if !narrow {
                     let mut write = false;
-                    ui.add_enabled(false, egui::Checkbox::new(&mut write, t!("bar.write_mode"))).on_disabled_hover_text(t!("bar.write_mode.tip"));
+                    ui.add_enabled(false, egui::Checkbox::new(&mut write, t!("bar.write_mode")))
+                        .on_disabled_hover_text(t!("bar.write_mode.tip"));
                     ui.separator();
                     // (its keys in its tooltip: beside it they made the bar
                     // wider than its default window - Menu → Quit shows them)
                     let keys = ui.ctx().format_shortcut(&crate::keys::QUIT);
-                    if ui.button(t!("bar.quit")).on_hover_text(t!("bar.quit.tip_keys", keys = keys)).clicked() {
+                    if ui
+                        .button(t!("bar.quit"))
+                        .on_hover_text(t!("bar.quit.tip_keys", keys = keys))
+                        .clicked()
+                    {
                         quit = true;
                     }
                     ui.separator();
@@ -7643,7 +7682,11 @@ impl App {
                         }
                         ui.separator();
                         let keys = ui.ctx().format_shortcut(&crate::keys::QUIT);
-                        if ui.add(egui::Button::new(t!("bar.quit")).shortcut_text(keys)).on_hover_text(t!("bar.quit.tip")).clicked() {
+                        if ui
+                            .add(egui::Button::new(t!("bar.quit")).shortcut_text(keys))
+                            .on_hover_text(t!("bar.quit.tip"))
+                            .clicked()
+                        {
                             quit = true;
                             ui.close();
                         }
@@ -7651,7 +7694,12 @@ impl App {
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if !tiny {
-                        ui.label(RichText::new("axross files matrix").monospace().strong().color(t.accent));
+                        ui.label(
+                            RichText::new("axross files matrix")
+                                .monospace()
+                                .strong()
+                                .color(t.accent),
+                        );
                         ui.separator();
                     }
                     // (0.4 of what is left, 110 - 240 points - never more
@@ -7667,7 +7715,11 @@ impl App {
                         // the keyboard from the field being typed in)
                         egui::TextEdit::singleline(&mut self.search_text)
                             .id(egui::Id::unique("afm-bar-search"))
-                            .hint_text(if tiny { t!("bar.search.tiny") } else { t!("bar.search") })
+                            .hint_text(if tiny {
+                                t!("bar.search.tiny")
+                            } else {
+                                t!("bar.search")
+                            })
                             .desired_width(field),
                     );
                     if std::mem::take(&mut self.focus_search) {
@@ -7688,24 +7740,47 @@ impl App {
                         } else {
                             t!("bar.hits.next")
                         };
-                        ui.label(RichText::new(format!("{}{state}", hits_n(n as u64))).color(t.muted)).on_hover_text(tip);
-                        if ui.button(t!("bar.next")).on_hover_text(t!("bar.next.tip")).clicked() {
+                        ui.label(
+                            RichText::new(format!("{}{state}", hits_n(n as u64))).color(t.muted),
+                        )
+                        .on_hover_text(tip);
+                        if ui
+                            .button(t!("bar.next"))
+                            .on_hover_text(t!("bar.next.tip"))
+                            .clicked()
+                        {
                             self.next_hit(false);
                         }
                     }
                     ui.separator();
                     let fly = self.camera.mode == Mode::Fly;
-                    if ui.selectable_label(fly, t!("bar.fly")).on_hover_text(t!("bar.fly.tip")).clicked() {
+                    if ui
+                        .selectable_label(fly, t!("bar.fly"))
+                        .on_hover_text(t!("bar.fly.tip"))
+                        .clicked()
+                    {
                         self.camera.set_mode(Mode::Fly);
                     }
-                    if ui.selectable_label(!fly, t!("bar.orbit")).on_hover_text(t!("bar.orbit.tip")).clicked() {
+                    if ui
+                        .selectable_label(!fly, t!("bar.orbit"))
+                        .on_hover_text(t!("bar.orbit.tip"))
+                        .clicked()
+                    {
                         self.camera.set_mode(Mode::Orbit);
                     }
                     if !narrow {
-                        if ui.button(t!("bar.overview")).on_hover_text(t!("bar.overview.tip")).clicked() {
+                        if ui
+                            .button(t!("bar.overview"))
+                            .on_hover_text(t!("bar.overview.tip"))
+                            .clicked()
+                        {
                             overview = true;
                         }
-                        if ui.button(t!("bar.teleport")).on_hover_text(t!("bar.teleport.tip")).clicked() {
+                        if ui
+                            .button(t!("bar.teleport"))
+                            .on_hover_text(t!("bar.teleport.tip"))
+                            .clicked()
+                        {
                             toggle_teleport = true;
                         }
                     }
@@ -7758,7 +7833,11 @@ impl App {
             let entries: u64 = walking.iter().map(|i| i.status.entries).sum();
             left.push_str(&format!(
                 " · {}",
-                t!("status.walking", count = walking.len() as u64, found = entries)
+                t!(
+                    "status.walking",
+                    count = walking.len() as u64,
+                    found = entries
+                )
             ));
         }
         // what a walk could not show (said, never silent)
@@ -7797,19 +7876,51 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let ms = FrameTimes::mean_ms(&self.times.frames);
                 let fps = if ms > 0.0 { 1000.0 / ms } else { 0.0 };
-                let adapter = stats.as_ref().map(|s| shown_adapter_hiding(&s.adapter, self.opts.demo)).unwrap_or_default();
-                ui.label(RichText::new(t!("status.fps", fps = format!("{fps:.0}"), boxes = self.last_frame_instances as u64)).monospace().color(t.muted))
-                    .on_hover_text(t!("status.drawn_by", adapter = adapter));
+                let adapter = stats
+                    .as_ref()
+                    .map(|s| shown_adapter_hiding(&s.adapter, self.opts.demo))
+                    .unwrap_or_default();
+                ui.label(
+                    RichText::new(t!(
+                        "status.fps",
+                        fps = format!("{fps:.0}"),
+                        boxes = self.last_frame_instances as u64
+                    ))
+                    .monospace()
+                    .color(t.muted),
+                )
+                .on_hover_text(t!("status.drawn_by", adapter = adapter));
                 if let Some(s) = &stats {
                     if wide {
-                        ui.add(egui::Label::new(RichText::new(shown_adapter_hiding(&s.adapter, self.opts.demo)).color(t.muted)).truncate());
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(shown_adapter_hiding(&s.adapter, self.opts.demo))
+                                    .color(t.muted),
+                            )
+                            .truncate(),
+                        );
                     }
                     if s.software {
-                        ui.label(RichText::new(if wide { t!("status.software.wide") } else { t!("status.software") }).color(t.warn)).on_hover_text(t!("status.software.tip"));
+                        ui.label(
+                            RichText::new(if wide {
+                                t!("status.software.wide")
+                            } else {
+                                t!("status.software")
+                            })
+                            .color(t.warn),
+                        )
+                        .on_hover_text(t!("status.software.tip"));
                     }
                     if s.veil {
-                        ui.label(RichText::new(if wide { t!("status.guard.wide") } else { t!("status.guard") }).color(t.warn))
-                            .on_hover_text(t!("status.guard.tip"));
+                        ui.label(
+                            RichText::new(if wide {
+                                t!("status.guard.wide")
+                            } else {
+                                t!("status.guard")
+                            })
+                            .color(t.warn),
+                        )
+                        .on_hover_text(t!("status.guard.tip"));
                     }
                 }
                 if !notes.is_empty() || skipped > 0 {
@@ -7820,13 +7931,27 @@ impl App {
                         }
                         tip.push_str(&t!("status.refused", count = skipped));
                     }
-                    ui.label(RichText::new(if wide { t!("status.partial.wide") } else { t!("status.partial") }).color(t.warn)).on_hover_text(tip);
+                    ui.label(
+                        RichText::new(if wide {
+                            t!("status.partial.wide")
+                        } else {
+                            t!("status.partial")
+                        })
+                        .color(t.warn),
+                    )
+                    .on_hover_text(tip);
                 }
                 if wide {
-                    ui.label(RichText::new(match self.camera.mode {
-                        Mode::Fly => t!("status.fly", speed = format!("{:.0}", self.speed_said_now())),
-                        Mode::Orbit => t!("status.orbit"),
-                    }).color(t.muted));
+                    ui.label(
+                        RichText::new(match self.camera.mode {
+                            Mode::Fly => t!(
+                                "status.fly",
+                                speed = format!("{:.0}", self.speed_said_now())
+                            ),
+                            Mode::Orbit => t!("status.orbit"),
+                        })
+                        .color(t.muted),
+                    );
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let (text, color) = match &toast {
@@ -7834,7 +7959,11 @@ impl App {
                         None => (left.clone(), t.muted),
                     };
                     ui.add(egui::Label::new(RichText::new(&text).color(color)).truncate())
-                        .on_hover_text(if toast.is_some() { format!("{text}\n{left}") } else { text.clone() });
+                        .on_hover_text(if toast.is_some() {
+                            format!("{text}\n{left}")
+                        } else {
+                            text.clone()
+                        });
                 });
             });
         });
@@ -7900,7 +8029,11 @@ impl App {
                     }
                     rows.push((
                         t!("inspect.size"),
-                        t!("inspect.size_value", size = hw::human_bytes(n.size), bytes = n.size),
+                        t!(
+                            "inspect.size_value",
+                            size = hw::human_bytes(n.size),
+                            bytes = n.size
+                        ),
                     ));
                 }
             }
@@ -8010,7 +8143,11 @@ impl App {
                 ui.label(RichText::new(t!("inspect.on_desktop")).color(t.warn));
             }
             if can_ax {
-                let label = if ax_ready { t!("inspect.open_axross") } else { t!("inspect.open_axross_not_ready") };
+                let label = if ax_ready {
+                    t!("inspect.open_axross")
+                } else {
+                    t!("inspect.open_axross_not_ready")
+                };
                 if ui.button(label).on_hover_text(ax_hint).clicked() {
                     open_how = Some(OpenHow::Axross);
                 }
@@ -8031,7 +8168,10 @@ impl App {
                     open_how = Some(OpenHow::DefaultProgram);
                 }
             }
-            if !path_text.is_empty() && !self.opts.headset && ui.button(t!("inspect.copy_path")).clicked() {
+            if !path_text.is_empty()
+                && !self.opts.headset
+                && ui.button(t!("inspect.copy_path")).clicked()
+            {
                 // (the path as it is where it can be: escaped only when it is no text)
                 // (anonymous: the path as shown, never the real one)
                 let text = raw_path
@@ -8095,7 +8235,7 @@ impl App {
                 if p.truncated {
                     ui.label(
                         RichText::new(t!("inspect.beginning", lines = preview::TEXT_LINES as u64))
-                        .color(t.muted),
+                            .color(t.muted),
                     );
                 }
                 egui::ScrollArea::both()
@@ -8137,7 +8277,14 @@ impl App {
                         egui::TextureOptions::LINEAR,
                     )
                 });
-                ui.label(RichText::new(t!("inspect.pixels", width = size[0] as u64, height = size[1] as u64)).color(t.muted));
+                ui.label(
+                    RichText::new(t!(
+                        "inspect.pixels",
+                        width = size[0] as u64,
+                        height = size[1] as u64
+                    ))
+                    .color(t.muted),
+                );
                 let avail = ui.available_width();
                 let s = tex.size_vec2();
                 let k = (avail / s.x).min(1.0);
@@ -8145,7 +8292,9 @@ impl App {
             }
             Content::Empty => {}
             Content::Error(e) => {
-                ui.label(RichText::new(t!("inspect.unreadable", reason = e.to_string())).color(t.bad));
+                ui.label(
+                    RichText::new(t!("inspect.unreadable", reason = e.to_string())).color(t.bad),
+                );
             }
         }
     }
@@ -8255,7 +8404,9 @@ impl App {
             };
             // (anonymous: a failure's words may name the host - said plainly)
             let label = match &state {
-                SysState::Failed(e) if crate::anon::on() => t!("system.state.failed", reason = shown_reason(e)),
+                SysState::Failed(e) if crate::anon::on() => {
+                    t!("system.state.failed", reason = shown_reason(e))
+                }
                 SysState::Unavailable(e) if crate::anon::on() => {
                     t!("system.state.unavailable", reason = shown_reason(e))
                 }
@@ -8490,139 +8641,152 @@ impl App {
                         RichText::new(if q.trim().is_empty() {
                             t!("teleport.saved", count = total_systems as u64)
                         } else {
-                            t!("teleport.saved_match", shown = rows.len() as u64, count = total_systems as u64)
+                            t!(
+                                "teleport.saved_match",
+                                shown = rows.len() as u64,
+                                count = total_systems as u64
+                            )
                         })
                         .color(t.muted)
                         .size(12.0),
                     );
                 }
-                egui::CollapsingHeader::new(
-                    RichText::new(t!("teleport.systems")).strong(),
-                )
-                .id_salt("tp-systems")
-                .default_open(true)
-                .show(ui, |ui| match &systems {
-                    Err(e) => {
-                        ui.label(RichText::new(e).color(t.muted));
-                    }
-                    Ok(rows) if rows.is_empty() => {
-                        ui.label(
-                            RichText::new(if q.trim().is_empty() {
-                                t!("teleport.none")
-                            } else {
-                                t!("teleport.none_match")
-                            })
-                            .color(t.muted),
-                        );
-                    }
-                    Ok(rows) => {
-                        let row_h = 24.0;
-                        let base = rows_go.len();
-                        rows_go.extend(rows.iter().map(|r| TpGo::System(r.name.clone())));
-                        // (only the rows in sight are laid out; the
-                        // keyboard's row scrolled to)
-                        let mut area = egui::ScrollArea::vertical()
-                            .id_salt("tp-system-rows")
-                            .max_height((ui.available_height() * 0.6).max(row_h * 10.0))
-                            .auto_shrink([false, true]);
-                        if moved
-                            && let Some(k) = cursor
-                                .and_then(|c| c.checked_sub(base))
-                                .filter(|k| *k < rows.len())
-                        {
-                            area = area.vertical_scroll_offset((k as f32 - 3.0).max(0.0) * row_h);
+                egui::CollapsingHeader::new(RichText::new(t!("teleport.systems")).strong())
+                    .id_salt("tp-systems")
+                    .default_open(true)
+                    .show(ui, |ui| match &systems {
+                        Err(e) => {
+                            ui.label(RichText::new(e).color(t.muted));
                         }
-                        area.show_rows(ui, row_h, rows.len(), |ui, range| {
-                            let first = range.start;
-                            for (n, r) in rows[range].iter().enumerate() {
-                                let here = cursor == Some(base + first + n);
-                                let row = ui.horizontal(|ui| {
-                                    ui.set_height(row_h - 4.0);
-                                    match &r.state {
-                                        SysState::Connecting => {
-                                            if ui.small_button(t!("teleport.cancel")).clicked() {
-                                                sys_cancel = Some(r.name.clone());
+                        Ok(rows) if rows.is_empty() => {
+                            ui.label(
+                                RichText::new(if q.trim().is_empty() {
+                                    t!("teleport.none")
+                                } else {
+                                    t!("teleport.none_match")
+                                })
+                                .color(t.muted),
+                            );
+                        }
+                        Ok(rows) => {
+                            let row_h = 24.0;
+                            let base = rows_go.len();
+                            rows_go.extend(rows.iter().map(|r| TpGo::System(r.name.clone())));
+                            // (only the rows in sight are laid out; the
+                            // keyboard's row scrolled to)
+                            let mut area = egui::ScrollArea::vertical()
+                                .id_salt("tp-system-rows")
+                                .max_height((ui.available_height() * 0.6).max(row_h * 10.0))
+                                .auto_shrink([false, true]);
+                            if moved
+                                && let Some(k) = cursor
+                                    .and_then(|c| c.checked_sub(base))
+                                    .filter(|k| *k < rows.len())
+                            {
+                                area =
+                                    area.vertical_scroll_offset((k as f32 - 3.0).max(0.0) * row_h);
+                            }
+                            area.show_rows(ui, row_h, rows.len(), |ui, range| {
+                                let first = range.start;
+                                for (n, r) in rows[range].iter().enumerate() {
+                                    let here = cursor == Some(base + first + n);
+                                    let row = ui.horizontal(|ui| {
+                                        ui.set_height(row_h - 4.0);
+                                        match &r.state {
+                                            SysState::Connecting => {
+                                                if ui.small_button(t!("teleport.cancel")).clicked()
+                                                {
+                                                    sys_cancel = Some(r.name.clone());
+                                                }
+                                            }
+                                            SysState::Failed(_) => {
+                                                if ui.small_button(t!("teleport.retry")).clicked() {
+                                                    sys_go = Some(r.name.clone());
+                                                }
+                                            }
+                                            SysState::NeedsSecret => {
+                                                if ui.small_button(t!("teleport.unlock")).clicked()
+                                                {
+                                                    sys_go = Some(r.name.clone());
+                                                }
+                                            }
+                                            SysState::Unavailable(_) => {
+                                                ui.add_enabled(
+                                                    false,
+                                                    egui::Button::new(t!("teleport.go")).small(),
+                                                );
+                                            }
+                                            _ => {
+                                                if ui.small_button(t!("teleport.go")).clicked() {
+                                                    sys_go = Some(r.name.clone());
+                                                }
                                             }
                                         }
-                                        SysState::Failed(_) => {
-                                            if ui.small_button(t!("teleport.retry")).clicked() {
-                                                sys_go = Some(r.name.clone());
-                                            }
+                                        if r.has_island
+                                            && !matches!(r.state, SysState::Connecting)
+                                            && ui
+                                                .small_button(t!("teleport.close"))
+                                                .on_hover_text(t!("teleport.close.tip"))
+                                                .clicked()
+                                        {
+                                            sys_close = Some(r.name.clone());
                                         }
-                                        SysState::NeedsSecret => {
-                                            if ui.small_button(t!("teleport.unlock")).clicked() {
-                                                sys_go = Some(r.name.clone());
-                                            }
-                                        }
-                                        SysState::Unavailable(_) => {
-                                            ui.add_enabled(false, egui::Button::new(t!("teleport.go")).small());
-                                        }
-                                        _ => {
-                                            if ui.small_button(t!("teleport.go")).clicked() {
-                                                sys_go = Some(r.name.clone());
-                                            }
-                                        }
-                                    }
-                                    if r.has_island
-                                        && !matches!(r.state, SysState::Connecting)
-                                        && ui
-                                            .small_button(t!("teleport.close"))
-                                            .on_hover_text(t!("teleport.close.tip"))
-                                            .clicked()
-                                    {
-                                        sys_close = Some(r.name.clone());
-                                    }
-                                    ui.label(RichText::new(r.sign).monospace().color(r.color))
-                                        .on_hover_text(&r.family);
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&r.shown).monospace().strong(),
-                                        )
-                                        .truncate(),
-                                    );
-                                    if wide {
+                                        ui.label(RichText::new(r.sign).monospace().color(r.color))
+                                            .on_hover_text(&r.family);
                                         ui.add(
                                             egui::Label::new(
-                                                RichText::new(&r.where_).color(t.muted).size(12.0),
+                                                RichText::new(&r.shown).monospace().strong(),
                                             )
                                             .truncate(),
-                                        )
-                                        .on_hover_text(&r.where_);
-                                    }
-                                    let color = match r.state {
-                                        SysState::Failed(_)
-                                        | SysState::Unavailable(_)
-                                        | SysState::NeedsSecret => t.warn,
-                                        SysState::Open
-                                        | SysState::Walking
-                                        | SysState::Connecting => t.accent,
-                                        SysState::NotOpen => t.muted,
-                                    };
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
+                                        );
+                                        if wide {
                                             ui.add(
                                                 egui::Label::new(
-                                                    RichText::new(&r.label).color(color),
+                                                    RichText::new(&r.where_)
+                                                        .color(t.muted)
+                                                        .size(12.0),
                                                 )
                                                 .truncate(),
                                             )
-                                            .on_hover_text(format!("{}\n{}", r.where_, r.label));
-                                        },
-                                    );
-                                });
-                                if here {
-                                    ui.painter().rect_stroke(
-                                        row.response.rect.expand(2.0),
-                                        3.0,
-                                        egui::Stroke::new(1.5, accent),
-                                        egui::StrokeKind::Outside,
-                                    );
+                                            .on_hover_text(&r.where_);
+                                        }
+                                        let color = match r.state {
+                                            SysState::Failed(_)
+                                            | SysState::Unavailable(_)
+                                            | SysState::NeedsSecret => t.warn,
+                                            SysState::Open
+                                            | SysState::Walking
+                                            | SysState::Connecting => t.accent,
+                                            SysState::NotOpen => t.muted,
+                                        };
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(&r.label).color(color),
+                                                    )
+                                                    .truncate(),
+                                                )
+                                                .on_hover_text(format!(
+                                                    "{}\n{}",
+                                                    r.where_, r.label
+                                                ));
+                                            },
+                                        );
+                                    });
+                                    if here {
+                                        ui.painter().rect_stroke(
+                                            row.response.rect.expand(2.0),
+                                            3.0,
+                                            egui::Stroke::new(1.5, accent),
+                                            egui::StrokeKind::Outside,
+                                        );
+                                    }
                                 }
-                            }
-                        });
-                    }
-                });
+                            });
+                        }
+                    });
                 egui::CollapsingHeader::new(RichText::new(t!("teleport.islands")).strong())
                     .id_salt("tp-islands")
                     .default_open(true)
@@ -8647,7 +8811,7 @@ impl App {
                             let here = cursor == Some(rows_go.len());
                             rows_go.push(TpGo::Place(i, 0));
                             let row = ui.horizontal(|ui| {
-                                if ui.button("go").clicked() {
+                                if ui.button(t!("teleport.go")).clicked() {
                                     go = Some((i, 0));
                                 }
                                 ui.add(
@@ -8691,50 +8855,52 @@ impl App {
                                 };
                             show(ui, &kids[..kids.len().min(8)], &mut go, &mut rows_go);
                             if kids.len() > 8 {
-                                egui::CollapsingHeader::new(t!("teleport.more", count = (kids.len() - 8) as u64))
-                                    .id_salt(("tp-more", isl.id))
-                                    .show(ui, |ui| show(ui, &kids[8..], &mut go, &mut rows_go));
+                                egui::CollapsingHeader::new(t!(
+                                    "teleport.more",
+                                    count = (kids.len() - 8) as u64
+                                ))
+                                .id_salt(("tp-more", isl.id))
+                                .show(ui, |ui| show(ui, &kids[8..], &mut go, &mut rows_go));
                             }
                         }
                     });
-                egui::CollapsingHeader::new(
-                    RichText::new(t!("teleport.spots")).strong(),
-                )
-                .id_salt("tp-spots")
-                .default_open(true)
-                .show(ui, |ui| {
-                    for k in 0..9 {
-                        let s = self.settings.bookmarks.get(k).cloned().flatten();
-                        let label = s
-                            .as_ref()
-                            .map_or("-".to_string(), |s| shown_text(&s.label, "spot", 200));
-                        if !q.trim().is_empty() && !m(&[&label]) {
-                            continue;
-                        }
-                        let here = s.is_some() && cursor == Some(rows_go.len());
-                        if s.is_some() {
-                            rows_go.push(TpGo::Spot(k + 1));
-                        }
-                        let row = ui.horizontal(|ui| {
-                            if ui
-                                .add_enabled(
-                                    s.is_some(),
-                                    egui::Button::new(format!("{}", k + 1)).small(),
-                                )
-                                .clicked()
-                            {
-                                spot = Some(k + 1);
+                egui::CollapsingHeader::new(RichText::new(t!("teleport.spots")).strong())
+                    .id_salt("tp-spots")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        for k in 0..9 {
+                            let s = self.settings.bookmarks.get(k).cloned().flatten();
+                            let label = s
+                                .as_ref()
+                                .map_or("-".to_string(), |s| shown_text(&s.label, "spot", 200));
+                            if !q.trim().is_empty() && !m(&[&label]) {
+                                continue;
                             }
-                            if ui.small_button(t!("teleport.save_here")).clicked() {
-                                save = Some(k + 1);
+                            let here = s.is_some() && cursor == Some(rows_go.len());
+                            if s.is_some() {
+                                rows_go.push(TpGo::Spot(k + 1));
                             }
-                            ui.add(
-                                egui::Label::new(RichText::new(label).color(t.muted)).truncate(),
-                            );
-                        });
-                        mark(ui, row.response.rect, here);
-                    }
-                });
+                            let row = ui.horizontal(|ui| {
+                                if ui
+                                    .add_enabled(
+                                        s.is_some(),
+                                        egui::Button::new(format!("{}", k + 1)).small(),
+                                    )
+                                    .clicked()
+                                {
+                                    spot = Some(k + 1);
+                                }
+                                if ui.small_button(t!("teleport.save_here")).clicked() {
+                                    save = Some(k + 1);
+                                }
+                                ui.add(
+                                    egui::Label::new(RichText::new(label).color(t.muted))
+                                        .truncate(),
+                                );
+                            });
+                            mark(ui, row.response.rect, here);
+                        }
+                    });
                 // the search hits: every one, only those in sight laid out
                 if let Some(s) = &self.search
                     && !s.hits.is_empty()
@@ -8897,152 +9063,229 @@ impl App {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     if ui
-                        .button(if self.opts.demo { t!("sources.demo_again") } else { t!("sources.demo") })
+                        .button(if self.opts.demo {
+                            t!("sources.demo_again")
+                        } else {
+                            t!("sources.demo")
+                        })
                         .on_hover_text(t!("sources.demo.tip"))
                         .clicked()
                     {
                         start_demo = true;
                     }
-                    if self.opts.demo && ui.button(t!("sources.tour")).on_hover_text(t!("sources.tour.tip")).clicked() {
+                    if self.opts.demo
+                        && ui
+                            .button(t!("sources.tour"))
+                            .on_hover_text(t!("sources.tour.tip"))
+                            .clicked()
+                    {
                         self.tour = Some(Tour::default());
                     }
                 });
                 ui.separator();
-            for (i, isl) in self.islands.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    let state = if isl.hw.is_some() {
-                        t!("sources.machine")
-                    } else if let Some(e) = &isl.status.error {
-                        match isl.from_cache {
-                            Some(t) => t!("sources.unreadable_cached", reason = shown_reason(e), time = preview::time_local(t)),
-                            None => t!("sources.unreadable", reason = shown_reason(e)),
-                        }
-                    } else if isl.from_cache.is_some() {
-                        t!("sources.cached", found = isl.status.entries as u64)
-                    } else if isl.status.done {
-                        let mut s = t!(
-                            "sources.done",
-                            entries = entries_n(isl.tree.len() as u64),
-                            seconds = format!("{:.1}", isl.status.seconds)
-                        );
-                        if let Some(n) = &isl.status.note {
-                            s.push_str(&format!(" ({n})"));
-                        }
-                        s
-                    } else {
-                        t!("sources.walking", found = isl.status.entries as u64)
-                    };
-                    ui.label(RichText::new(shown_title(isl)).monospace());
-                    ui.label(RichText::new(state).color(t.muted));
-                    let local = matches!(isl.source, IslandSource::Local { .. } | IslandSource::Synthetic { .. });
-                    if isl.hw.is_none() {
-                        if isl.walker.is_some() && !isl.status.done {
-                            if ui.small_button(t!("sources.stop")).on_hover_text(t!("sources.stop.tip")).clicked() {
-                                stop = Some(i);
+                for (i, isl) in self.islands.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        let state = if isl.hw.is_some() {
+                            t!("sources.machine")
+                        } else if let Some(e) = &isl.status.error {
+                            match isl.from_cache {
+                                Some(t) => t!(
+                                    "sources.unreadable_cached",
+                                    reason = shown_reason(e),
+                                    time = preview::time_local(t)
+                                ),
+                                None => t!("sources.unreadable", reason = shown_reason(e)),
                             }
-                        } else if ui.small_button(t!("sources.walk_again")).clicked() {
-                            rescan = Some(i);
+                        } else if isl.from_cache.is_some() {
+                            t!("sources.cached", found = isl.status.entries as u64)
+                        } else if isl.status.done {
+                            let mut s = t!(
+                                "sources.done",
+                                entries = entries_n(isl.tree.len() as u64),
+                                seconds = format!("{:.1}", isl.status.seconds)
+                            );
+                            if let Some(n) = &isl.status.note {
+                                s.push_str(&format!(" ({n})"));
+                            }
+                            s
+                        } else {
+                            t!("sources.walking", found = isl.status.entries as u64)
+                        };
+                        ui.label(RichText::new(shown_title(isl)).monospace());
+                        ui.label(RichText::new(state).color(t.muted));
+                        let local = matches!(
+                            isl.source,
+                            IslandSource::Local { .. } | IslandSource::Synthetic { .. }
+                        );
+                        if isl.hw.is_none() {
+                            if isl.walker.is_some() && !isl.status.done {
+                                if ui
+                                    .small_button(t!("sources.stop"))
+                                    .on_hover_text(t!("sources.stop.tip"))
+                                    .clicked()
+                                {
+                                    stop = Some(i);
+                                }
+                            } else if ui.small_button(t!("sources.walk_again")).clicked() {
+                                rescan = Some(i);
+                            }
                         }
-                    }
-                    if local && ui.small_button(t!("sources.remove")).on_hover_text(t!("sources.remove.tip")).clicked() {
-                        remove = Some(i);
+                        if local
+                            && ui
+                                .small_button(t!("sources.remove"))
+                                .on_hover_text(t!("sources.remove.tip"))
+                                .clicked()
+                        {
+                            remove = Some(i);
+                        }
+                    });
+                }
+                ui.horizontal(|ui| {
+                    ui.label(t!("sources.add"));
+                    let field = ui.add(
+                        egui::TextEdit::singleline(&mut self.add_source_text)
+                            .hint_text(t!("sources.add.hint"))
+                            .desired_width(220.0),
+                    );
+                    let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    if (ui.button(t!("sources.add.button")).clicked() || enter)
+                        && !self.add_source_text.trim().is_empty()
+                    {
+                        add = Some(self.add_source_text.trim().to_string());
                     }
                 });
-            }
-            ui.horizontal(|ui| {
-                ui.label(t!("sources.add"));
-                let field = ui.add(
-                    egui::TextEdit::singleline(&mut self.add_source_text)
-                        .hint_text(t!("sources.add.hint"))
-                        .desired_width(220.0),
-                );
-                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                if (ui.button(t!("sources.add.button")).clicked() || enter) && !self.add_source_text.trim().is_empty() {
-                    add = Some(self.add_source_text.trim().to_string());
-                }
-            });
-            ui.separator();
-            ui.label(RichText::new("axross").strong());
-            // the program (Open in axross, its connection manager)
-            ui.label(match &self.axross {
-                Axross::Ready(p) => t!(
-                    "sources.axross.ready",
-                    path = shown_path(p.as_os_str()),
-                    version = AXROSS_VERSION
-                ),
-                Axross::TooOld(p) => t!(
-                    "sources.axross.too_old",
-                    path = shown_path(p.as_os_str()),
-                    version = AXROSS_VERSION
-                ),
-                Axross::Missing => t!("sources.axross.missing", version = AXROSS_VERSION),
-                Axross::Looking => t!("sources.axross.looking"),
-            });
-            match &self.mcp {
-                McpState::Off => {
-                    ui.label(t!("sources.mcp.off"));
-                }
-                McpState::Looking => {
-                    ui.label(t!("sources.mcp.looking"));
-                }
-                McpState::NotFound => {
-                    ui.label(t!("sources.mcp.not_found"));
-                    ui.label(RichText::new(t!("sources.mcp.install", version = AXROSS_VERSION)).color(t.muted));
-                    ui.hyperlink_to("github.com/c0decave/axross", "https://github.com/c0decave/axross");
-                }
-                McpState::Failed(e) => {
-                    let said = if e.starts_with(&t!("error.server.prefix")) {
-                        shown_reason(e)
-                    } else {
-                        t!("sources.mcp.not_started", reason = shown_reason(e))
-                    };
-                    ui.label(RichText::new(said).color(t.warn));
-                    if ui.button(t!("sources.try_again")).clicked() {
-                        reconnect = true;
+                ui.separator();
+                ui.label(RichText::new("axross").strong());
+                // the program (Open in axross, its connection manager)
+                ui.label(match &self.axross {
+                    Axross::Ready(p) => t!(
+                        "sources.axross.ready",
+                        path = shown_path(p.as_os_str()),
+                        version = AXROSS_VERSION
+                    ),
+                    Axross::TooOld(p) => t!(
+                        "sources.axross.too_old",
+                        path = shown_path(p.as_os_str()),
+                        version = AXROSS_VERSION
+                    ),
+                    Axross::Missing => t!("sources.axross.missing", version = AXROSS_VERSION),
+                    Axross::Looking => t!("sources.axross.looking"),
+                });
+                match &self.mcp {
+                    McpState::Off => {
+                        ui.label(t!("sources.mcp.off"));
                     }
-                }
-                McpState::Connected { label, command, client, systems } => {
-                    let label = if crate::anon::on() { t!("settings.mcp.hidden_anonymous") } else { label.clone() };
-                    ui.label(t!("sources.mcp.server", label = label, name = client.server.clone(), version = client.version.clone(), tools = client.tools.len() as u64));
-                    // (the command names the machine's folders: anonymous, not shown)
-                    let command = if crate::anon::on() { t!("settings.mcp.hidden_anonymous") } else { command.clone() };
-                    ui.label(RichText::new(t!("sources.mcp.started_as", command = command)).monospace().size(11.0).color(t.muted));
-                    match systems {
-                        Err(e) => {
-                            ui.label(RichText::new(t!("sources.mcp.no_connections", reason = shown_reason(e))).color(t.warn));
-                        }
-                        Ok(sys) => {
-                            ui.label(RichText::new(t!(
-                                "sources.mcp.connections",
-                                profiles = sys.profiles.len() as u64,
-                                protocols = sys.protocols.len() as u64
-                            )).color(t.muted));
-                            // (only the rows in sight are laid out: thousands
-                            // of systems cost no more than a few)
-                            let row_h = 22.0;
-                            egui::ScrollArea::vertical()
-                                .id_salt("src-system-rows")
-                                .max_height(row_h * 12.0)
-                                .auto_shrink([false, true])
-                                .show_rows(ui, row_h, sys.profiles.len(), |ui, range| {
-                                    for p in &sys.profiles[range] {
-                                        ui.horizontal(|ui| {
-                                            ui.set_height(row_h - 4.0);
-                                            let fam = crate::systems::Family::of(&p.protocol);
-                                            let [r, g, b] = fam.color();
-                                            ui.label(RichText::new(fam.sign()).monospace().color(Color32::from_rgb(r, g, b)));
-                                            ui.label(RichText::new(shown_text(&p.name, "system", 120)).monospace());
-                                            if ui.small_button(t!("sources.teleport")).clicked() {
-                                                open_profile = Some((client.clone(), p.name.clone()));
-                                            }
-                                        });
-                                    }
-                                });
+                    McpState::Looking => {
+                        ui.label(t!("sources.mcp.looking"));
+                    }
+                    McpState::NotFound => {
+                        ui.label(t!("sources.mcp.not_found"));
+                        ui.label(
+                            RichText::new(t!("sources.mcp.install", version = AXROSS_VERSION))
+                                .color(t.muted),
+                        );
+                        ui.hyperlink_to(
+                            "github.com/c0decave/axross",
+                            "https://github.com/c0decave/axross",
+                        );
+                    }
+                    McpState::Failed(e) => {
+                        let said = if e.starts_with(&t!("error.server.prefix")) {
+                            shown_reason(e)
+                        } else {
+                            t!("sources.mcp.not_started", reason = shown_reason(e))
+                        };
+                        ui.label(RichText::new(said).color(t.warn));
+                        if ui.button(t!("sources.try_again")).clicked() {
+                            reconnect = true;
                         }
                     }
+                    McpState::Connected {
+                        label,
+                        command,
+                        client,
+                        systems,
+                    } => {
+                        let label = if crate::anon::on() {
+                            t!("settings.mcp.hidden_anonymous")
+                        } else {
+                            label.clone()
+                        };
+                        ui.label(t!(
+                            "sources.mcp.server",
+                            label = label,
+                            name = client.server.clone(),
+                            version = client.version.clone(),
+                            tools = client.tools.len() as u64
+                        ));
+                        // (the command names the machine's folders: anonymous, not shown)
+                        let command = if crate::anon::on() {
+                            t!("settings.mcp.hidden_anonymous")
+                        } else {
+                            command.clone()
+                        };
+                        ui.label(
+                            RichText::new(t!("sources.mcp.started_as", command = command))
+                                .monospace()
+                                .size(11.0)
+                                .color(t.muted),
+                        );
+                        match systems {
+                            Err(e) => {
+                                ui.label(
+                                    RichText::new(t!(
+                                        "sources.mcp.no_connections",
+                                        reason = shown_reason(e)
+                                    ))
+                                    .color(t.warn),
+                                );
+                            }
+                            Ok(sys) => {
+                                ui.label(
+                                    RichText::new(t!(
+                                        "sources.mcp.connections",
+                                        profiles = sys.profiles.len() as u64,
+                                        protocols = sys.protocols.len() as u64
+                                    ))
+                                    .color(t.muted),
+                                );
+                                // (only the rows in sight are laid out: thousands
+                                // of systems cost no more than a few)
+                                let row_h = 22.0;
+                                egui::ScrollArea::vertical()
+                                    .id_salt("src-system-rows")
+                                    .max_height(row_h * 12.0)
+                                    .auto_shrink([false, true])
+                                    .show_rows(ui, row_h, sys.profiles.len(), |ui, range| {
+                                        for p in &sys.profiles[range] {
+                                            ui.horizontal(|ui| {
+                                                ui.set_height(row_h - 4.0);
+                                                let fam = crate::systems::Family::of(&p.protocol);
+                                                let [r, g, b] = fam.color();
+                                                ui.label(
+                                                    RichText::new(fam.sign())
+                                                        .monospace()
+                                                        .color(Color32::from_rgb(r, g, b)),
+                                                );
+                                                ui.label(
+                                                    RichText::new(shown_text(
+                                                        &p.name, "system", 120,
+                                                    ))
+                                                    .monospace(),
+                                                );
+                                                if ui.small_button(t!("sources.teleport")).clicked()
+                                                {
+                                                    open_profile =
+                                                        Some((client.clone(), p.name.clone()));
+                                                }
+                                            });
+                                        }
+                                    });
+                            }
+                        }
+                    }
                 }
-            }
-        });
+            });
         // (its close button: on the window's one clock)
         if !open {
             self.ask_window(overlay::Win::Sources, false);
@@ -9110,7 +9353,11 @@ impl App {
                 let s = &mut self.settings;
                 ui.label(RichText::new(t!("settings.language")).strong());
                 ui.horizontal_wrapped(|ui| {
-                    ui.radio_value(&mut language, "auto".to_string(), t!("settings.language.system"));
+                    ui.radio_value(
+                        &mut language,
+                        "auto".to_string(),
+                        t!("settings.language.system"),
+                    );
                     for l in crate::i18n::Lang::ALL {
                         ui.radio_value(&mut language, l.code().to_string(), l.native_name());
                     }
@@ -9141,7 +9388,10 @@ impl App {
                 ui.checkbox(&mut s.show_bind_mounts, t!("settings.islands.bind"));
                 ui.checkbox(&mut s.hardware_island, t!("settings.islands.hardware"));
                 ui.checkbox(&mut s.system_islands, t!("settings.islands.system_trees"));
-                ui.checkbox(&mut s.size_by_allocated, t!("settings.islands.by_allocated"));
+                ui.checkbox(
+                    &mut s.size_by_allocated,
+                    t!("settings.islands.by_allocated"),
+                );
                 ui.horizontal_wrapped(|ui| {
                     ui.label(t!("settings.heights"));
                     for m in crate::layout::SizeMode::ALL {
@@ -9163,11 +9413,14 @@ impl App {
                     // (it names the machine's folders: anonymous, not
                     // shown nor edited)
                     if crate::anon::on() {
-                        ui.label(RichText::new(if s.mcp.command.is_empty() {
-                            t!("settings.mcp.found_by_itself")
-                        } else {
-                            t!("settings.mcp.hidden_anonymous")
-                        }).color(t.muted));
+                        ui.label(
+                            RichText::new(if s.mcp.command.is_empty() {
+                                t!("settings.mcp.found_by_itself")
+                            } else {
+                                t!("settings.mcp.hidden_anonymous")
+                            })
+                            .color(t.muted),
+                        );
                         return;
                     }
                     let mut cmd = s.mcp.command.join(" ");
@@ -9187,11 +9440,25 @@ impl App {
                 ui.label(RichText::new(t!("settings.cache")).strong());
                 ui.label(RichText::new(t!("settings.cache.what")).color(t.muted));
                 ui.checkbox(&mut s.cache_sensitive, t!("settings.cache.sensitive"));
-                ui.add(egui::Slider::new(&mut s.cache_max_mb, 16..=8192).logarithmic(true).text(t!("settings.cache.mib")));
-                ui.add(egui::Slider::new(&mut s.cache_max_days, 1..=365).text(t!("settings.cache.days")));
+                ui.add(
+                    egui::Slider::new(&mut s.cache_max_mb, 16..=8192)
+                        .logarithmic(true)
+                        .text(t!("settings.cache.mib")),
+                );
+                ui.add(
+                    egui::Slider::new(&mut s.cache_max_days, 1..=365)
+                        .text(t!("settings.cache.days")),
+                );
                 ui.horizontal_wrapped(|ui| {
                     if let Some((bytes, files)) = self.cache_usage {
-                        ui.label(RichText::new(t!("settings.cache.now", size = hw::human_bytes(bytes), files = files_n(files as u64))).color(t.muted));
+                        ui.label(
+                            RichText::new(t!(
+                                "settings.cache.now",
+                                size = hw::human_bytes(bytes),
+                                files = files_n(files as u64)
+                            ))
+                            .color(t.muted),
+                        );
                     }
                     if ui.button(t!("settings.cache.clear")).clicked() {
                         clear_cache = true;
@@ -9249,8 +9516,16 @@ impl App {
                 ui.separator();
                 ui.label(RichText::new(t!("settings.anonymous")).strong());
                 ui.horizontal(|ui| {
-                    ui.radio_value(&mut s.anonymous_style, "replace".to_string(), t!("settings.anonymous.replace"));
-                    ui.radio_value(&mut s.anonymous_style, "hide".to_string(), t!("settings.anonymous.hide"));
+                    ui.radio_value(
+                        &mut s.anonymous_style,
+                        "replace".to_string(),
+                        t!("settings.anonymous.replace"),
+                    );
+                    ui.radio_value(
+                        &mut s.anonymous_style,
+                        "hide".to_string(),
+                        t!("settings.anonymous.hide"),
+                    );
                 });
                 ui.checkbox(&mut s.anonymous_at_start, t!("settings.anonymous.at_start"));
                 let mut pinned = s.anonymous_seed.is_some();
@@ -9262,12 +9537,19 @@ impl App {
                     // (64 random bits, never the clock: a guessable seed
                     // would let one known name give the key away - none
                     // drawn, none pinned)
-                    s.anonymous_seed = if pinned { crate::anon::random_seed() } else { None };
+                    s.anonymous_seed = if pinned {
+                        crate::anon::random_seed()
+                    } else {
+                        None
+                    };
                 }
                 ui.label(RichText::new(t!("settings.anonymous.note")).color(t.muted));
                 ui.separator();
                 ui.label(RichText::new(t!("settings.flight")).strong());
-                ui.add(egui::Slider::new(&mut s.mouse_sensitivity, 0.1..=5.0).text(t!("settings.mouse")));
+                ui.add(
+                    egui::Slider::new(&mut s.mouse_sensitivity, 0.1..=5.0)
+                        .text(t!("settings.mouse")),
+                );
                 ui.checkbox(&mut s.invert_y, t!("settings.invert_y"));
                 // (the update check stays the window's: not in a headset)
                 if !self.opts.headset {
@@ -9431,13 +9713,8 @@ impl App {
                 self.ask_mode_open = false;
             }
             ui.add_enabled(false, egui::Button::new(t!("askmode.read_write")))
-                .on_disabled_hover_text(
-                    t!("askmode.read_write.tip"),
-                );
-            ui.label(
-                RichText::new(t!("askmode.note"))
-                    .color(self.theme.muted),
-            );
+                .on_disabled_hover_text(t!("askmode.read_write.tip"));
+            ui.label(RichText::new(t!("askmode.note")).color(self.theme.muted));
         });
     }
 

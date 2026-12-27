@@ -44,8 +44,8 @@ imágenes: [el README completo](docs/README-full_es.md#capturas-de-pantalla).</s
 > **Aviso de fotosensibilidad.** La ciudad se mueve (lluvia digital, vuelos,
 > el warp del teletransporte). Está protegida contra destellos, pero no se garantiza que
 > sea segura para todos; el *Movimiento intenso* queda fuera de esa garantía, *Ajustes › Reducir
-> el movimiento* detiene la lluvia y el warp. Si tú o quien mire tenéis epilepsia
-> o os encontráis mal, parad. Detalles: [docs/FLASH_SAFETY.md](docs/FLASH_SAFETY.md).
+> el movimiento* detiene la lluvia y el warp. Si tú o quien esté mirando tiene epilepsia
+> o se encuentra mal, detente. Detalles: [docs/FLASH_SAFETY.md](docs/FLASH_SAFETY.md).
 
 ## Inicio rápido
 

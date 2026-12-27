@@ -3,6 +3,21 @@
 axross-files-matrix turns the data on your mountpoints into a 3D city you
 fly through, Matrix style, with real file access.
 
+## Unreleased
+
+Languages: German, English, Polish, Spanish
+
+### Added
+- **Four languages**: the window, the menus, the dialogs, the notices, `--help` and the
+  command line's messages, and the VR panel are in German, English, Polish and Spanish.
+  The language is the system's if it is one of them, else German; `--lang de|en|pl|es`, the
+  environment variable `AXROSS_LANG` and *Settings › Language* (live, no restart) choose it.
+  File and folder names are shown as they are. The texts live in `i18n/*.tsv` (the shared
+  `i18n.rs` runtime of axross-shared, kept by `kit.lock`); `scripts/kit/check_catalogs.py`
+  holds the four catalogs complete in CI. Log files stay English.
+- README and the full README in German, Polish and Spanish; the `.desktop` entry and the
+  AppStream metainfo in the four languages.
+
 ## 0.2.2 - 2026-12-14
 
 Logs, crash.log and thread dumps (`kill -USR1`, a watchdog for a hung window); a

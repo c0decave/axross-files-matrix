@@ -647,3 +647,34 @@ headset.view	Gewählte Datei ansehen
 headset.choose	Wähle zuerst eine Datei (auf ein Gebäude zeigen, Abzug ziehen).
 label.own_scale	eigener Maßstab: {step}
 label.tallest	höchstes:
+open.why.script	es ist ein Skript (es beginnt mit #!): Es zu öffnen kann es ausführen
+open.why.desktop_content	es ist ein Desktop-Eintrag (nach seinem Inhalt): Es zu öffnen kann den Befehl darin ausführen
+open.why.program	es ist ein Programm (nach seinem Inhalt): Es zu öffnen kann es ausführen
+open.why.web_text	sein Inhalt ist eine Webseite oder eine Java-Web-Start-Datei (sie kann sich in einem Browser öffnen und ihre Skripte ausführen)
+open.why.postscript	sein Inhalt ist PostScript (ein Programm), nicht das, was eine .{ext}-Datei enthält
+open.content.web	eine Webseite (sie kann sich in einem Browser öffnen und ihre Skripte ausführen)
+open.content.zip	ein Zip-Archiv (es kann alles enthalten)
+open.content.ole	eine alte Office-Datei (sie kann Makros enthalten)
+open.why.content	sein Inhalt ist {content}, nicht das, was eine .{ext}-Datei enthält
+open.why.bundle	es ist ein Anwendungspaket: Es zu öffnen führt es aus
+open.why.apprun	es ist ein Anwendungsordner (AppRun): Ihn zu öffnen kann ihn ausführen
+open.why.winfolder	es ist ein Ordner, den Windows als Programm oder Verknüpfung behandeln kann
+open.why.lies_on	es liegt auf {place}
+open.why.symlink	es ist ein symbolischer Link: er kann etwas anderes öffnen
+open.why.special	es ist keine normale Datei (eine Pipe, ein Socket oder ein Gerät): Es zu öffnen kann hängen bleiben oder ein Gerät berühren
+open.why.executable	es ist ausführbar: Es zu öffnen kann es ausführen
+open.why.desktop	es ist ein Desktop-Eintrag: Es zu öffnen kann den Befehl darin ausführen
+open.why.shortcut	es ist eine Verknüpfung: Sie zu öffnen kann ausführen, worauf sie zeigt
+open.why.runs_type	Dateien vom Typ .{ext} können beim Öffnen Code ausführen oder das System verändern
+open.why.unknown_type	es hat einen Typ, den dieses Programm nicht kennt (.{ext}): Es zu öffnen kann es ausführen
+open.why.no_type	es hat keinen Typ, den das System sicher bestimmen kann: Es zu öffnen kann es ausführen
+open.why.lies_untrusted	es liegt auf {place}, was dieser Rechner nicht kontrolliert
+open.place.network	einem Netzwerk-Dateisystem
+open.place.removable	einem Wechselmedium
+open.label.default	das Standardprogramm
+open.label.manager	der Dateimanager
+open.err.profile	der Name des Profils lässt sich nicht an axross übergeben
+open.err.path	der Pfad lässt sich nicht an axross übergeben
+open.err.not_started	{label} ließ sich nicht starten: {reason}
+open.err.ended	{label} endete sofort ({status})
+toast.opened_with	Geöffnet mit {how}

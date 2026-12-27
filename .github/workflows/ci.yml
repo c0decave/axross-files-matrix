@@ -86,6 +86,12 @@ jobs:
       - name: Linux libraries (Mesa's software Vulkan, Xvfb and the X libraries)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers xvfb libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6 fonts-noto-cjk fonts-noto-core fonts-symbola
+      # (de, en, pl and es complete: the same keys, the same placeholders, every
+      # plural form; no key unused, none missing - i18n/README of axross-shared)
+      - name: Catalogs are complete in all four languages
+        run: python3 -I scripts/kit/check_catalogs.py --dir i18n --src src --allow i18n/allow.txt --strict
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       # (every test binary run, also past a failing one; each failure an

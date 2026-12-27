@@ -647,3 +647,34 @@ headset.view	View the chosen file
 headset.choose	Choose a file first (point at a building, pull the trigger).
 label.own_scale	its own scale: {step}
 label.tallest	tallest:
+open.why.script	it is a script (it starts with #!): opening it can run it
+open.why.desktop_content	it is a desktop entry (by its content): opening it can run the command in it
+open.why.program	it is a program (by its content): opening it can run it
+open.why.web_text	its content is a web page or a Java Web Start file (it may open in a browser and run its scripts)
+open.why.postscript	its content is PostScript (a program), not what a .{ext} file holds
+open.content.web	a web page (it may open in a browser and run its scripts)
+open.content.zip	a zip archive (it may hold anything)
+open.content.ole	an old Office file (it can hold macros)
+open.why.content	its content is {content}, not what a .{ext} file holds
+open.why.bundle	it is an application bundle: opening it runs it
+open.why.apprun	it is an application folder (AppRun): opening it can run it
+open.why.winfolder	it is a folder Windows may treat as a program or a shortcut
+open.why.lies_on	it lies on {place}
+open.why.symlink	it is a symbolic link: it may open something else
+open.why.special	it is no regular file (a pipe, a socket or a device): opening it can hang or touch a device
+open.why.executable	it is executable: opening it can run it
+open.why.desktop	it is a desktop entry: opening it can run the command in it
+open.why.shortcut	it is a shortcut: opening it can run what it points to
+open.why.runs_type	files of type .{ext} can run code or change the system when opened
+open.why.unknown_type	it is of a type this program does not know (.{ext}): opening it may run it
+open.why.no_type	it has no type the system can tell safely: opening it may run it
+open.why.lies_untrusted	it lies on {place}, which this machine does not control
+open.place.network	a network file system
+open.place.removable	a removable medium
+open.label.default	the default program
+open.label.manager	the file manager
+open.err.profile	the profile's name cannot be handed to axross
+open.err.path	the path cannot be handed to axross
+open.err.not_started	{label} could not be started: {reason}
+open.err.ended	{label} ended at once ({status})
+toast.opened_with	Opened with {how}

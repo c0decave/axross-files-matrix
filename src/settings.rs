@@ -372,7 +372,9 @@ pub fn language_setting(path: &Path) -> Option<String> {
         return None;
     }
     let bytes = std::fs::read(path).ok()?;
-    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf][..]).unwrap_or(&bytes);
+    let bytes = bytes
+        .strip_prefix(&[0xef, 0xbb, 0xbf][..])
+        .unwrap_or(&bytes);
     let v: serde_json::Value = serde_json::from_slice(bytes).ok()?;
     let lang = v.get("language")?.as_str()?.trim().to_string();
     (!lang.is_empty() && lang != "auto").then_some(lang)

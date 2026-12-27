@@ -5,6 +5,7 @@
 // the kit file's unsafe (Windows' kernel32) is its own)
 #[macro_use]
 #[allow(unsafe_code, clippy::all)]
+#[rustfmt::skip]
 pub mod i18n;
 pub mod anon;
 pub mod app;
@@ -18,6 +19,7 @@ pub mod demo_mcp;
 pub mod detach;
 /// The log file, crash.log, thread dumps on `kill -USR1`, the GUI-stall
 /// watchdog: axross-shared's diag/diag.rs, copied (kit.lock).
+#[rustfmt::skip]
 pub mod diag;
 pub mod dump;
 pub mod flash;

@@ -346,8 +346,13 @@ fn value(args: &[String], k: usize) -> Result<&str, Error> {
 
 fn number<T: std::str::FromStr>(args: &[String], k: usize) -> Result<T, Error> {
     let v = value(args, k)?;
-    v.parse()
-        .map_err(|_| Error(t!("cli.msg.wants_number", option = args[k].as_str(), value = v)))
+    v.parse().map_err(|_| {
+        Error(t!(
+            "cli.msg.wants_number",
+            option = args[k].as_str(),
+            value = v
+        ))
+    })
 }
 
 fn bench(args: &[String], rest: &[OsString]) -> Result<Bench, Error> {

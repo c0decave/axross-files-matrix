@@ -105,11 +105,11 @@ impl App {
             // (nothing asked of the disk here: a hung mount never holds
             // the window - the file is checked as it is read, on the
             // viewer's thread)
-            IslandSource::Local { root, .. } => viewer::LocalFile::at(isl.tree.local_path(root, node), Some(n.size))
-                .map(|f| Arc::new(f) as Arc<dyn Bytes>),
-            IslandSource::Mcp { .. } if isl.walker.is_none() => {
-                Err(t!("viewer.err.not_open"))
+            IslandSource::Local { root, .. } => {
+                viewer::LocalFile::at(isl.tree.local_path(root, node), Some(n.size))
+                    .map(|f| Arc::new(f) as Arc<dyn Bytes>)
             }
+            IslandSource::Mcp { .. } if isl.walker.is_none() => Err(t!("viewer.err.not_open")),
             IslandSource::Mcp {
                 client,
                 backend,
@@ -132,12 +132,8 @@ impl App {
                 )),
                 None => Err(t!("viewer.err.demo_server")),
             },
-            IslandSource::System { .. } => {
-                Err(t!("viewer.err.system_tree"))
-            }
-            IslandSource::Synthetic { .. } => {
-                Err(t!("viewer.err.synthetic"))
-            }
+            IslandSource::System { .. } => Err(t!("viewer.err.system_tree")),
+            IslandSource::Synthetic { .. } => Err(t!("viewer.err.synthetic")),
             IslandSource::Hardware => Err(t!("viewer.err.hardware")),
         };
         let source = match source {
@@ -617,7 +613,12 @@ impl App {
                 Some(Err(_)) => t!("viewer.kind.failed"),
                 None => t!("viewer.kind.reading"),
             };
-            ui.label(RichText::new(cut(&v.name, 80)).monospace().strong().color(strong));
+            ui.label(
+                RichText::new(cut(&v.name, 80))
+                    .monospace()
+                    .strong()
+                    .color(strong),
+            );
             ui.label(RichText::new(format!("· {kind}")).color(muted));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 close = ui.button(t!("viewer.close")).clicked();
@@ -853,9 +854,7 @@ fn body(
             });
             note(ui);
             let page = v.page;
-            let empty = vec![
-                t!("viewer.no_text"),
-            ];
+            let empty = vec![t!("viewer.no_text")];
             let lines = pages
                 .get(page)
                 .filter(|l| l.iter().any(|x| !x.trim().is_empty()))
@@ -909,9 +908,13 @@ fn body(
                     let (name, size, dir) = &entries[k];
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(if *dir { t!("tree.type.folder") } else { "     ".to_string() })
-                                .monospace()
-                                .color(muted),
+                            RichText::new(if *dir {
+                                t!("tree.type.folder")
+                            } else {
+                                "     ".to_string()
+                            })
+                            .monospace()
+                            .color(muted),
                         );
                         if !dir {
                             ui.label(RichText::new(crate::hw::human_bytes(*size)).color(muted));
@@ -952,9 +955,7 @@ fn body(
             let sql: String = t.sql.chars().take(300).collect();
             ui.label(RichText::new(sql).monospace().size(11.0).color(muted));
             if t.rows.is_empty() {
-                ui.label(
-                    RichText::new(t!("viewer.no_rows")).color(muted),
-                );
+                ui.label(RichText::new(t!("viewer.no_rows")).color(muted));
             }
             // the rows: each a line of cells of one width, only those in
             // view laid out
@@ -990,8 +991,11 @@ fn body(
                 });
             if t.more {
                 ui.label(
-                    RichText::new(t!("viewer.first_rows", count = viewer::sqlite::MAX_ROWS as u64))
-                        .color(muted),
+                    RichText::new(t!(
+                        "viewer.first_rows",
+                        count = viewer::sqlite::MAX_ROWS as u64
+                    ))
+                    .color(muted),
                 );
             }
         }

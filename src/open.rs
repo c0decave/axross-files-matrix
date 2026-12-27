@@ -121,10 +121,10 @@ pub fn valid_profile(name: &str) -> bool {
 /// after `--`: neither can be read as an option, whatever they hold).
 pub fn axross_remote(axross: &Path, profile: &str, path: &[u8]) -> Result<Launch, String> {
     if !valid_profile(profile) {
-        return Err("the profile's name cannot be handed to axross".into());
+        return Err(t!("open.err.profile"));
     }
     if path.is_empty() || path.contains(&0) {
-        return Err("the path cannot be handed to axross".into());
+        return Err(t!("open.err.path"));
     }
     let mut p = OsString::from("--profile=");
     p.push(profile);
@@ -149,7 +149,7 @@ pub fn system_via(opener: Option<&Path>, path: &Path) -> Option<Launch> {
         return Some(Launch {
             program: o.to_path_buf(),
             args: vec![path.as_os_str().to_os_string()],
-            label: "the default program".into(),
+            label: t!("open.label.default"),
         });
     }
     let arg = path.as_os_str().to_os_string();
@@ -158,7 +158,7 @@ pub fn system_via(opener: Option<&Path>, path: &Path) -> Option<Launch> {
         Some(Launch {
             program: PathBuf::from("/usr/bin/open"),
             args: vec![arg],
-            label: "the default program".into(),
+            label: t!("open.label.default"),
         })
     }
     #[cfg(windows)]
@@ -169,7 +169,7 @@ pub fn system_via(opener: Option<&Path>, path: &Path) -> Option<Launch> {
         Some(Launch {
             program: windir.join("explorer.exe"),
             args: explorer_args(None, &arg),
-            label: "the default program".into(),
+            label: t!("open.label.default"),
         })
     }
     #[cfg(not(any(target_os = "macos", windows)))]
@@ -177,7 +177,7 @@ pub fn system_via(opener: Option<&Path>, path: &Path) -> Option<Launch> {
         crate::mcp::on_path("xdg-open").map(|p| Launch {
             program: p,
             args: vec![arg],
-            label: "the default program".into(),
+            label: t!("open.label.default"),
         })
     }
 }
@@ -198,7 +198,7 @@ pub fn file_manager_via(opener: Option<&Path>, path: &Path) -> Option<Launch> {
         return Some(Launch {
             program: o.to_path_buf(),
             args: vec![path.parent().unwrap_or(path).as_os_str().to_os_string()],
-            label: "the file manager".into(),
+            label: t!("open.label.manager"),
         });
     }
     #[cfg(target_os = "macos")]
@@ -206,7 +206,7 @@ pub fn file_manager_via(opener: Option<&Path>, path: &Path) -> Option<Launch> {
         Some(Launch {
             program: PathBuf::from("/usr/bin/open"),
             args: vec!["-R".into(), path.as_os_str().to_os_string()],
-            label: "the file manager".into(),
+            label: t!("open.label.manager"),
         })
     }
     #[cfg(windows)]
@@ -217,7 +217,7 @@ pub fn file_manager_via(opener: Option<&Path>, path: &Path) -> Option<Launch> {
         Some(Launch {
             program: windir.join("explorer.exe"),
             args: explorer_args(Some("/select,"), path.as_os_str()),
-            label: "the file manager".into(),
+            label: t!("open.label.manager"),
         })
     }
     #[cfg(not(any(target_os = "macos", windows)))]
@@ -227,7 +227,7 @@ pub fn file_manager_via(opener: Option<&Path>, path: &Path) -> Option<Launch> {
         crate::mcp::on_path("xdg-open").map(|p| Launch {
             program: p,
             args: vec![folder.as_os_str().to_os_string()],
-            label: "the file manager".into(),
+            label: t!("open.label.manager"),
         })
     }
 }
@@ -696,19 +696,20 @@ pub fn family_of(ext: &str) -> Option<Family> {
 }
 
 /// What a file's first bytes say it is, when that is something that runs.
-pub fn sniff_runs(head: &[u8]) -> Option<&'static str> {
+pub fn sniff_runs(head: &[u8]) -> Option<String> {
+    crate::ensure_catalogs();
     let text = String::from_utf8_lossy(&head[..head.len().min(4096)]);
     if head.starts_with(b"#!") {
-        Some("it is a script (it starts with #!): opening it can run it")
+        Some(t!("open.why.script"))
     } else if text.contains("[Desktop Entry]") {
-        Some("it is a desktop entry (by its content): opening it can run the command in it")
+        Some(t!("open.why.desktop_content"))
     } else if head.starts_with(b"\x7fELF")
         || head.starts_with(b"MZ")
         || head.starts_with(&[0xcf, 0xfa, 0xed, 0xfe])
         || head.starts_with(&[0xce, 0xfa, 0xed, 0xfe])
         || head.starts_with(&[0xca, 0xfe, 0xba, 0xbe])
     {
-        Some("it is a program (by its content): opening it can run it")
+        Some(t!("open.why.program"))
     } else {
         None
     }
@@ -771,39 +772,32 @@ pub fn sniff_mismatch(family: Family, ext: &str, head: &[u8]) -> Option<String> 
                     || w.eq_ignore_ascii_case(b"<svg ")
             }));
     if family == Family::Text && web && SNIFFED_TEXT.contains(&ext) {
-        return Some(
-            "its content is a web page or a Java Web Start file (it may open in a browser and \
-             run its scripts)"
-                .into(),
-        );
+        return Some(t!("open.why.web_text"));
     }
     // (PostScript in a PDF's name: a program for the viewer)
     if family == Family::Pdf && head.starts_with(b"%!") {
-        return Some(format!(
-            "its content is PostScript (a program), not what a .{ext} file holds"
-        ));
+        return Some(t!("open.why.postscript", ext = ext));
     }
     let zip = head.starts_with(b"PK\x03\x04") || head.starts_with(b"PK\x05\x06");
     let ole2 = head.starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
     let content = if html && family != Family::Text {
-        "a web page (it may open in a browser and run its scripts)"
+        t!("open.content.web")
     } else if zip && !matches!(family, Family::OfficeZip | Family::Archive) {
-        "a zip archive (it may hold anything)"
+        t!("open.content.zip")
     } else if ole2 && family != Family::OfficeOld {
-        "an old Office file (it can hold macros)"
+        t!("open.content.ole")
     } else {
         return None;
     };
-    Some(format!(
-        "its content is {content}, not what a .{ext} file holds"
-    ))
+    Some(t!("open.why.content", content = content, ext = ext))
 }
 
 /// Why a folder is a program when opened with the default program: a
 /// macOS bundle (by its type, or `Contents/Info.plist` in it), a Linux
 /// AppDir (`AppRun` in it), a Windows folder made into a shortcut or a
 /// control (`desktop.ini`, a `{CLSID}` name).
-pub fn folder_runs(path: &Path) -> Option<&'static str> {
+pub fn folder_runs(path: &Path) -> Option<String> {
+    crate::ensure_catalogs();
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_ascii_lowercase())
@@ -816,13 +810,13 @@ pub fn folder_runs(path: &Path) -> Option<&'static str> {
         || contents.join("Info.plist").exists()
         || contents.join("MacOS").is_dir()
     {
-        return Some("it is an application bundle: opening it runs it");
+        return Some(t!("open.why.bundle"));
     }
     if path.join("AppRun").exists() {
-        return Some("it is an application folder (AppRun): opening it can run it");
+        return Some(t!("open.why.apprun"));
     }
     if path.join("desktop.ini").exists() || (name.contains(".{") && name.ends_with('}')) {
-        return Some("it is a folder Windows may treat as a program or a shortcut");
+        return Some(t!("open.why.winfolder"));
     }
     None
 }
@@ -898,34 +892,30 @@ impl Risk {
 /// to be asked about again. Reads the file's mode and first bytes (off the
 /// window's thread).
 pub fn risk_of(path: &Path, untrusted: Option<&str>, trusted: &[String]) -> Option<Risk> {
+    crate::ensure_catalogs();
     let meta = std::fs::symlink_metadata(path).ok();
     if meta.as_ref().is_some_and(|m| m.is_dir()) {
         if let Some(why) = folder_runs(path) {
             return Some(Risk::always(why));
         }
         // (a folder opens in the file manager)
-        return untrusted.map(|u| Risk::always(format!("it lies on {u}")));
+        return untrusted.map(|u| Risk::always(t!("open.why.lies_on", place = u)));
     }
     if let Some(m) = &meta {
         if m.file_type().is_symlink() {
-            return Some(Risk::always(
-                "it is a symbolic link: it may open something else",
-            ));
+            return Some(Risk::always(t!("open.why.symlink")));
         }
         if !m.is_file() {
             // a FIFO, a socket, a device: opening one can hang or read a
             // device
-            return Some(Risk::always(
-                "it is no regular file (a pipe, a socket or a device): opening it can hang or \
-                 touch a device",
-            ));
+            return Some(Risk::always(t!("open.why.special")));
         }
     }
     #[cfg(unix)]
     if let Some(m) = &meta {
         use std::os::unix::fs::PermissionsExt;
         if m.permissions().mode() & 0o7111 != 0 {
-            return Some(Risk::always("it is executable: opening it can run it"));
+            return Some(Risk::always(t!("open.why.executable")));
         }
     }
     let name = path
@@ -945,11 +935,11 @@ pub fn risk_of(path: &Path, untrusted: Option<&str>, trusted: &[String]) -> Opti
     if family.is_none() {
         if RUNS.contains(&ext.as_str()) {
             return Some(Risk::always(match ext.as_str() {
-                "desktop" => "it is a desktop entry: opening it can run the command in it".into(),
+                "desktop" => t!("open.why.desktop"),
                 "lnk" | "url" | "webloc" | "inetloc" | "appref-ms" | "application" | "scf" => {
-                    "it is a shortcut: opening it can run what it points to".into()
+                    t!("open.why.shortcut")
                 }
-                e => format!("files of type .{e} can run code or change the system when opened"),
+                e => t!("open.why.runs_type", ext = e),
             }));
         }
         let valid = !ext.is_empty()
@@ -960,14 +950,11 @@ pub fn risk_of(path: &Path, untrusted: Option<&str>, trusted: &[String]) -> Opti
         if !(valid && trusted.contains(&ext)) {
             return Some(if valid {
                 Risk {
-                    why: format!(
-                        "it is of a type this program does not know (.{ext}): opening it may \
-                         run it"
-                    ),
+                    why: t!("open.why.unknown_type", ext = ext.clone()),
                     unknown: Some(ext),
                 }
             } else {
-                Risk::always("it has no type the system can tell safely: opening it may run it")
+                Risk::always(t!("open.why.no_type"))
             });
         }
     }
@@ -982,11 +969,7 @@ pub fn risk_of(path: &Path, untrusted: Option<&str>, trusted: &[String]) -> Opti
             return Some(Risk::always(why));
         }
     }
-    untrusted.map(|u| {
-        Risk::always(format!(
-            "it lies on {u}, which this machine does not control"
-        ))
-    })
+    untrusted.map(|u| Risk::always(t!("open.why.lies_untrusted", place = u)))
 }
 
 /// explorer.exe's arguments for a path (after `switch`, as `/select,`):
@@ -1034,7 +1017,11 @@ pub fn spawn(l: &Launch, done: impl FnOnce(Result<(), String>) + Send + 'static)
     }
     let label = l.label.clone();
     match cmd.spawn() {
-        Err(e) => done(Err(format!("{label} could not be started: {e}"))),
+        Err(e) => done(Err(t!(
+            "open.err.not_started",
+            label = label.clone(),
+            reason = e.to_string()
+        ))),
         Ok(mut child) => {
             let _ = std::thread::Builder::new()
                 .name("afm-open".into())
@@ -1043,7 +1030,11 @@ pub fn spawn(l: &Launch, done: impl FnOnce(Result<(), String>) + Send + 'static)
                     while start.elapsed() < Duration::from_millis(2500) {
                         match child.try_wait() {
                             Ok(Some(status)) if !status.success() => {
-                                done(Err(format!("{label} ended at once ({status})")));
+                                done(Err(t!(
+                                    "open.err.ended",
+                                    label = label.clone(),
+                                    status = status.to_string()
+                                )));
                                 return;
                             }
                             Ok(Some(_)) => break,

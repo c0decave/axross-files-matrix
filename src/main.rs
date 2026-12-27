@@ -37,7 +37,8 @@ fn start_language() {
             std::process::exit(2);
         }
     };
-    let path = axross_files_matrix::settings::config_dir().join(axross_files_matrix::settings::FILE);
+    let path =
+        axross_files_matrix::settings::config_dir().join(axross_files_matrix::settings::FILE);
     let over = cli_lang
         .map(|l| l.code().to_string())
         .or_else(|| axross_files_matrix::settings::language_setting(&path));
@@ -252,7 +253,10 @@ fn main() -> eframe::Result {
         {
             eprintln!(
                 "axross-files-matrix: {}",
-                t!("cli.msg.rolled_back", version = Version::current().to_string())
+                t!(
+                    "cli.msg.rolled_back",
+                    version = Version::current().to_string()
+                )
             );
             let mut command = std::process::Command::new(&old);
             command.args(std::env::args_os().skip(1));
@@ -323,7 +327,10 @@ fn main() -> eframe::Result {
     if result.is_err() && offloaded {
         // (the dedicated GPU asked for, and no window came of it: once
         // more without asking - never no window at all)
-        eprintln!("axross-files-matrix: {}", t!("cli.msg.window_retry_integrated"));
+        eprintln!(
+            "axross-files-matrix: {}",
+            t!("cli.msg.window_retry_integrated")
+        );
         let mut command = std::process::Command::new(
             std::env::current_exe().unwrap_or_else(|_| "axross-files-matrix".into()),
         );
@@ -346,7 +353,10 @@ fn main() -> eframe::Result {
         // is - not as wgpu's error's debug form)
         eprintln!(
             "axross-files-matrix: {}",
-            t!("cli.msg.window_not_made", reason = axross_files_matrix::gpu::window_error(e))
+            t!(
+                "cli.msg.window_not_made",
+                reason = axross_files_matrix::gpu::window_error(e)
+            )
         );
         std::process::exit(1);
     }

@@ -11,7 +11,7 @@ de las secciones enlazadas (en inglés) contienen cada detalle.
 > La imagen está protegida contra destellos (WCAG 2.3.1 y 2.3.2: como máximo tres destellos por segundo,
 > sin destellos en rojo saturado), pero no se garantiza que sea segura para todos, y el *Movimiento
 > intenso* (desactivado hasta que confirmes su aviso) queda fuera de esa garantía. *Ajustes › Reducir el
-> movimiento* detiene la lluvia y el warp. Si tú o quien mire tenéis epilepsia o os encontráis mal, parad.
+> movimiento* detiene la lluvia y el warp. Si tú o quien esté mirando tiene epilepsia o se encuentra mal, detente.
 > Detalles: [FLASH_SAFETY.md](FLASH_SAFETY.md).
 
 ## Idioma

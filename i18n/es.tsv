@@ -479,7 +479,7 @@ quit.keep	Seguir esperando
 quit.now	Salir ahora
 toast.vivid_on	Movimiento intenso: brillo completo en vuelo (fuera de la garantía de destellos; el guardián sigue activo)
 vivid.title	Movimiento intenso: aviso de fotosensibilidad
-vivid.body	El movimiento intenso conserva todo el brillo de la ciudad (ventanas iluminadas, bordes resplandecientes, los nombres) mientras vuelas y giras, con giro y zoom más rápidos. Puede destellar con movimientos rápidos y tasas de refresco altas. El guardián de destellos sigue activo y atenúa los destellos reales, pero este modo queda fuera de la garantía probada (docs/FLASH_SAFETY.md). Si tú o quien mire tenéis epilepsia o sois sensibles a la luz intermitente, mantén el aspecto tranquilo.
+vivid.body	El movimiento intenso conserva todo el brillo de la ciudad (ventanas iluminadas, bordes resplandecientes, los nombres) mientras vuelas y giras, con giro y zoom más rápidos. Puede destellar con movimientos rápidos y tasas de refresco altas. El guardián de destellos sigue activo y atenúa los destellos reales, pero este modo queda fuera de la garantía probada (docs/FLASH_SAFETY.md). Si tú o quien esté mirando tiene epilepsia o es sensible a la luz intermitente, mantén el aspecto tranquilo.
 vivid.calm	Mantener el aspecto tranquilo
 vivid.understand	Lo entiendo: activar el movimiento intenso
 empty.title	Aún no hay carpetas que mostrar
@@ -647,3 +647,34 @@ headset.view	Ver el archivo elegido
 headset.choose	Elige primero un archivo (apunta a un edificio, aprieta el gatillo).
 label.own_scale	escala propia: {step}
 label.tallest	el más alto:
+open.why.script	es un script (empieza por #!): abrirlo puede ejecutarlo
+open.why.desktop_content	es una entrada de escritorio (por su contenido): abrirla puede ejecutar el comando que contiene
+open.why.program	es un programa (por su contenido): abrirlo puede ejecutarlo
+open.why.web_text	su contenido es una página web o un archivo Java Web Start (puede abrirse en un navegador y ejecutar sus scripts)
+open.why.postscript	su contenido es PostScript (un programa), no lo que contiene un archivo .{ext}
+open.content.web	una página web (puede abrirse en un navegador y ejecutar sus scripts)
+open.content.zip	un archivo zip (puede contener cualquier cosa)
+open.content.ole	un archivo antiguo de Office (puede contener macros)
+open.why.content	su contenido es {content}, no lo que contiene un archivo .{ext}
+open.why.bundle	es un paquete de aplicación: abrirlo lo ejecuta
+open.why.apprun	es una carpeta de aplicación (AppRun): abrirla puede ejecutarla
+open.why.winfolder	es una carpeta que Windows puede tratar como un programa o un acceso directo
+open.why.lies_on	está en {place}
+open.why.symlink	es un enlace simbólico: puede abrir otra cosa
+open.why.special	no es un archivo normal (una tubería, un socket o un dispositivo): abrirlo puede bloquearse o tocar un dispositivo
+open.why.executable	es ejecutable: abrirlo puede ejecutarlo
+open.why.desktop	es una entrada de escritorio: abrirla puede ejecutar el comando que contiene
+open.why.shortcut	es un acceso directo: abrirlo puede ejecutar a lo que apunta
+open.why.runs_type	los archivos de tipo .{ext} pueden ejecutar código o cambiar el sistema al abrirse
+open.why.unknown_type	es de un tipo que este programa no conoce (.{ext}): abrirlo puede ejecutarlo
+open.why.no_type	no tiene un tipo que el sistema pueda determinar con seguridad: abrirlo puede ejecutarlo
+open.why.lies_untrusted	está en {place}, que este equipo no controla
+open.place.network	un sistema de archivos de red
+open.place.removable	un medio extraíble
+open.label.default	el programa predeterminado
+open.label.manager	el gestor de archivos
+open.err.profile	el nombre del perfil no se puede pasar a axross
+open.err.path	la ruta no se puede pasar a axross
+open.err.not_started	no se pudo iniciar {label}: {reason}
+open.err.ended	{label} terminó de inmediato ({status})
+toast.opened_with	Abierto con {how}

@@ -437,7 +437,11 @@ impl Perm {
         }
         let mut w = Vec::new();
         if self.can(Perm::READ) {
-            w.push(if kind == Kind::Dir { t!("perm.list") } else { t!("perm.read") });
+            w.push(if kind == Kind::Dir {
+                t!("perm.list")
+            } else {
+                t!("perm.read")
+            });
         }
         if self.can(Perm::WRITE) {
             w.push(if kind == Kind::Dir {
@@ -447,7 +451,11 @@ impl Perm {
             });
         }
         if self.can(Perm::EXEC) && self.has_mode() {
-            w.push(if kind == Kind::Dir { t!("perm.enter") } else { t!("perm.run") });
+            w.push(if kind == Kind::Dir {
+                t!("perm.enter")
+            } else {
+                t!("perm.run")
+            });
         }
         if w.is_empty() {
             t!("perm.nothing")

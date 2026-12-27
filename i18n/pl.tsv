@@ -659,3 +659,34 @@ headset.view	Pokaż wybrany plik
 headset.choose	Najpierw wybierz plik (wskaż budynek, pociągnij spust).
 label.own_scale	własna skala: {step}
 label.tallest	najwyższy:
+open.why.script	to skrypt (zaczyna się od #!): otwarcie go może go uruchomić
+open.why.desktop_content	to wpis pulpitu (według zawartości): otwarcie go może uruchomić zawarte w nim polecenie
+open.why.program	to program (według zawartości): otwarcie go może go uruchomić
+open.why.web_text	jego zawartość to strona WWW lub plik Java Web Start (może się otworzyć w przeglądarce i uruchomić swoje skrypty)
+open.why.postscript	jego zawartość to PostScript (program), a nie to, co zawiera plik .{ext}
+open.content.web	strona WWW (może się otworzyć w przeglądarce i uruchomić swoje skrypty)
+open.content.zip	archiwum zip (może zawierać cokolwiek)
+open.content.ole	stary plik Office (może zawierać makra)
+open.why.content	jego zawartość to {content}, a nie to, co zawiera plik .{ext}
+open.why.bundle	to pakiet aplikacji: otwarcie go ją uruchamia
+open.why.apprun	to folder aplikacji (AppRun): otwarcie go może go uruchomić
+open.why.winfolder	to folder, który Windows może traktować jak program lub skrót
+open.why.lies_on	leży na: {place}
+open.why.symlink	to dowiązanie symboliczne: może otworzyć coś innego
+open.why.special	to nie jest zwykły plik (potok, gniazdo lub urządzenie): otwarcie go może się zawiesić lub dotknąć urządzenia
+open.why.executable	jest wykonywalny: otwarcie go może go uruchomić
+open.why.desktop	to wpis pulpitu: otwarcie go może uruchomić zawarte w nim polecenie
+open.why.shortcut	to skrót: otwarcie go może uruchomić to, na co wskazuje
+open.why.runs_type	pliki typu .{ext} mogą po otwarciu uruchamiać kod lub zmieniać system
+open.why.unknown_type	jest typu nieznanego temu programowi (.{ext}): otwarcie go może go uruchomić
+open.why.no_type	nie ma typu, który system potrafi bezpiecznie określić: otwarcie go może go uruchomić
+open.why.lies_untrusted	leży na: {place}, czego ten komputer nie kontroluje
+open.place.network	system plików w sieci
+open.place.removable	nośnik wymienny
+open.label.default	program domyślny
+open.label.manager	menedżer plików
+open.err.profile	nazwy profilu nie można przekazać do axross
+open.err.path	ścieżki nie można przekazać do axross
+open.err.not_started	nie udało się uruchomić: {label}: {reason}
+open.err.ended	{label} natychmiast zakończył działanie ({status})
+toast.opened_with	Otwarto przez: {how}

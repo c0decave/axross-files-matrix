@@ -289,7 +289,10 @@ impl Desk {
                     }
                 }
                 if row.ends_with(' ') {
-                    if ui.selectable_label(self.shift, t!("desk.key.shift")).clicked() {
+                    if ui
+                        .selectable_label(self.shift, t!("desk.key.shift"))
+                        .clicked()
+                    {
                         self.shift = !self.shift;
                     }
                     back = ui.button(t!("desk.key.delete")).clicked();
@@ -370,10 +373,7 @@ impl Desk {
                     .strong(),
             );
         });
-        ui.label(
-            egui::RichText::new(t!("desk.find.help"))
-            .color(egui::Color32::GRAY),
-        );
+        ui.label(egui::RichText::new(t!("desk.find.help")).color(egui::Color32::GRAY));
         ui.horizontal(|ui| {
             if ui.button(t!("desk.prev_hit")).clicked() {
                 app.previous_hit(true);
@@ -387,7 +387,11 @@ impl Desk {
             return;
         };
         ui.label(t!(
-            if s.done { "desk.found" } else { "desk.found_looking" },
+            if s.done {
+                "desk.found"
+            } else {
+                "desk.found_looking"
+            },
             count = s.hits.len() as u64
         ));
         let hits: Vec<_> = s.hits.iter().take(40).copied().collect();
@@ -451,10 +455,7 @@ impl Desk {
         {
             self.map_go = Some(from(at));
         }
-        ui.label(
-            egui::RichText::new(t!("desk.map.tip"))
-                .color(egui::Color32::GRAY),
-        );
+        ui.label(egui::RichText::new(t!("desk.map.tip")).color(egui::Color32::GRAY));
     }
 
     fn comfort(&mut self, ui: &mut egui::Ui, app: &mut App, c: &mut Comfort, low: &mut bool) {
@@ -469,22 +470,24 @@ impl Desk {
             egui::Checkbox::new(&mut c.smooth_flight, t!("desk.comfort.smooth_flight")),
         );
         if calm {
-            ui.label(
-                egui::RichText::new(t!("desk.comfort.calm"))
-                    .color(egui::Color32::GRAY),
-            );
+            ui.label(egui::RichText::new(t!("desk.comfort.calm")).color(egui::Color32::GRAY));
         }
-        ui.checkbox(
-            &mut c.vignette,
-            t!("desk.comfort.vignette"),
-        );
+        ui.checkbox(&mut c.vignette, t!("desk.comfort.vignette"));
         ui.checkbox(&mut c.blink, t!("desk.comfort.blink"));
         ui.horizontal(|ui| {
             ui.label(t!("desk.comfort.height"));
-            if ui.selectable_label(!c.seated, t!("desk.comfort.standing")).clicked() && c.seated {
+            if ui
+                .selectable_label(!c.seated, t!("desk.comfort.standing"))
+                .clicked()
+                && c.seated
+            {
                 self.seated = Some(false);
             }
-            if ui.selectable_label(c.seated, t!("desk.comfort.seated")).clicked() && !c.seated {
+            if ui
+                .selectable_label(c.seated, t!("desk.comfort.seated"))
+                .clicked()
+                && !c.seated
+            {
                 self.seated = Some(true);
             }
         });
@@ -514,10 +517,7 @@ impl Desk {
                 }
             }
         });
-        ui.checkbox(
-            low,
-            t!("desk.comfort.low_detail"),
-        );
+        ui.checkbox(low, t!("desk.comfort.low_detail"));
         let mut anon = crate::anon::on();
         if ui
             .checkbox(&mut anon, t!("desk.comfort.anonymous"))
@@ -528,20 +528,11 @@ impl Desk {
         if super::run::VIVID_IN_VR {
             ui.label(t!("desk.comfort.vivid_window"));
         } else {
-            ui.label(
-                egui::RichText::new(t!("desk.comfort.vivid_off"))
-                .color(egui::Color32::GRAY),
-            );
+            ui.label(egui::RichText::new(t!("desk.comfort.vivid_off")).color(egui::Color32::GRAY));
         }
         ui.separator();
         let mut ax = app.headset_axross();
-        if ui
-            .checkbox(
-                &mut ax,
-                t!("desk.comfort.axross"),
-            )
-            .changed()
-        {
+        if ui.checkbox(&mut ax, t!("desk.comfort.axross")).changed() {
             if ax {
                 // (asked once more before it goes on - review 12, I-6)
                 self.axross_confirm = true;
@@ -550,10 +541,7 @@ impl Desk {
                 app.set_headset_axross(false);
             }
         }
-        ui.label(
-            egui::RichText::new(t!("desk.comfort.axross_note"))
-            .color(egui::Color32::GRAY),
-        );
+        ui.label(egui::RichText::new(t!("desk.comfort.axross_note")).color(egui::Color32::GRAY));
         if self.axross_confirm && !app.headset_axross() {
             ui.label(t!("desk.comfort.axross_ask"));
             ui.horizontal(|ui| {

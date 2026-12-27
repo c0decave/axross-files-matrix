@@ -451,7 +451,10 @@ impl Updater {
                 // (the old program now is this one: kept until the new runs)
                 self.cleaned = true;
                 if quiet {
-                    self.notice = Some(t!("update.notice.installed", version = installed.version.to_string()));
+                    self.notice = Some(t!(
+                        "update.notice.installed",
+                        version = installed.version.to_string()
+                    ));
                 }
                 Stage::Ready(installed)
             }
@@ -559,7 +562,10 @@ impl Updater {
             .open(&mut open)
             .show(ctx, |ui| {
                 ui.set_max_width(420.0);
-                ui.label(t!("update.this_is", version = Version::current().to_string()));
+                ui.label(t!(
+                    "update.this_is",
+                    version = Version::current().to_string()
+                ));
                 if let Some(why) = self.install.why_not() {
                     ui.label(t!("update.not_here", why = shown(&why)));
                     ui.hyperlink_to(t!("update.releases"), update::RELEASES_PAGE);
@@ -600,9 +606,7 @@ impl Updater {
                         ui.label(t!("update.latest", version = v.to_string()));
                     }
                     Stage::Failed(e) => {
-                        ui.label(
-                            RichText::new(t!("update.failed", reason = shown(e))).strong(),
-                        );
+                        ui.label(RichText::new(t!("update.failed", reason = shown(e))).strong());
                         ui.label(t!("update.as_it_was"));
                     }
                     _ => {}
@@ -653,7 +657,10 @@ impl Updater {
                 }
             }
             Stage::Ready(installed) => {
-                ui.label(t!("update.in_place", version = installed.version.to_string()));
+                ui.label(t!(
+                    "update.in_place",
+                    version = installed.version.to_string()
+                ));
                 ui.label(t!(
                     "update.old_kept",
                     previous = installed
@@ -669,7 +676,10 @@ impl Updater {
                 }
             }
             Stage::Restarting(installed) => {
-                ui.label(t!("update.starting", version = installed.version.to_string()));
+                ui.label(t!(
+                    "update.starting",
+                    version = installed.version.to_string()
+                ));
             }
             Stage::Saved(path, version) => {
                 ui.label(t!(
