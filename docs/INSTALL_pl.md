@@ -19,11 +19,11 @@ ma pliki i ich `SHA256SUMS` (podpisane przez opiekuna):
 
 ## Uwagi
 
-- **GPU**: wszystko, do czego dotrze Vulkan, Metal, DirectX 12 lub OpenGL (renderer programowy działa, wolno) - zobacz [GPU.md](GPU.md).
+- **GPU**: wszystko, do czego dotrze Vulkan, Metal, DirectX 12 lub OpenGL (renderer programowy działa, wolno) - zobacz [GPU_pl.md](GPU_pl.md).
 - **macOS**: bez notaryzacji. Pierwsze uruchomienie jest odrzucane („nie można zweryfikować”):
   - jednorazowo *Ustawienia systemowe › Prywatność i ochrona › Otwórz mimo to* (lub Control-kliknięcie w Finderze › *Otwórz*);
   - najpierw sprawdź pobrany plik z podpisanym `SHA256SUMS`.
-- **Inne systemy** wymagają axross ([SYSTEMS.md](SYSTEMS.md#with-axross)). Bez niego: tylko lokalne foldery i punkty montowania - cała reszta działa.
+- **Inne systemy** wymagają axross ([SYSTEMS_pl.md](SYSTEMS_pl.md#z-axross)). Bez niego: tylko lokalne foldery i punkty montowania - cała reszta działa.
 
 ## Aktualizacje
 

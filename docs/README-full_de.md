@@ -12,7 +12,7 @@ verlinkter Abschnitte (englisch) enthalten jede Einzelheit.
 > Sekunde, keine Blitze in gesättigtem Rot), aber nicht für jeden garantiert sicher - und *Lebhafte
 > Bewegung* (aus, bis du ihre Warnung bestätigst) liegt außerhalb dieser Garantie. *Einstellungen ›
 > Weniger Bewegung* stoppt Regen und Warp. Wenn du oder jemand, der zuschaut, Epilepsie hat oder sich
-> unwohl fühlt, hör auf. Einzelheiten: [FLASH_SAFETY.md](FLASH_SAFETY.md).
+> unwohl fühlt, hör auf. Einzelheiten: [FLASH_SAFETY_de.md](FLASH_SAFETY_de.md).
 
 ## Sprache
 
@@ -48,7 +48,7 @@ axross-files-matrix --demo               # eine erfundene Stadt
 
 - `--help` nennt jede Option; aus einem Terminal geht das Programm in den Hintergrund (`-F` hält es dort).
 - **Quellen** (der Knopf der Leiste) listet die Inseln; Ordner hinzufügen oder entfernen, einen Lauf stoppen oder wiederholen.
-- Jede Option, `--dump-city`, `--synthetic` und die Quellen: [SETTINGS.md](SETTINGS.md).
+- Jede Option, `--dump-city`, `--synthetic` und die Quellen: [SETTINGS_de.md](SETTINGS_de.md).
 
 ### Steuerung
 
@@ -67,7 +67,7 @@ Jede Taste und die Regeln zum Beenden: [KEYS_de.md](KEYS_de.md).
 - **Farben** (P): nach Typ oder nach Zugriff - wessen, was du darfst, Set-ID und für alle beschreibbar in Bernstein; Suchwörter wie `is:setuid`, `owner:root`.
 - **Die eigenen Bäume des Systems**: `/dev`, `/proc` (Prozesse nach Speicher) und `/sys` - aufgelistet, nie geöffnet oder beschrieben.
 
-Farben, Designs, Höhen, Zugriff und Suchwörter: [CITY.md](CITY.md).
+Farben, Designs, Höhen, Zugriff und Suchwörter: [CITY_de.md](CITY_de.md).
 
 ## Andere Systeme und Öffnen
 
@@ -75,7 +75,7 @@ Farben, Designs, Höhen, Zugriff und Suchwörter: [CITY.md](CITY.md).
 - **Kein Passwort wird verlangt oder gespeichert**: ein gesperrtes System öffnet den Connection Manager von axross.
 - **Öffnen** (O in axross, Umschalt+O das Standardprogramm) öffnet gewöhnliche Dateien sofort und **fragt zuerst** bei Programmen, Links, Geräten, falschen Namen, Wechsel- oder Netzwerkmedien und unbekannten Typen.
 
-Einzelheiten: [SYSTEMS.md](SYSTEMS.md).
+Einzelheiten: [SYSTEMS_de.md](SYSTEMS_de.md).
 
 ### Mit axross
 
@@ -110,7 +110,7 @@ Einzelheiten: [SYSTEMS.md](SYSTEMS.md).
 - Gruppen: Sprache, Zugriff, Inseln, Stadt, axross, Lauf-Cache, Aussehen, Flug, Updates.
 - **Lebhafte Bewegung** (standardmäßig aus) liegt außerhalb der Blitzgarantie und fragt zuerst; *Weniger Bewegung* hat Vorrang.
 
-Jede Einstellung: [SETTINGS.md](SETTINGS.md#settings).
+Jede Einstellung: [SETTINGS_de.md](SETTINGS_de.md#einstellungen).
 
 ## VR
 
@@ -122,7 +122,7 @@ Jede Einstellung: [SETTINGS.md](SETTINGS.md#settings).
 - Monado, WiVRn, SteamVR; Controller von Index, Touch, Pico, WMR, Vive.
 - Keine Lebhafte Bewegung in VR; beide Augen werden vom Blitzschutz gemessen.
 
-Befehle, Panel, Controller, Komfort: [VR.md](VR.md); deutsche Anleitung: [VR-LINUX.de.md](VR-LINUX.de.md).
+Befehle, Panel, Controller, Komfort: [VR_de.md](VR_de.md); deutsche Anleitung: [VR-LINUX.de.md](VR-LINUX.de.md).
 
 ### Datenschutz in VR
 
@@ -135,7 +135,7 @@ Befehle, Panel, Controller, Komfort: [VR.md](VR.md); deutsche Anleitung: [VR-LIN
 - Gezeichnet von wgpu: Vulkan, Metal, DirectX 12 oder OpenGL; die dedizierte GPU wird bevorzugt (*Einstellungen › GPU*).
 - Laptops mit zwei GPUs: es verlangt die dedizierte GPU selbst (PRIME, `DRI_PRIME`).
 - `WGPU_BACKEND`, `WGPU_ADAPTER_NAME`, `WGPU_POWER_PREF` überschreiben die Wahl.
-- `--adapters` sagt, was es findet; `--benchmark` misst Bildzeiten. Einzelheiten: [GPU.md](GPU.md).
+- `--adapters` sagt, was es findet; `--benchmark` misst Bildzeiten. Einzelheiten: [GPU_de.md](GPU_de.md).
 
 ## Fehlersuche
 
@@ -149,7 +149,7 @@ Befehle, Panel, Controller, Komfort: [VR.md](VR.md); deutsche Anleitung: [VR-LIN
 - **Log**: `axross-files-matrix.log` in `~/.local/state/axross-files-matrix/logs/` (macOS `~/Library/Logs/axross-files-matrix/`, Windows `%LOCALAPPDATA%\axross-files-matrix\logs\`); `--debug` schreibt mehr, auch ins Terminal. Logdateien sind englisch.
 - **crash.log** daneben: jeder Start, jeder Panic mit Stack.
 - **Ein Hänger**: `kill -USR1 <pid>` schreibt jeden Thread dorthin, das Fenster läuft weiter; der Wächter des Fensters schreibt nach 5 s ohne Antwort von selbst einen Dump.
-- Privat (0600), kein Dateiinhalt und kein getippter Text. Einzelheiten: [LOGS.md](LOGS.md).
+- Privat (0600), kein Dateiinhalt und kein getippter Text. Einzelheiten: [LOGS_de.md](LOGS_de.md).
 
 ## Bauen
 

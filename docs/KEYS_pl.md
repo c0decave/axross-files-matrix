@@ -19,7 +19,7 @@ Z powrotem do [pełnego README](README-full_pl.md#użycie). Okno pomocy (H / F1)
 | F | lot swobodny / orbita i mapa |
 | przeciąganie, Shift+przeciąganie | orbita: obrót, przesuwanie (środkowy przycisk też przesuwa) |
 | kliknięcie | wybór (orbita: i lot tam); dwukrotne kliknięcie: lot tam |
-| / lub Ctrl+F | szukanie: tekst, wzorzec jak `*.iso` lub według dostępu (`is:setuid`, `owner:root` ... - [słowa wyszukiwania](CITY.md#colours-by-type-or-by-access)) |
+| / lub Ctrl+F | szukanie: tekst, wzorzec jak `*.iso` lub według dostępu (`is:setuid`, `owner:root` ... - [słowa wyszukiwania](CITY_pl.md#kolory-według-typu-lub-według-dostępu)) |
 | N / Enter | lot do następnego wyniku (Shift: teleport) |
 | T | menu teleportacji, pisanie je filtruje: systemy, wyspy, dzielnice, miejsca, wyniki; w dół/w górę (lub Tab), Enter wybiera |
 | 1 - 9, Ctrl+1 - 9 | skok do zapisanego miejsca, zapis miejsca |

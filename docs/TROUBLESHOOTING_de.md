@@ -6,11 +6,11 @@ Zurück zum [ausführlichen README](README-full_de.md#fehlersuche).
 
 ## Das Fenster hängt
 
-`kill -USR1 <pid>` (Linux, macOS) schreibt jeden Thread, den des Fensters mit Stack, in `crash.log` und das Fenster läuft weiter; ein Fenster, das 5 s nicht antwortet, schreibt von selbst einen. Häng `crash.log` an den Fehlerbericht ([LOGS.md](LOGS.md)).
+`kill -USR1 <pid>` (Linux, macOS) schreibt jeden Thread, den des Fensters mit Stack, in `crash.log` und das Fenster läuft weiter; ein Fenster, das 5 s nicht antwortet, schreibt von selbst einen. Häng `crash.log` an den Fehlerbericht ([LOGS_de.md](LOGS_de.md)).
 
 ## Kein Fenster oder ein langsames
 
-Führe `axross-files-matrix --adapters` aus und füge die Ausgabe in den Fehlerbericht ein ([GPU.md](GPU.md)).
+Führe `axross-files-matrix --adapters` aus und füge die Ausgabe in den Fehlerbericht ein ([GPU_de.md](GPU_de.md)).
 
 ## Es flackert
 
@@ -28,4 +28,4 @@ Weit unten, wenn du hoch fliegst, am Rand eines Bezirks: starte mit `--debug-lod
 
 ## Das Bild dunkelt kurz ab
 
-Der Blitzschutz hat einen Teil gedämpft, der blitzen wollte ([FLASH_SAFETY.md](FLASH_SAFETY.md)).
+Der Blitzschutz hat einen Teil gedämpft, der blitzen wollte ([FLASH_SAFETY_de.md](FLASH_SAFETY_de.md)).

@@ -12,7 +12,7 @@ de las secciones enlazadas (en inglés) contienen cada detalle.
 > sin destellos en rojo saturado), pero no se garantiza que sea segura para todos, y el *Movimiento
 > intenso* (desactivado hasta que confirmes su aviso) queda fuera de esa garantía. *Ajustes › Reducir el
 > movimiento* detiene la lluvia y el warp. Si tú o quien esté mirando tiene epilepsia o se encuentra mal, detente.
-> Detalles: [FLASH_SAFETY.md](FLASH_SAFETY.md).
+> Detalles: [FLASH_SAFETY_es.md](FLASH_SAFETY_es.md).
 
 ## Idioma
 
@@ -48,7 +48,7 @@ axross-files-matrix --demo               # una ciudad inventada
 
 - `--help` lista cada opción; desde un terminal el programa pasa a segundo plano (`-F` lo mantiene allí).
 - **Fuentes** (el botón de la barra) lista las islas; añadir o quitar carpetas, detener un recorrido o repetirlo.
-- Cada opción, `--dump-city`, `--synthetic` y las fuentes: [SETTINGS.md](SETTINGS.md).
+- Cada opción, `--dump-city`, `--synthetic` y las fuentes: [SETTINGS_es.md](SETTINGS_es.md).
 
 ### Controles
 
@@ -67,7 +67,7 @@ Cada tecla y las reglas de salida: [KEYS_es.md](KEYS_es.md).
 - **Colores** (P): por tipo o por acceso: de quién, qué puedes hacer, set-id y escribible por cualquiera en ámbar; palabras de búsqueda como `is:setuid`, `owner:root`.
 - **Los árboles propios del sistema**: `/dev`, `/proc` (procesos por memoria) y `/sys`: listados, nunca abiertos ni escritos.
 
-Colores, diseños, alturas, acceso y palabras de búsqueda: [CITY.md](CITY.md).
+Colores, diseños, alturas, acceso y palabras de búsqueda: [CITY_es.md](CITY_es.md).
 
 ## Otros sistemas y abrir
 
@@ -75,7 +75,7 @@ Colores, diseños, alturas, acceso y palabras de búsqueda: [CITY.md](CITY.md).
 - **No se pide ni se guarda ninguna contraseña**: un sistema bloqueado abre el gestor de conexiones de axross.
 - **Abrir** (O en axross, Mayús+O el programa predeterminado) abre al instante los archivos corrientes y **pregunta antes** con programas, enlaces, dispositivos, nombres falsos, medios extraíbles o de red y tipos desconocidos.
 
-Detalles: [SYSTEMS.md](SYSTEMS.md).
+Detalles: [SYSTEMS_es.md](SYSTEMS_es.md).
 
 ### Con axross
 
@@ -110,7 +110,7 @@ Detalles: [SYSTEMS.md](SYSTEMS.md).
 - Grupos: idioma, acceso, islas, ciudad, axross, caché de recorridos, aspecto, vuelo, actualizaciones.
 - El **Movimiento intenso** (desactivado por defecto) queda fuera de la garantía de destellos y pregunta antes; *Reducir el movimiento* tiene prioridad.
 
-Cada ajuste: [SETTINGS.md](SETTINGS.md#settings).
+Cada ajuste: [SETTINGS_es.md](SETTINGS_es.md#ajustes).
 
 ## VR
 
@@ -122,7 +122,7 @@ Cada ajuste: [SETTINGS.md](SETTINGS.md#settings).
 - Monado, WiVRn, SteamVR; mandos Index, Touch, Pico, WMR, Vive.
 - Sin Movimiento intenso en VR; el guardián de destellos mide ambos ojos.
 
-Comandos, panel, mandos, comodidad: [VR.md](VR.md); guía en alemán: [VR-LINUX.de.md](VR-LINUX.de.md).
+Comandos, panel, mandos, comodidad: [VR_es.md](VR_es.md); guía en alemán: [VR-LINUX.de.md](VR-LINUX.de.md).
 
 ### Privacidad en VR
 
@@ -135,7 +135,7 @@ Comandos, panel, mandos, comodidad: [VR.md](VR.md); guía en alemán: [VR-LINUX.
 - Dibuja wgpu: Vulkan, Metal, DirectX 12 u OpenGL; se prefiere la GPU dedicada (*Ajustes › GPU*).
 - Portátiles con dos GPU: pide por sí mismo la GPU dedicada (PRIME, `DRI_PRIME`).
 - `WGPU_BACKEND`, `WGPU_ADAPTER_NAME`, `WGPU_POWER_PREF` cambian la elección.
-- `--adapters` dice lo que encuentra; `--benchmark` mide tiempos de fotograma. Detalles: [GPU.md](GPU.md).
+- `--adapters` dice lo que encuentra; `--benchmark` mide tiempos de fotograma. Detalles: [GPU_es.md](GPU_es.md).
 
 ## Solución de problemas
 
@@ -149,7 +149,7 @@ Comandos, panel, mandos, comodidad: [VR.md](VR.md); guía en alemán: [VR-LINUX.
 - **Registro**: `axross-files-matrix.log` en `~/.local/state/axross-files-matrix/logs/` (macOS `~/Library/Logs/axross-files-matrix/`, Windows `%LOCALAPPDATA%\axross-files-matrix\logs\`); `--debug` escribe más, también en el terminal. Los archivos de registro están en inglés.
 - **crash.log** a su lado: cada inicio, cada pánico con su pila.
 - **Un cuelgue**: `kill -USR1 <pid>` escribe allí cada hilo y la ventana sigue; el vigilante de la ventana escribe por sí mismo un volcado tras 5 s sin respuesta.
-- Privado (0600), sin contenido de archivos ni texto escrito. Detalles: [LOGS.md](LOGS.md).
+- Privado (0600), sin contenido de archivos ni texto escrito. Detalles: [LOGS_es.md](LOGS_es.md).
 
 ## Compilar
 

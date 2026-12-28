@@ -19,7 +19,7 @@ Volver al [README completo](README-full_es.md#uso). La ventana de ayuda (H / F1)
 | F | vuelo libre / órbita y mapa |
 | arrastrar, Mayús+arrastrar | órbita: girar, desplazar (el botón central también desplaza) |
 | clic | elegir (órbita: y volar allí); doble clic: volar allí |
-| / o Ctrl+F | buscar: texto, un patrón como `*.iso` o por acceso (`is:setuid`, `owner:root` ... - [palabras de búsqueda](CITY.md#colours-by-type-or-by-access)) |
+| / o Ctrl+F | buscar: texto, un patrón como `*.iso` o por acceso (`is:setuid`, `owner:root` ... - [palabras de búsqueda](CITY_es.md#colores-por-tipo-o-por-acceso)) |
 | N / Intro | volar al siguiente resultado (Mayús: teletransporte) |
 | T | menú de teletransporte, escribir lo filtra: sistemas, islas, distritos, lugares, resultados; abajo/arriba (o Tab), Intro elige uno |
 | 1 - 9, Ctrl+1 - 9 | saltar a un lugar guardado, guardar uno |

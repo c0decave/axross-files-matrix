@@ -45,7 +45,7 @@ Bilder: [das ausführliche README](docs/README-full_de.md#screenshots).</sub>
 > der Warp des Teleports). Sie ist gegen Blitzen geschützt, aber nicht für jeden
 > garantiert sicher; *Lebhafte Bewegung* liegt außerhalb dieser Garantie, *Einstellungen › Weniger
 > Bewegung* stoppt Regen und Warp. Wenn du oder jemand, der zuschaut, Epilepsie hat
-> oder sich unwohl fühlt, hör auf. Einzelheiten: [docs/FLASH_SAFETY.md](docs/FLASH_SAFETY.md).
+> oder sich unwohl fühlt, hör auf. Einzelheiten: [docs/FLASH_SAFETY_de.md](docs/FLASH_SAFETY_de.md).
 
 ## Schnellstart
 
@@ -88,6 +88,6 @@ räume den Spielbereich frei, nimm das Headset ab, wenn dir unwohl wird -
 ## Mehr
 
 - [Das ausführliche README](docs/README-full_de.md) - alle Funktionen, Tasten und Einstellungen, Datenschutz, Fehlersuche, Bauen
-- [Lichtempfindlichkeit](docs/FLASH_SAFETY.md) - [Leistung](docs/PERFORMANCE.md) - [Releases](docs/RELEASING.md) - [Änderungen](CHANGELOG.md)
+- [Lichtempfindlichkeit](docs/FLASH_SAFETY_de.md) - [Leistung](docs/PERFORMANCE.md) - [Releases](docs/RELEASING.md) - [Änderungen](CHANGELOG.md)
 - Fehler und Fragen: [GitHub Issues](https://github.com/c0decave/axross-files-matrix/issues)
 - Lizenz: Apache-2.0 ([LICENSE](LICENSE)); Drittanbieter: [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)

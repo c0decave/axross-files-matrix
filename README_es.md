@@ -45,7 +45,7 @@ imágenes: [el README completo](docs/README-full_es.md#capturas-de-pantalla).</s
 > el warp del teletransporte). Está protegida contra destellos, pero no se garantiza que
 > sea segura para todos; el *Movimiento intenso* queda fuera de esa garantía, *Ajustes › Reducir
 > el movimiento* detiene la lluvia y el warp. Si tú o quien esté mirando tiene epilepsia
-> o se encuentra mal, detente. Detalles: [docs/FLASH_SAFETY.md](docs/FLASH_SAFETY.md).
+> o se encuentra mal, detente. Detalles: [docs/FLASH_SAFETY_es.md](docs/FLASH_SAFETY_es.md).
 
 ## Inicio rápido
 
@@ -88,6 +88,6 @@ despeja el área de juego, quítate el visor si te encuentras mal -
 ## Más
 
 - [El README completo](docs/README-full_es.md) - cada función, tecla y ajuste, privacidad, solución de problemas, compilación
-- [Fotosensibilidad](docs/FLASH_SAFETY.md) - [Rendimiento](docs/PERFORMANCE.md) - [Versiones](docs/RELEASING.md) - [Cambios](CHANGELOG.md)
+- [Fotosensibilidad](docs/FLASH_SAFETY_es.md) - [Rendimiento](docs/PERFORMANCE.md) - [Versiones](docs/RELEASING.md) - [Cambios](CHANGELOG.md)
 - Errores y preguntas: [GitHub Issues](https://github.com/c0decave/axross-files-matrix/issues)
 - Licencia: Apache-2.0 ([LICENSE](LICENSE)); terceros: [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)

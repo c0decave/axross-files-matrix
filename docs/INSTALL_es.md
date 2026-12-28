@@ -19,11 +19,11 @@ tiene los archivos y su `SHA256SUMS` (firmado por el mantenedor):
 
 ## Notas
 
-- **GPU**: todo lo que alcance Vulkan, Metal, DirectX 12 u OpenGL (un renderizador por software funciona, despacio): véase [GPU.md](GPU.md).
+- **GPU**: todo lo que alcance Vulkan, Metal, DirectX 12 u OpenGL (un renderizador por software funciona, despacio): véase [GPU_es.md](GPU_es.md).
 - **macOS**: sin notarizar. El primer inicio se rechaza («no se puede verificar»):
   - una vez *Ajustes del Sistema › Privacidad y seguridad › Abrir igualmente* (o Control-clic en el Finder › *Abrir*);
   - comprueba antes la descarga con el `SHA256SUMS` firmado.
-- **Otros sistemas** necesitan axross ([SYSTEMS.md](SYSTEMS.md#with-axross)). Sin él: solo carpetas y montajes locales; todo lo demás funciona.
+- **Otros sistemas** necesitan axross ([SYSTEMS_es.md](SYSTEMS_es.md#con-axross)). Sin él: solo carpetas y montajes locales; todo lo demás funciona.
 
 ## Actualizaciones
 

@@ -17,6 +17,10 @@ Languages: German, English, Polish, Spanish
   holds the four catalogs complete in CI. Log files stay English.
 - README and the full README in German, Polish and Spanish; the `.desktop` entry and the
   AppStream metainfo in the four languages.
+- The user docs in German, Polish and Spanish: photosensitivity (`FLASH_SAFETY`), what you see, settings,
+  other systems, the viewer, the demo, GPU, logs and VR, with install, keys and troubleshooting as
+  before; `scripts/check_docs_i18n.py` checks their links, the quoted UI labels against the catalogs
+  and the numbers against the English text.
 
 ## 0.2.2 - 2026-12-14
 

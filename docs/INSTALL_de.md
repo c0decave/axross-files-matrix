@@ -19,11 +19,11 @@ hat die Dateien und ihre `SHA256SUMS` (vom Maintainer signiert):
 
 ## Hinweise
 
-- **GPU**: alles, was Vulkan, Metal, DirectX 12 oder OpenGL erreichen können (ein Software-Renderer geht, langsam) - siehe [GPU.md](GPU.md).
+- **GPU**: alles, was Vulkan, Metal, DirectX 12 oder OpenGL erreichen können (ein Software-Renderer geht, langsam) - siehe [GPU_de.md](GPU_de.md).
 - **macOS**: nicht notarisiert. Der erste Start wird abgelehnt („kann nicht überprüft werden“):
   - einmal *Systemeinstellungen › Datenschutz & Sicherheit › Trotzdem öffnen* (oder Control-Klick im Finder › *Öffnen*);
   - prüfe den Download vorher gegen die signierte `SHA256SUMS`.
-- **Andere Systeme** brauchen axross ([SYSTEMS.md](SYSTEMS.md#with-axross)). Ohne es: nur lokale Ordner und Mounts - alles andere geht.
+- **Andere Systeme** brauchen axross ([SYSTEMS_de.md](SYSTEMS_de.md#mit-axross)). Ohne es: nur lokale Ordner und Mounts - alles andere geht.
 
 ## Updates
 

@@ -6,11 +6,11 @@ Volver al [README completo](README-full_es.md#solución-de-problemas).
 
 ## La ventana se cuelga
 
-`kill -USR1 <pid>` (Linux, macOS) escribe cada hilo, el de la ventana con su pila, en `crash.log` y la ventana sigue; una ventana que deja de responder durante 5 s escribe uno por sí misma. Adjunta `crash.log` al informe de error ([LOGS.md](LOGS.md)).
+`kill -USR1 <pid>` (Linux, macOS) escribe cada hilo, el de la ventana con su pila, en `crash.log` y la ventana sigue; una ventana que deja de responder durante 5 s escribe uno por sí misma. Adjunta `crash.log` al informe de error ([LOGS_es.md](LOGS_es.md)).
 
 ## Sin ventana, o lenta
 
-Ejecuta `axross-files-matrix --adapters` y pega el resultado en el informe de error ([GPU.md](GPU.md)).
+Ejecuta `axross-files-matrix --adapters` y pega el resultado en el informe de error ([GPU_es.md](GPU_es.md)).
 
 ## Parpadea
 
@@ -28,4 +28,4 @@ Muy abajo al volar alto, en el borde de un distrito: inicia con `--debug-lod` y 
 
 ## La imagen se atenúa un momento
 
-El guardián de destellos suavizó una parte que iba a destellar ([FLASH_SAFETY.md](FLASH_SAFETY.md)).
+El guardián de destellos suavizó una parte que iba a destellar ([FLASH_SAFETY_es.md](FLASH_SAFETY_es.md)).

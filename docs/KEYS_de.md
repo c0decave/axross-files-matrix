@@ -19,7 +19,7 @@ Zurück zum [ausführlichen README](README-full_de.md#benutzen). Das Hilfefenste
 | F | freier Flug / Orbit und Karte |
 | Ziehen, Umschalt+Ziehen | Orbit: drehen, verschieben (die mittlere Taste verschiebt auch) |
 | Klick | auswählen (Orbit: und hinfliegen); Doppelklick: hinfliegen |
-| / oder Strg+F | suchen: Text, ein Glob wie `*.iso` oder nach Zugriff (`is:setuid`, `owner:root` ... - [Suchwörter](CITY.md#colours-by-type-or-by-access)) |
+| / oder Strg+F | suchen: Text, ein Glob wie `*.iso` oder nach Zugriff (`is:setuid`, `owner:root` ... - [Suchwörter](CITY_de.md#farben-nach-typ-oder-nach-zugriff)) |
 | N / Enter | zum nächsten Treffer fliegen (Umschalt: teleportieren) |
 | T | Teleport-Menü, Tippen filtert es: Systeme, Inseln, Bezirke, Orte, Treffer; Runter/Hoch (oder Tab), Enter nimmt einen |
 | 1 - 9, Strg+1 - 9 | zu einem gespeicherten Ort springen, einen speichern |

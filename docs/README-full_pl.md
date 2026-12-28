@@ -12,7 +12,7 @@ linkowanych sekcji (po angielsku) zawierają każdy szczegół.
 > błysków w nasyconej czerwieni), ale nie ma gwarancji, że jest bezpieczny dla każdego - a *Żywy ruch*
 > (wyłączony, dopóki nie potwierdzisz jego ostrzeżenia) jest poza tą gwarancją. *Ustawienia › Mniej
 > ruchu* zatrzymuje deszcz i warp. Jeśli ty lub ktoś, kto patrzy, ma epilepsję lub źle się czuje,
-> przerwij. Szczegóły: [FLASH_SAFETY.md](FLASH_SAFETY.md).
+> przerwij. Szczegóły: [FLASH_SAFETY_pl.md](FLASH_SAFETY_pl.md).
 
 ## Język
 
@@ -48,7 +48,7 @@ axross-files-matrix --demo               # wymyślone miasto
 
 - `--help` wymienia każdą opcję; uruchomiony z terminala program przechodzi w tło (`-F` zostawia go w terminalu).
 - **Źródła** (przycisk paska) wymieniają wyspy; dodawanie i usuwanie folderów, zatrzymanie lub powtórzenie przeglądania.
-- Każda opcja, `--dump-city`, `--synthetic` i Źródła: [SETTINGS.md](SETTINGS.md).
+- Każda opcja, `--dump-city`, `--synthetic` i Źródła: [SETTINGS_pl.md](SETTINGS_pl.md).
 
 ### Sterowanie
 
@@ -67,7 +67,7 @@ Każdy klawisz i zasady zamykania: [KEYS_pl.md](KEYS_pl.md).
 - **Kolory** (P): według typu lub dostępu - czyje, co możesz, set-id i zapisywalne przez wszystkich na bursztynowo; słowa wyszukiwania jak `is:setuid`, `owner:root`.
 - **Własne drzewa systemu**: `/dev`, `/proc` (procesy według pamięci) i `/sys` - wylistowane, nigdy nie otwierane ani zapisywane.
 
-Kolory, wyglądy, wysokości, dostęp i słowa wyszukiwania: [CITY.md](CITY.md).
+Kolory, wyglądy, wysokości, dostęp i słowa wyszukiwania: [CITY_pl.md](CITY_pl.md).
 
 ## Inne systemy i otwieranie
 
@@ -75,7 +75,7 @@ Kolory, wyglądy, wysokości, dostęp i słowa wyszukiwania: [CITY.md](CITY.md).
 - **Żadne hasło nie jest wymagane ani zapisywane**: zablokowany system otwiera menedżer połączeń axross.
 - **Otwórz** (O w axross, Shift+O programem domyślnym) od razu otwiera zwykłe pliki i **najpierw pyta** o programy, dowiązania, urządzenia, fałszywe nazwy, nośniki wymienne lub sieciowe i nieznane typy.
 
-Szczegóły: [SYSTEMS.md](SYSTEMS.md).
+Szczegóły: [SYSTEMS_pl.md](SYSTEMS_pl.md).
 
 ### Z axross
 
@@ -110,7 +110,7 @@ Szczegóły: [SYSTEMS.md](SYSTEMS.md).
 - Grupy: język, dostęp, wyspy, miasto, axross, pamięć podręczna, wygląd, lot, aktualizacje.
 - **Żywy ruch** (domyślnie wyłączony) jest poza gwarancją błysków i najpierw pyta; *Mniej ruchu* ma pierwszeństwo.
 
-Każde ustawienie: [SETTINGS.md](SETTINGS.md#settings).
+Każde ustawienie: [SETTINGS_pl.md](SETTINGS_pl.md#ustawienia).
 
 ## VR
 
@@ -122,7 +122,7 @@ Każde ustawienie: [SETTINGS.md](SETTINGS.md#settings).
 - Monado, WiVRn, SteamVR; kontrolery Index, Touch, Pico, WMR, Vive.
 - Bez Żywego ruchu w VR; oba oczy mierzy strażnik błysków.
 
-Polecenia, panel, kontrolery, komfort: [VR.md](VR.md); niemiecki przewodnik: [VR-LINUX.de.md](VR-LINUX.de.md).
+Polecenia, panel, kontrolery, komfort: [VR_pl.md](VR_pl.md); niemiecki przewodnik: [VR-LINUX.de.md](VR-LINUX.de.md).
 
 ### Prywatność w VR
 
@@ -135,7 +135,7 @@ Polecenia, panel, kontrolery, komfort: [VR.md](VR.md); niemiecki przewodnik: [VR
 - Rysuje wgpu: Vulkan, Metal, DirectX 12 lub OpenGL; preferowany jest dedykowany GPU (*Ustawienia › GPU*).
 - Laptopy z dwoma GPU: sam prosi o dedykowany GPU (PRIME, `DRI_PRIME`).
 - `WGPU_BACKEND`, `WGPU_ADAPTER_NAME`, `WGPU_POWER_PREF` zmieniają wybór.
-- `--adapters` mówi, co znajduje; `--benchmark` mierzy czasy klatek. Szczegóły: [GPU.md](GPU.md).
+- `--adapters` mówi, co znajduje; `--benchmark` mierzy czasy klatek. Szczegóły: [GPU_pl.md](GPU_pl.md).
 
 ## Rozwiązywanie problemów
 
@@ -149,7 +149,7 @@ Polecenia, panel, kontrolery, komfort: [VR.md](VR.md); niemiecki przewodnik: [VR
 - **Dziennik**: `axross-files-matrix.log` w `~/.local/state/axross-files-matrix/logs/` (macOS `~/Library/Logs/axross-files-matrix/`, Windows `%LOCALAPPDATA%\axross-files-matrix\logs\`); `--debug` zapisuje więcej, także do terminala. Pliki dziennika są po angielsku.
 - **crash.log** obok: każde uruchomienie, każda panika ze stosem.
 - **Zawieszenie**: `kill -USR1 <pid>` zapisuje tam każdy wątek, a okno działa dalej; strażnik okna sam zapisuje zrzut po 5 s bez odpowiedzi.
-- Prywatne (0600), bez zawartości plików i wpisanego tekstu. Szczegóły: [LOGS.md](LOGS.md).
+- Prywatne (0600), bez zawartości plików i wpisanego tekstu. Szczegóły: [LOGS_pl.md](LOGS_pl.md).
 
 ## Budowanie
 

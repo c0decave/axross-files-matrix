@@ -45,7 +45,7 @@ obrazów: [pełny README](docs/README-full_pl.md#zrzuty-ekranu).</sub>
 > warp teleportacji). Jest chronione przed błyskami, ale nie ma gwarancji, że jest bezpieczne
 > dla każdego; *Żywy ruch* jest poza tą gwarancją, *Ustawienia › Mniej ruchu* zatrzymuje deszcz
 > i warp. Jeśli ty lub ktoś, kto patrzy, ma epilepsję lub źle się czuje, przerwij.
-> Szczegóły: [docs/FLASH_SAFETY.md](docs/FLASH_SAFETY.md).
+> Szczegóły: [docs/FLASH_SAFETY_pl.md](docs/FLASH_SAFETY_pl.md).
 
 ## Szybki start
 
@@ -88,6 +88,6 @@ oczyść obszar zabawy, zdejmij headset, jeśli źle się poczujesz -
 ## Więcej
 
 - [Pełny README](docs/README-full_pl.md) - każda funkcja, klawisz i ustawienie, prywatność, rozwiązywanie problemów, budowanie
-- [Światłoczułość](docs/FLASH_SAFETY.md) - [Wydajność](docs/PERFORMANCE.md) - [Wydania](docs/RELEASING.md) - [Zmiany](CHANGELOG.md)
+- [Światłoczułość](docs/FLASH_SAFETY_pl.md) - [Wydajność](docs/PERFORMANCE.md) - [Wydania](docs/RELEASING.md) - [Zmiany](CHANGELOG.md)
 - Błędy i pytania: [GitHub Issues](https://github.com/c0decave/axross-files-matrix/issues)
 - Licencja: Apache-2.0 ([LICENSE](LICENSE)); komponenty zewnętrzne: [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)
