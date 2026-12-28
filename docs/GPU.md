@@ -1,3 +1,5 @@
+**English** · [Deutsch](GPU_de.md) · [Polski](GPU_pl.md) · [Español](GPU_es.md)
+
 # GPU
 
 Back to the [full README](README-full.md#gpu).
