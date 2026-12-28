@@ -1,3 +1,5 @@
+**English** · [Deutsch](SYSTEMS_de.md) · [Polski](SYSTEMS_pl.md) · [Español](SYSTEMS_es.md)
+
 # Other systems and opening files
 
 Back to the [full README](README-full.md#other-systems-and-opening).
