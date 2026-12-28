@@ -6,7 +6,7 @@ Z powrotem do [README](../README_pl.md).
 
 Miasto się porusza: cyfrowy deszcz pada, kamera leci, teleport
 wygina obraz, trafienia wyszukiwania powoli oddychają. Tu opisano, co zrobiono, żeby obraz nie
-błyskał (ważne przy padaczce fotogennej), i czego się nie twierdzi:
+błyskał, i czego się nie twierdzi:
 
 ## Z założenia
 

@@ -6,7 +6,7 @@ Volver al [README](../README_es.md).
 
 La ciudad se mueve: la lluvia digital cae, la cámara vuela, el teletransporte
 distorsiona la imagen, los resultados de la búsqueda respiran despacio. Aquí se describe lo que se hace para que la imagen no
-destelle (importante en la epilepsia fotosensible) y lo que no se afirma:
+destelle y lo que no se afirma:
 
 ## Por diseño
 

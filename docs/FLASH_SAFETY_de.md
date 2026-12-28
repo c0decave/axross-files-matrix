@@ -6,7 +6,7 @@ Zurück zum [README](../README_de.md).
 
 Die Stadt bewegt sich: der digitale Regen fällt, die Kamera fliegt, der Teleport
 verzerrt das Bild, Suchtreffer atmen langsam. Hier steht, was getan wird, damit das Bild nicht
-blitzt (wichtig bei photosensitiver Epilepsie), und was nicht behauptet wird:
+blitzt, und was nicht behauptet wird:
 
 ## Im Entwurf
 
