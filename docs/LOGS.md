@@ -1,3 +1,5 @@
+**English** · [Deutsch](LOGS_de.md) · [Polski](LOGS_pl.md) · [Español](LOGS_es.md)
+
 # Logs and crash reports
 
 Back to the [full README](README-full.md#logs-and-crash-reports).
