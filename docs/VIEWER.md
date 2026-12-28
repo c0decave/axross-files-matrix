@@ -1,3 +1,5 @@
+**English** · [Deutsch](VIEWER_de.md) · [Polski](VIEWER_pl.md) · [Español](VIEWER_es.md)
+
 # The viewer
 
 Back to the [full README](README-full.md#the-viewer).
