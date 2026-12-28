@@ -230,4 +230,4 @@ im Fenster.
 | Ruckelt | Ohne `--full-detail` starten. Im Comfort-Tab eine niedrigere Detailstufe wählen. |
 | Bild bleibt schwarz | `vulkaninfo --summary` prüfen. Bei NVIDIA muss der proprietäre Treiber laufen. |
 
-Mehr Details (englisch) stehen in der [vollständigen README](README-full.md#vr) im Abschnitt **„VR“** und in [FLASH_SAFETY.md](FLASH_SAFETY.md).
+Mehr Details stehen in der [vollständigen README](README-full_de.md#vr) im Abschnitt **„VR“**, in [VR_de.md](VR_de.md) und in [FLASH_SAFETY_de.md](FLASH_SAFETY_de.md).

@@ -1,3 +1,5 @@
+**English** · [Deutsch](VR_de.md) · [Polski](VR_pl.md) · [Español](VR_es.md)
+
 # VR
 
 Back to the [full README](README-full.md#vr). German guide:
