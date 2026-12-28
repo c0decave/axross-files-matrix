@@ -1,3 +1,5 @@
+**English** · [Deutsch](SETTINGS_de.md) · [Polski](SETTINGS_pl.md) · [Español](SETTINGS_es.md)
+
 # Options and settings
 
 Back to the [full README](README-full.md#settings).
