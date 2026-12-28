@@ -1,3 +1,5 @@
+**English** · [Deutsch](DEMO_de.md) · [Polski](DEMO_pl.md) · [Español](DEMO_es.md)
+
 # The demo and anonymous mode
 
 Back to the [full README](README-full.md#the-demo).
