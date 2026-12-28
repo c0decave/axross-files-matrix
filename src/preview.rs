@@ -596,7 +596,7 @@ pub fn local_details(path: &Path) -> Details {
                 let perm = crate::walk::perm_of(&m, kind);
                 rows.push((t!("pv.you_can"), perm.may_words(kind)));
                 for w in special_words(perm, kind) {
-                    rows.push((t!("pv.note"), w.into()));
+                    rows.push((t!("pv.note"), w));
                 }
                 use std::os::unix::fs::FileTypeExt;
                 if ft.is_block_device() || ft.is_char_device() {
@@ -604,13 +604,9 @@ pub fn local_details(path: &Path) -> Details {
                     rows.push((
                         t!("pv.device"),
                         if ft.is_block_device() {
-                            t!(
-                                "pv.device.block",
-                                major = major as u64,
-                                minor = minor as u64
-                            )
+                            t!("pv.device.block", major = major, minor = minor)
                         } else {
-                            t!("pv.device.char", major = major as u64, minor = minor as u64)
+                            t!("pv.device.char", major = major, minor = minor)
                         },
                     ));
                 }

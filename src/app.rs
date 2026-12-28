@@ -9092,7 +9092,7 @@ impl App {
                                 None => t!("sources.unreadable", reason = shown_reason(e)),
                             }
                         } else if isl.from_cache.is_some() {
-                            t!("sources.cached", found = isl.status.entries as u64)
+                            t!("sources.cached", found = isl.status.entries)
                         } else if isl.status.done {
                             let mut s = t!(
                                 "sources.done",
@@ -9104,7 +9104,7 @@ impl App {
                             }
                             s
                         } else {
-                            t!("sources.walking", found = isl.status.entries as u64)
+                            t!("sources.walking", found = isl.status.entries)
                         };
                         ui.label(RichText::new(shown_title(isl)).monospace());
                         ui.label(RichText::new(state).color(t.muted));

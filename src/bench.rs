@@ -241,11 +241,11 @@ impl BenchReport {
         s.push('\n');
         s.push_str(&t!(
             "bench.frame_boxes",
-            min = self.instances.min as u64,
-            max = self.instances.max as u64,
-            median = self.instances.median as u64,
-            bmin = self.buildings_drawn.min as u64,
-            bmax = self.buildings_drawn.max as u64,
+            min = self.instances.min,
+            max = self.instances.max,
+            median = self.instances.median,
+            bmin = self.buildings_drawn.min,
+            bmax = self.buildings_drawn.max,
             calls = self.draw_calls as u64,
             instanced = self.instanced_draw_calls as u64
         ));
@@ -294,7 +294,7 @@ impl BenchReport {
         s.push_str(&t!("bench.offscreen"));
         s.push('\n');
         if self.peak_mib > 0 {
-            s.push_str(&t!("bench.memory", mib = self.peak_mib as u64));
+            s.push_str(&t!("bench.memory", mib = self.peak_mib));
             s.push('\n');
         }
         s

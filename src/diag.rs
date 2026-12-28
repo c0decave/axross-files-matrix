@@ -5549,6 +5549,8 @@ mod tests {
                 mark_exit(7);
                 std::process::exit(7);
             }
+            // (its test is Unix-only: libc is a Unix-only dependency of this file)
+            #[cfg(unix)]
             "exit-library" => {
                 init(child_config(&dir, None)).unwrap();
                 // SAFETY: exit(3) ends the process; the atexit handlers run.
@@ -6299,7 +6301,10 @@ mod tests {
             // (not ours: listed with the kernel's view, never interrupted)
             assert!(sleeper.contains("not one of ours"), "{sleeper}");
             assert!(
-                sleeper.contains("clock_nanosleep") || sleeper.contains("nanosleep"),
+                sleeper.contains("clock_nanosleep")
+                    || sleeper.contains("nanosleep")
+                    // a thread caught just as its sleep ends is "R running"
+                    || sleeper.contains(" R running"),
                 "{sleeper}"
             );
             for name in ["diag-epoll", "diag-poll", "diag-loader"] {

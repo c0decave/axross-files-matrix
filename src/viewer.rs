@@ -717,7 +717,7 @@ fn open_inner(
         }
         ViewKind::Hex => Body::Hex(hex_lines(&head, 64 * 1024)),
     };
-    info.insert(0, ("kind".into(), kind.label().into()));
+    info.insert(0, ("kind".into(), kind.label()));
     // (what a file says of itself - a PDF's title and keys, a song's
     // tags, a film's - shown as safe text on one line: no control or
     // bidirectional character of its own reaches the panel)
