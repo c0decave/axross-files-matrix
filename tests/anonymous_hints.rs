@@ -98,6 +98,7 @@ fn the_machine_is_not_in_the_programs_own_words() {
         "{}: permission denied (os error 13)",
         home.join("bin/axross-files-matrix.new").display()
     ));
+    axross_files_matrix::ensure_catalogs();
     let ctx = egui::Context::default();
     let shown = texts(&ctx, |ctx| {
         let mut mode = UpdateMode::Notify;

@@ -286,6 +286,7 @@ mod tests {
     // (the state is the program's: one test runs every case in turn)
     #[test]
     fn names_are_hidden_or_replaced_stably_keeping_their_kind() {
+        crate::ensure_catalogs();
         set(Style::Off, None);
         assert_eq!(name(&OsString::from("secret.png"), None), "secret.png");
         set(Style::Hide, None);

@@ -182,7 +182,7 @@ legend.setid	Set-User/Group-ID
 legend.world	jeder darf ändern
 legend.hw.busy	hell: ausgelastet (Last, Nutzung)
 legend.hw.idle	gedimmt: untätig oder leer
-legend.hw.beam	Strahl: Einhängepunkt eines Datenträgers
+legend.hw.beam	Strahl: Einhängepunkt
 legend.find.unreadable	finden, was du nicht lesen kannst
 legend.find.world	finden, was jeder ändern darf
 legend.find.setid	Set-ID-Programme finden

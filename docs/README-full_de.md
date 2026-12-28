@@ -195,6 +195,14 @@ cargo test
   </tr>
 </table>
 
+<table>
+  <tr>
+    <td><img src="https://raw.githubusercontent.com/c0decave/axross-files-matrix/main/docs/screenshots/main-de.png" alt="Hauptfenster"></td>
+    <td><img src="https://raw.githubusercontent.com/c0decave/axross-files-matrix/main/docs/screenshots/settings-de.png" alt="Einstellungen"></td>
+  </tr>
+</table>
+
+
 Erfundene Bäume (`--synthetic`) auf einem erfundenen Rechner, von den Tests gerendert ([BUILDING.md](BUILDING.md#screenshots)). Das Hauptfenster und die Einstellungen in jeder Sprache stehen in `docs/screenshots/`.
 
 ## Lizenz

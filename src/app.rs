@@ -9346,18 +9346,6 @@ impl App {
             .vscroll(true)
             .show(ctx, |ui| {
                 let s = &mut self.settings;
-                ui.label(RichText::new(t!("settings.language")).strong());
-                ui.horizontal_wrapped(|ui| {
-                    ui.radio_value(
-                        &mut language,
-                        "auto".to_string(),
-                        t!("settings.language.system"),
-                    );
-                    for l in crate::i18n::Lang::ALL {
-                        ui.radio_value(&mut language, l.code().to_string(), l.native_name());
-                    }
-                });
-                ui.separator();
                 ui.label(RichText::new(t!("settings.access")).strong());
                 ui.add_enabled(
                     false,
@@ -9546,6 +9534,18 @@ impl App {
                         .text(t!("settings.mouse")),
                 );
                 ui.checkbox(&mut s.invert_y, t!("settings.invert_y"));
+                ui.separator();
+                ui.label(RichText::new(t!("settings.language")).strong());
+                ui.horizontal_wrapped(|ui| {
+                    ui.radio_value(
+                        &mut language,
+                        "auto".to_string(),
+                        t!("settings.language.system"),
+                    );
+                    for l in crate::i18n::Lang::ALL {
+                        ui.radio_value(&mut language, l.code().to_string(), l.native_name());
+                    }
+                });
                 // (the update check stays the window's: not in a headset)
                 if !self.opts.headset {
                     ui.separator();

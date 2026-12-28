@@ -197,6 +197,7 @@ fn only_weak_keys_pinned_the_updater_checks_nothing() {
 
 /// The texts the Updates window paints for an updater pinning *keys*.
 fn window_texts(keys: Vec<[u8; 32]>) -> Vec<String> {
+    axross_files_matrix::ensure_catalogs();
     fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
         match shape {
             egui::Shape::Text(t) => out.push(t.galley.text().to_string()),

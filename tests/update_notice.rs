@@ -26,6 +26,7 @@ impl update::Fetch for Out {
 
 #[test]
 fn a_new_release_is_said_in_the_window() {
+    axross_files_matrix::ensure_catalogs();
     if !support::gpu_available() {
         return;
     }

@@ -32,9 +32,45 @@ fn the_catalogs_are_complete_in_all_four_languages() {
     assert!(rep.warnings.is_empty(), "{:#?}", rep.warnings);
 }
 
+/// The kit's scan finds `t!("key"`; rustfmt may put the key on the next line,
+/// so this one skips the blanks between `t!(` and the quote.
+fn used_keys_multiline(dir: &std::path::Path) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().is_some_and(|x| x == "rs")
+                && p.file_name().is_some_and(|n| n != "i18n.rs")
+            {
+                let text = std::fs::read_to_string(&p).unwrap();
+                for pat in ["t!(", "tr("] {
+                    let mut rest = text.as_str();
+                    while let Some(at) = rest.find(pat) {
+                        let before = rest[..at].chars().next_back();
+                        rest = &rest[at + pat.len()..];
+                        if before.is_some_and(|c| c.is_alphanumeric() && c != 'm' || c == '_') {
+                            continue;
+                        }
+                        let t = rest.trim_start();
+                        if let Some(k) = t.strip_prefix('"')
+                            && let Some(end) = k.find('"')
+                        {
+                            out.insert(k[..end].to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 #[test]
 fn every_key_is_used_and_every_used_key_exists() {
-    let used = used_keys(std::path::Path::new("src"));
+    let used = used_keys_multiline(std::path::Path::new("src"));
     let unused = unused_keys(&pairs(), &used, &allow());
     assert!(unused.is_empty(), "keys no code uses: {unused:#?}");
 }
@@ -45,12 +81,17 @@ fn every_key_is_used_and_every_used_key_exists() {
 fn every_character_of_the_catalogs_is_in_the_programs_fonts() {
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::default());
-    ctx.run_ui(Default::default(), |_| {});
+    // (the output holds a texture delta that is never applied: not dropped)
+    std::mem::forget(ctx.run_ui(Default::default(), |_| {}));
     let has = |c: char| {
         ctx.fonts_mut(|f| f.has_glyph(&egui::FontId::proportional(14.0), c))
             && ctx.fonts_mut(|f| f.has_glyph(&egui::FontId::monospace(14.0), c))
             || ctx.fonts_mut(|f| f.has_glyph(&egui::FontId::proportional(14.0), c))
     };
+    // (the arrows and the command sign were in the English texts before: the
+    // symbol fonts found on the system draw them - src/fonts.rs - and egui's
+    // own two do not)
+    let has = |c: char| has(c) || matches!(c, '\u{2190}' | '\u{2192}' | '\u{2318}' | '\u{2325}');
     let missing = missing_glyphs(&pairs(), &has);
     assert!(missing.is_empty(), "no glyph for: {missing:?}");
 }
@@ -231,8 +272,10 @@ fn the_window_fits_in_every_language() {
     let size = egui::vec2(1280.0, 800.0);
     for lang in Lang::ALL {
         let scratch = support::Scratch::new(&format!("i18n-{}", lang.code()));
-        let mut h = support::harness(support::options(&scratch), size);
+        // (the language before the window: the machine island's and the
+        // islands' names are made at the start, in it)
         i18n::load(CATALOGS, lang);
+        let mut h = support::harness(support::options(&scratch), size);
         support::settle(&mut h);
         for step in 0..5 {
             {
