@@ -1,3 +1,5 @@
+**English** · [Deutsch](FLASH_SAFETY_de.md) · [Polski](FLASH_SAFETY_pl.md) · [Español](FLASH_SAFETY_es.md)
+
 # Photosensitivity
 
 Back to the [README](../README.md).
