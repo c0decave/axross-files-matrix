@@ -45,7 +45,10 @@
 //! same file system), gets its mode, the old program stays as
 //! `<name>.previous` until the new one has started ([`cleanup_previous`]),
 //! then one rename puts the new one in place. Windows lets a running program
-//! be renamed, not overwritten: the old one is renamed to `.previous` first.
+//! be renamed, not overwritten: the old one is renamed to `.previous` first,
+//! and a first-start rollback moves the running program to
+//! `<name>.broken-<pid>` before `.previous` takes its name again (removed at
+//! a later start).
 //! A folder that cannot be written keeps the program as it is; the checked
 //! file is left in the cache folder, and the window says where.
 
@@ -1273,6 +1276,7 @@ pub const KEEP_PREVIOUS_SECS: u64 = 60;
 /// crash): `.axross-files-matrix-update-*` in `folder` an hour old (up
 /// to 512 MiB each, kept for good).
 pub fn cleanup_downloads(folder: &Path) {
+    cleanup_asides(folder);
     let Ok(entries) = fs::read_dir(folder) else {
         return;
     };
@@ -1292,6 +1296,73 @@ pub fn cleanup_downloads(folder: &Path) {
             .and_then(|t| t.elapsed().ok())
             .is_some_and(|age| age > std::time::Duration::from_secs(3600));
         if old {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// `<name>` + this + the process id: a broken program moved out of the way
+/// while it ran ([`put_previous_back`]).
+const ASIDE: &str = ".broken-";
+
+/// Where the running program is moved to while the old one takes its name.
+fn aside_of(target: &Path) -> PathBuf {
+    beside(target, &format!("{ASIDE}{}", std::process::id()))
+}
+
+/// The renames of [`put_previous_back`] (tests: a file system that behaves
+/// as Windows does).
+trait RollbackFs {
+    fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()>;
+}
+
+struct RealFs;
+
+impl RollbackFs for RealFs {
+    fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        crate::fspath::rename_over(from, to)
+    }
+}
+
+/// `.previous` put in place of *target*, the program that runs this very
+/// code. Windows refuses to replace a running program but lets it be
+/// renamed: there (*running_is_locked*) it is moved aside first, then
+/// `.previous` takes its name; the aside file goes at a later start
+/// ([`cleanup_asides`]). When the second step fails the program is moved
+/// back.
+fn put_previous_back(
+    fs: &dyn RollbackFs,
+    target: &Path,
+    previous: &Path,
+    running_is_locked: bool,
+) -> std::io::Result<()> {
+    if !running_is_locked {
+        return fs.rename(previous, target);
+    }
+    let aside = aside_of(target);
+    fs.rename(target, &aside)?;
+    fs.rename(previous, target).inspect_err(|_| {
+        let _ = fs.rename(&aside, target);
+    })
+}
+
+/// The programs a rollback moved aside (`axross-files-matrix*.broken-<pid>`
+/// in *folder*), once they no longer run: removed when they can be, else
+/// kept for the next start. Regular files only.
+fn cleanup_asides(folder: &Path) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some((stem, pid)) = name.rsplit_once(ASIDE) else {
+            continue;
+        };
+        if stem.starts_with("axross-files-matrix")
+            && !pid.is_empty()
+            && pid.bytes().all(|b| b.is_ascii_digit())
+            && entry.file_type().is_ok_and(|t| t.is_file())
+        {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -1463,6 +1534,15 @@ pub enum FirstStart {
 /// At the start of the program at *target* (version *current*): see
 /// [`first_start_of`].
 pub fn first_start(target: &Path, current: Version) -> FirstStart {
+    first_start_on(&RealFs, target, current, cfg!(windows))
+}
+
+fn first_start_on(
+    fs_ops: &dyn RollbackFs,
+    target: &Path,
+    current: Version,
+    running_is_locked: bool,
+) -> FirstStart {
     let marker = first_start_of(target);
     let Ok(text) = fs::read_to_string(&marker) else {
         return FirstStart::None;
@@ -1485,7 +1565,7 @@ pub fn first_start(target: &Path, current: Version) -> FirstStart {
         return FirstStart::None;
     }
     refuse(target, current);
-    match crate::fspath::rename_over(&previous, target) {
+    match put_previous_back(fs_ops, target, &previous, running_is_locked) {
         Ok(()) => FirstStart::RolledBack(target.to_path_buf()),
         Err(_) => FirstStart::None,
     }

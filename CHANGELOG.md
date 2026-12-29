@@ -22,6 +22,12 @@ Languages: German, English, Polish, Spanish
   before; `scripts/check_docs_i18n.py` checks their links, the quoted UI labels against the catalogs
   and the numbers against the English text.
 
+### Fixed
+- **Windows: the first-start rollback works.** It renamed the old program over the
+  running one, which Windows refuses; the broken version stayed. The running program is
+  now moved to `<name>.broken-<pid>` first (moved back if the old one cannot take its
+  place) and removed at a later start.
+
 ## 0.2.2 - 2026-12-14
 
 Logs, crash.log and thread dumps (`kill -USR1`, a watchdog for a hung window); a

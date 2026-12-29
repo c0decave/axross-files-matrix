@@ -1274,3 +1274,159 @@ fn the_updater_feature_decides_unless_the_marker_is_there() {
         assert_ne!(Install::current().kind, Kind::Packaged);
     }
 }
+
+/// A file system that behaves as Windows does, over real files: the running
+/// program cannot be replaced by a rename, but can be renamed away.
+struct WinFs {
+    running: Mutex<PathBuf>,
+    /// how many renames onto this path are still to be refused
+    fail_to: Mutex<(PathBuf, u32)>,
+    renames: Mutex<u32>,
+}
+
+impl WinFs {
+    fn new(running: &Path) -> WinFs {
+        WinFs {
+            running: Mutex::new(running.to_path_buf()),
+            fail_to: Mutex::new((PathBuf::new(), 0)),
+            renames: Mutex::new(0),
+        }
+    }
+}
+
+impl RollbackFs for WinFs {
+    fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        *self.renames.lock().unwrap() += 1;
+        let denied = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let mut running = self.running.lock().unwrap();
+        if to == running.as_path() {
+            return Err(denied());
+        }
+        let mut fail = self.fail_to.lock().unwrap();
+        if to == fail.0 && fail.1 > 0 {
+            fail.1 -= 1;
+            return Err(denied());
+        }
+        fs::rename(from, to)?;
+        if from == running.as_path() {
+            *running = to.to_path_buf();
+        }
+        Ok(())
+    }
+}
+
+/// A program whose first start never drew its window, its predecessor
+/// beside it.
+fn never_drew(dir: &Path) -> PathBuf {
+    let target = dir.join("axross-files-matrix.exe");
+    fs::write(&target, b"new").unwrap();
+    fs::write(previous_of(&target), b"old").unwrap();
+    fs::write(first_start_of(&target), "99.0.0\nstarting\n").unwrap();
+    target
+}
+
+#[test]
+fn windows_the_first_start_rollback_moves_the_running_program_aside_first() {
+    let dir = Scratch::new("update-win-rollback");
+    let target = never_drew(dir.path());
+    let previous = previous_of(&target);
+    let win = WinFs::new(&target);
+    // (renaming over the running program is what Windows refuses)
+    assert!(win.rename(&previous, &target).is_err());
+    assert_eq!(
+        first_start_on(&win, &target, Version(99, 0, 0), true),
+        FirstStart::RolledBack(target.clone())
+    );
+    assert_eq!(fs::read(&target).unwrap(), b"old");
+    assert!(!previous.exists());
+    assert_eq!(fs::read(aside_of(&target)).unwrap(), b"new");
+}
+
+#[test]
+fn windows_a_failed_second_step_puts_the_running_program_back() {
+    let dir = Scratch::new("update-win-restore");
+    let target = never_drew(dir.path());
+    let win = WinFs::new(&target);
+    *win.fail_to.lock().unwrap() = (target.clone(), 1);
+    assert_eq!(
+        first_start_on(&win, &target, Version(99, 0, 0), true),
+        FirstStart::None
+    );
+    assert_eq!(fs::read(&target).unwrap(), b"new");
+    assert_eq!(fs::read(previous_of(&target)).unwrap(), b"old");
+    assert!(!aside_of(&target).exists());
+}
+
+#[test]
+fn windows_a_program_that_cannot_be_moved_aside_is_left_alone() {
+    let dir = Scratch::new("update-win-noaside");
+    let target = never_drew(dir.path());
+    let win = WinFs::new(&target);
+    *win.fail_to.lock().unwrap() = (aside_of(&target), 1);
+    assert!(put_previous_back(&win, &target, &previous_of(&target), true).is_err());
+    assert_eq!(*win.renames.lock().unwrap(), 1, "nothing after the refusal");
+    assert_eq!(fs::read(&target).unwrap(), b"new");
+}
+
+#[test]
+fn elsewhere_the_rollback_is_one_plain_rename() {
+    let dir = Scratch::new("update-unix-rollback");
+    let target = never_drew(dir.path());
+    let win = WinFs::new(Path::new("/nowhere"));
+    assert!(put_previous_back(&win, &target, &previous_of(&target), false).is_ok());
+    assert_eq!(*win.renames.lock().unwrap(), 1);
+    assert_eq!(fs::read(&target).unwrap(), b"old");
+    assert!(!aside_of(&target).exists());
+}
+
+#[test]
+fn the_aside_files_of_a_rollback_are_removed_at_a_later_start() {
+    let dir = Scratch::new("update-asides");
+    let keep = [
+        "axross-files-matrix.exe",
+        "axross-files-matrix.exe.previous",
+        "axross-files-matrix.broken-",
+        "axross-files-matrix.broken-x1",
+        "other.broken-12",
+    ];
+    let gone = [
+        "axross-files-matrix.exe.broken-4242",
+        "axross-files-matrix.broken-7",
+    ];
+    for n in keep.iter().chain(gone.iter()) {
+        fs::write(dir.join(n), b"x").unwrap();
+    }
+    let folder = "axross-files-matrix.broken-9";
+    fs::create_dir(dir.join(folder)).unwrap();
+    // (a link of such a name is not the program moved aside)
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.join(keep[0]), dir.join("axross-files-matrix.broken-8"))
+        .unwrap();
+    cleanup_downloads(&dir);
+    let left = leftovers(&dir);
+    #[cfg(unix)]
+    assert!(
+        left.contains(&"axross-files-matrix.broken-8".to_string()),
+        "{left:?}"
+    );
+    for n in keep.iter().chain([&folder]) {
+        assert!(left.contains(&n.to_string()), "{n} stays: {left:?}");
+    }
+    for n in gone {
+        assert!(!left.contains(&n.to_string()), "{n} goes: {left:?}");
+    }
+}
+
+/// The real renames, this platform's own way (Windows CI: the locked one,
+/// though nothing runs from the scratch folder).
+#[test]
+fn the_real_first_start_rolls_back_on_this_platform() {
+    let dir = Scratch::new("update-first-start-real");
+    let target = never_drew(dir.path());
+    assert_eq!(
+        first_start(&target, Version(99, 0, 0)),
+        FirstStart::RolledBack(target.clone())
+    );
+    assert_eq!(fs::read(&target).unwrap(), b"old");
+    assert_eq!(aside_of(&target).exists(), cfg!(windows));
+}
