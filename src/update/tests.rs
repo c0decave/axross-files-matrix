@@ -939,7 +939,7 @@ fn updater(
 ) -> crate::update_ui::Updater {
     // (its notices are read: loaded here, whichever test runs first)
     crate::ensure_catalogs();
-    crate::update_ui::Updater::with_source(
+    let mut u = crate::update_ui::Updater::with_source(
         linux(dir),
         crate::update_ui::Source {
             web: github,
@@ -949,7 +949,9 @@ fn updater(
             network,
             current: Version(0, 15, 0),
         },
-    )
+    );
+    u.set_always(true);
+    u
 }
 
 /// Frames until the updater rests (no thread at work), at most 10 s.
