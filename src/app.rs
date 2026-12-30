@@ -1078,6 +1078,8 @@ pub struct App {
     /// and how many have begun.
     ui_fade_at: f32,
     ui_fade_id: u64,
+    /// The file chosen last frame: another one cross-fades.
+    faded_selected: Option<(usize, NodeId)>,
     /// The tests': the viewer's jumps shown at once, not half a second
     /// apart (the flash guard alone between them and the eye).
     pub viewer_jumps_free: bool,
@@ -1432,6 +1434,7 @@ impl App {
             drawn: Vec::new(),
             ui_fade_at: f32::MIN,
             ui_fade_id: 0,
+            faded_selected: None,
             viewer_jumps_free: false,
             ui_state: 0,
             overlay_kept: 0,
@@ -3106,7 +3109,7 @@ impl App {
                     if let Some(tint) = family_tint(&isl.source) {
                         Arc::make_mut(&mut inst).ground.color = tint;
                     }
-                    let morph = std::mem::take(&mut isl.morph_next) && calm;
+                    let morph = std::mem::take(&mut isl.morph_next);
                     match isl.city.as_ref().filter(|_| morph) {
                         // (the look changed: from what is shown, over a
                         // second)
@@ -3141,7 +3144,7 @@ impl App {
                         if let Some(tint) = tint {
                             Arc::make_mut(&mut inst).ground.color = tint;
                         }
-                        if std::mem::take(&mut isl.morph_next) && calm {
+                        if std::mem::take(&mut isl.morph_next) {
                             c.morph_to(inst, now_clock);
                         } else {
                             let old = std::mem::take(&mut c.inst);
@@ -3201,12 +3204,16 @@ impl App {
                 self.open_viewer();
             }
         }
-        // a change of look under way: a step further - or, the view moving
-        // meanwhile, finished at once ([`App::may_morph`])
+        // a change of look under way: a step further - or, one that moves
+        // boxes while the view moves, finished at once ([`App::may_morph`])
         let mut morphing = false;
         for isl in &mut self.islands {
             if let Some(c) = isl.city.as_mut()
-                && c.step_morph(if calm { now_clock } else { f32::MAX })
+                && c.step_morph(if calm || !c.morph.as_ref().is_some_and(|m| m.moves()) {
+                    now_clock
+                } else {
+                    f32::MAX
+                })
             {
                 morphing = true;
             }
@@ -4077,7 +4084,7 @@ impl App {
     }
 
     /// Whether the buildings may grow or shrink into a new look over a
-    /// second: only on the map and standing still. Flying - or in a
+    /// second (colours alone blend always): only on the map and standing still. Flying - or in a
     /// headset - the buildings beside the eye would sweep their lit edges
     /// across the view many times a second (C 17 by the flash meter, the
     /// guard not seeing lines so fine): the new look is there at once
@@ -6329,6 +6336,12 @@ impl App {
         let (_, globals) = self.update_frame_set(aspect);
         self.parts.lod_ms = t_lod.elapsed().as_secs_f32() * 1000.0;
         let overlay = render::OverlaySlot::default();
+        // (the wheel or a drag over the window's own drawing, not the city)
+        let scrolling = !response.hovered()
+            && !response.dragged()
+            && ui.input(|i| {
+                i.smooth_scroll_delta != egui::Vec2::ZERO || i.pointer.is_decidedly_dragging()
+            });
         let frame = Arc::new(FrameData {
             globals,
             instances: self.instances.clone(),
@@ -6344,6 +6357,7 @@ impl App {
                 self.cuts
             },
             moving: self.view_moving(),
+            scrolling,
             bloom: true,
             sky: true,
             overlay: overlay.clone(),

@@ -388,6 +388,18 @@ impl Morph {
         let t = ((now - self.start) / MORPH_SECONDS).clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
     }
+    /// Whether boxes grow or shrink on the way (false: colours alone).
+    pub fn moves(&self) -> bool {
+        let pairs = |a: &[Instance], b: &[Instance]| {
+            a.iter()
+                .zip(b)
+                .any(|(a, b)| a.pos[1] != b.pos[1] || a.size[1] != b.size[1])
+        };
+        pairs(&self.from.buildings, &self.to.buildings)
+            || pairs(&self.from.blocks, &self.to.blocks)
+            || pairs(&self.from.tiles, &self.to.tiles)
+            || pairs(&self.from.towers, &self.to.towers)
+    }
     pub fn done(&self, now: f32) -> bool {
         now - self.start >= MORPH_SECONDS
     }

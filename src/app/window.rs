@@ -211,6 +211,13 @@ impl App {
             }
             self.ui_state = state;
         }
+        // another file chosen: the inspector is laid out anew - its preview
+        // and lines move at once; cross-faded as any other change (a click
+        // or N picks at once still: nothing waits)
+        if self.selected != self.faded_selected {
+            self.faded_selected = self.selected;
+            self.cross_fade();
+        }
         // what egui drew: to the city's renderer, guarded with the city
         self.route_overlay(&ctx);
         // the adaptive level of detail: fewer boxes when frames are slow
