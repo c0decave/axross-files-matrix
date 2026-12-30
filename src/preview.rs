@@ -617,9 +617,9 @@ pub fn local_details(path: &Path) -> Details {
                 rows.push((
                     t!("pv.you_can"),
                     if m.permissions().readonly() {
-                        "read (the read-only attribute; the access lists are not read)".into()
+                        t!("pv.can.read_only")
                     } else {
-                        "read, write (the access lists are not read)".into()
+                        t!("pv.can.read_write")
                     },
                 ));
             }
@@ -645,10 +645,10 @@ pub fn local_details(path: &Path) -> Details {
 /// text.
 pub fn open_regular(path: &Path) -> std::io::Result<std::fs::File> {
     let not_regular = || {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "not a regular file: not opened",
-        )
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, {
+            crate::ensure_catalogs();
+            t!("open.not_regular")
+        })
     };
     #[cfg(target_os = "linux")]
     {
@@ -656,7 +656,8 @@ pub fn open_regular(path: &Path) -> std::io::Result<std::fs::File> {
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
         use std::os::unix::io::FromRawFd;
         let c = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| {
-            std::io::Error::new(std::io::ErrorKind::InvalidInput, "a NUL in the path")
+            crate::ensure_catalogs();
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, t!("open.nul"))
         })?;
         // SAFETY: a NUL-ended path; the descriptor is owned by the File
         let fd = unsafe {
@@ -676,10 +677,10 @@ pub fn open_regular(path: &Path) -> std::io::Result<std::fs::File> {
         if let Some(fs) = system_fs(&reference)
             && crate::systree::tree_of(path) != Some(fs)
         {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "a file of the system's own trees, reached through a link: not read",
-            ));
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, {
+                crate::ensure_catalogs();
+                t!("open.system_via_link")
+            }));
         }
         let f = std::fs::OpenOptions::new()
             .read(true)

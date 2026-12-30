@@ -480,7 +480,8 @@ fn read_local(
         if let Some(id) = want.id {
             let now = deep::id_of(&fd)?;
             if now != id {
-                return Err(std::io::Error::other("changed while it was read"));
+                crate::ensure_catalogs();
+                return Err(std::io::Error::other(t!("walk.changed")));
             }
         }
         deep::read(fd, cap, device, piece)
@@ -951,7 +952,8 @@ fn walk_local(
     let device = match std::fs::metadata(&root) {
         Ok(m) if m.is_dir() => cfg!(unix).then(|| device_of(&m)),
         Ok(_) => {
-            out.status(0, true, Some("not a folder".into()), true);
+            crate::ensure_catalogs();
+            out.status(0, true, Some(t!("walk.not_folder")), true);
             return;
         }
         Err(e) => {

@@ -680,7 +680,11 @@ pub fn island(m: &Machine) -> HwIsland {
         kv("packages", m.cpu.packages.to_string()),
         kv(
             "cores",
-            format!("{} physical, {} logical", m.cpu.physical, m.cpu.cores.len()),
+            t!(
+                "hw.v.cpus",
+                physical = m.cpu.physical,
+                logical = m.cpu.cores.len()
+            ),
         ),
     ];
     b.zone("CPU", socket, cpu_info);
@@ -698,7 +702,7 @@ pub fn island(m: &Machine) -> HwIsland {
             kv("logical core", c.id.to_string()),
             kv(
                 "physical core",
-                format!("{} of package {}", c.core, c.package),
+                t!("hw.v.core_of_package", core = c.core, package = c.package),
             ),
         ];
         if c.mhz > 0 {
@@ -708,7 +712,7 @@ pub fn island(m: &Machine) -> HwIsland {
             info.push(kv("max clock", format!("{} MHz", c.max_mhz)));
         }
         b.part(
-            &format!("core {}", c.id),
+            &t!("hw.v.core", n = c.id),
             r,
             height,
             FileType::Code,
@@ -732,7 +736,11 @@ pub fn island(m: &Machine) -> HwIsland {
         let filled = m.memory.modules.iter().filter(|x| x.size > 0).count();
         mem_info.push(kv(
             "slots",
-            format!("{} ({} filled)", m.memory.modules.len(), filled),
+            t!(
+                "hw.v.slots_filled",
+                slots = m.memory.modules.len(),
+                filled = filled
+            ),
         ));
     } else {
         mem_info.push(kv("modules", t!("hw.not_readable")));
@@ -740,10 +748,10 @@ pub fn island(m: &Machine) -> HwIsland {
     if m.memory.swap_total > 0 {
         mem_info.push(kv(
             "swap",
-            format!(
-                "{} of {} in use",
-                human_bytes(m.memory.swap_total - m.memory.swap_free),
-                human_bytes(m.memory.swap_total)
+            t!(
+                "hw.v.used_of",
+                used = human_bytes(m.memory.swap_total - m.memory.swap_free),
+                total = human_bytes(m.memory.swap_total)
             ),
         ));
     }
@@ -751,7 +759,7 @@ pub fn island(m: &Machine) -> HwIsland {
     let modules: Vec<MemModule> = if m.memory.modules.is_empty() {
         // (unknown modules: the memory as one block)
         vec![MemModule {
-            slot: "memory".into(),
+            slot: t!("hw.zone.memory"),
             size: m.memory.total,
             ..Default::default()
         }]
@@ -771,7 +779,7 @@ pub fn island(m: &Machine) -> HwIsland {
         };
         let mut info = vec![kv("slot", module.slot.clone())];
         if module.size == 0 {
-            info.push(kv("module", "empty"));
+            info.push(kv("module", t!("hw.v.empty")));
         } else {
             info.push(kv("size", human_bytes(module.size)));
         }
@@ -806,7 +814,7 @@ pub fn island(m: &Machine) -> HwIsland {
         ram.z0 + 6.0 + (ram.h() - 12.0) * share.clamp(0.02, 1.0),
     );
     b.part(
-        "memory in use",
+        &t!("hw.v.memory_in_use"),
         gauge,
         2.0,
         FileType::Document,
@@ -814,11 +822,11 @@ pub fn island(m: &Machine) -> HwIsland {
         Part::MemoryInUse,
         vec![kv(
             "in use",
-            format!(
-                "{} of {} ({:.0} %)",
-                human_bytes(used),
-                human_bytes(m.memory.total),
-                share * 100.0
+            t!(
+                "hw.v.share",
+                used = human_bytes(used),
+                total = human_bytes(m.memory.total),
+                percent = format!("{:.0}", share * 100.0)
             ),
         )],
     );
@@ -906,9 +914,9 @@ pub fn island(m: &Machine) -> HwIsland {
         info.push(kv(
             "medium",
             if d.rotational {
-                "spinning disk"
+                t!("hw.v.spinning")
             } else {
-                "solid state"
+                t!("hw.v.solid")
             },
         ));
         if !d.partitions.is_empty() {
@@ -949,8 +957,15 @@ pub fn island(m: &Machine) -> HwIsland {
         let r = Rect::new(x, panel.z0 + 3.0, x + 9.0, panel.z1 - 3.0);
         let mut info = vec![
             kv("interface", n.name.clone()),
-            kv("kind", if n.wireless { "wireless" } else { "wired" }),
-            kv("state", if n.up { "up" } else { "down" }),
+            kv(
+                "kind",
+                if n.wireless {
+                    t!("hw.v.wireless")
+                } else {
+                    t!("hw.v.wired")
+                },
+            ),
+            kv("state", if n.up { t!("hw.v.up") } else { t!("hw.v.down") }),
         ];
         if let Some(s) = n.speed {
             info.push(kv("speed", format!("{s} Mbit/s")));

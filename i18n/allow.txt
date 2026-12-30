@@ -52,3 +52,6 @@ identical-key pv.error
 identical-key vinfo.album
 identical-key vinfo.bits
 identical-key vinfo.format
+identical-key island.kind.system
+identical-key island.kind.backend
+identical-key island.size_in

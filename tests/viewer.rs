@@ -114,6 +114,7 @@ fn summary(b: &Body) -> String {
 
 #[test]
 fn every_kind_opens_the_same_local_and_remote() {
+    axross_files_matrix::ensure_catalogs();
     let s = Scratch::new("viewer-matrix");
     let cases = cases();
     let client = axross_files_matrix::memserve::serve(
@@ -154,6 +155,7 @@ fn every_kind_opens_the_same_local_and_remote() {
 
 #[test]
 fn what_each_viewer_shows() {
+    axross_files_matrix::ensure_catalogs();
     let p = Progress::default();
     let open = |name: &str, bytes: Vec<u8>| {
         viewer::open(&viewer::MemFile(bytes, "test".into()), name, &p).unwrap()
@@ -237,6 +239,7 @@ fn what_each_viewer_shows() {
 
 #[test]
 fn hostile_files_are_read_to_a_bound() {
+    axross_files_matrix::ensure_catalogs();
     let p = Progress::default();
     let open =
         |name: &str, bytes: Vec<u8>| viewer::open(&viewer::MemFile(bytes, "test".into()), name, &p);
@@ -304,6 +307,7 @@ fn hostile_files_are_read_to_a_bound() {
 
 #[test]
 fn a_dead_server_is_said_never_waited_for() {
+    axross_files_matrix::ensure_catalogs();
     // a remote read that fails (no such file): an error, not a hang
     let client = axross_files_matrix::memserve::serve(Vec::new()).unwrap();
     let remote = RemoteFile::new(
@@ -325,6 +329,7 @@ fn a_dead_server_is_said_never_waited_for() {
 
 #[test]
 fn the_samples_can_be_written_out() {
+    axross_files_matrix::ensure_catalogs();
     // (AFM_SAMPLES=DIR writes every case there: to check them with other
     // programs - sqlite3, a PDF reader, a player)
     let Some(dir) = std::env::var_os("AFM_SAMPLES") else {
@@ -339,6 +344,7 @@ fn the_samples_can_be_written_out() {
 
 #[test]
 fn a_file_given_is_opened() {
+    axross_files_matrix::ensure_catalogs();
     // (AFM_VIEW=FILE: what the viewer makes of a real file - a check by
     // hand against databases, PDFs and sounds made by other programs)
     let Some(path) = std::env::var_os("AFM_VIEW") else {
@@ -356,6 +362,7 @@ fn a_file_given_is_opened() {
 
 #[test]
 fn a_server_that_hands_out_a_byte_at_a_time_is_given_up_on() {
+    axross_files_matrix::ensure_catalogs();
     // a server that answers every read with one byte, saying there is
     // more: the reading gives up after a few such answers (no million
     // round trips), and a cancel is heard between any two of them
@@ -391,6 +398,7 @@ fn a_server_that_hands_out_a_byte_at_a_time_is_given_up_on() {
 
 #[test]
 fn an_axross_that_ignores_the_offset_is_named() {
+    axross_files_matrix::ensure_catalogs();
     // axross before 0.15.177 reads from the start whatever the offset: the
     // second window would be the first again - said, not shown as content
     use axross_files_matrix::memserve::{Mode, serve_as};
@@ -428,6 +436,7 @@ fn an_axross_that_ignores_the_offset_is_named() {
 
 #[test]
 fn a_fifo_or_a_device_is_never_opened_and_the_size_is_not_asked_on_the_ui_thread() {
+    axross_files_matrix::ensure_catalogs();
     // the check and the open are one (O_NOFOLLOW | O_NONBLOCK, then
     // fstat): a fifo swapped in after the walk never blocks the reading;
     // LocalFile::at asks nothing of the disk
@@ -464,6 +473,7 @@ fn a_fifo_or_a_device_is_never_opened_and_the_size_is_not_asked_on_the_ui_thread
 
 #[test]
 fn the_demos_archives_open() {
+    axross_files_matrix::ensure_catalogs();
     // the demo's files come from its own server, their sizes not known
     // from a walk: asked of it, and the ZIP's end found (they said "its
     // size is not known")
@@ -500,6 +510,7 @@ fn the_demos_archives_open() {
 /// in the file's own encoding (review 8: it came garbled, cut at a byte).
 #[test]
 fn a_wide_text_reads_the_same_past_its_first_window() {
+    axross_files_matrix::ensure_catalogs();
     let line = "abc 上海 def ünï";
     for (what, mark, enc) in [
         (
@@ -563,6 +574,7 @@ fn a_wide_text_reads_the_same_past_its_first_window() {
 /// escapes (review 8: a title "U+202E txt.exe" reached the panel raw).
 #[test]
 fn a_file_s_own_words_are_shown_as_safe_text() {
+    axross_files_matrix::ensure_catalogs();
     let bad = |s: &str| {
         s.chars()
             .any(|c| c == '\u{202e}' || (c.is_control() && c != '\n' && c != '\t'))
@@ -620,6 +632,7 @@ fn a_file_s_own_words_are_shown_as_safe_text() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_folder_swapped_for_a_link_into_proc_is_not_read_through() {
+    axross_files_matrix::ensure_catalogs();
     let s = Scratch::new("viewer-proc-swap");
     let dir = s.0.clone();
     std::os::unix::fs::symlink("/proc/self", dir.join("sub")).unwrap();

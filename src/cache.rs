@@ -348,10 +348,10 @@ pub fn make_private_dir(dir: &Path) -> std::io::Result<()> {
             .map_err(|e| {
                 if e.raw_os_error() == Some(libc::ELOOP) || e.raw_os_error() == Some(libc::ENOTDIR)
                 {
-                    std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        "a link of another user's, or a file, stands in the folder's place",
-                    )
+                    std::io::Error::new(std::io::ErrorKind::PermissionDenied, {
+                        crate::ensure_catalogs();
+                        t!("cache.in_the_way")
+                    })
                 } else {
                     e
                 }
@@ -363,10 +363,10 @@ pub fn make_private_dir(dir: &Path) -> std::io::Result<()> {
             use std::os::unix::fs::MetadataExt;
             // SAFETY: geteuid only reads the process's id
             if meta.uid() != unsafe { libc::geteuid() } {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    "the folder belongs to another user",
-                ));
+                return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, {
+                    crate::ensure_catalogs();
+                    t!("cache.foreign")
+                }));
             }
         }
         let mode = meta.permissions().mode() & 0o777;

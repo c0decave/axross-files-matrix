@@ -192,11 +192,8 @@ impl Updater {
         // "changed since this program started")
         if self.install.replaced() {
             if !std::mem::replace(&mut self.replaced, true) {
-                self.notice = Some(
-                    "axross-files-matrix was updated by another copy meanwhile: \
-                     restart it to use the new one"
-                        .into(),
-                );
+                crate::ensure_catalogs();
+                self.notice = Some(t!("update.replaced"));
             }
             return;
         }

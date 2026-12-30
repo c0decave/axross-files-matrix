@@ -651,17 +651,17 @@ pub fn save(path: &Path, s: &Settings) -> std::io::Result<()> {
             match target {
                 Some(t) => path = t,
                 None => {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        "the settings file is a link to a file that is not the user's own",
-                    ));
+                    return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, {
+                        crate::ensure_catalogs();
+                        t!("settings_file.link_not_own")
+                    }));
                 }
             }
         } else if !crate::cache::own(&m) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "the settings file is not the user's own",
-            ));
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, {
+                crate::ensure_catalogs();
+                t!("settings_file.not_own")
+            }));
         }
     }
     let path = path.as_path();

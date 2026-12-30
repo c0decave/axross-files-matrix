@@ -194,6 +194,23 @@ pub enum McpState {
     },
 }
 
+/// Why axross's server is not there, when this program says so itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ServerEnd {
+    Ended,
+    GaveUp(u32),
+}
+
+impl ServerEnd {
+    fn words(self) -> String {
+        let said = match self {
+            ServerEnd::Ended => t!("error.server.ended"),
+            ServerEnd::GaveUp(n) => gave_up_server(n),
+        };
+        shown_reason(&said)
+    }
+}
+
 /// What the search for axross's server found: the client, how it was
 /// started, its backends and saved profiles.
 type McpFound = (
@@ -732,7 +749,19 @@ fn shown_title(isl: &Island) -> String {
     };
     match crate::anon::style() {
         crate::anon::Style::Replace if isl.hw.is_none() => crate::anon::text(&isl.title, kind),
-        _ => format!("{kind} {}", isl.id),
+        _ => format!("{} {}", anon_kind_words(kind), isl.id),
+    }
+}
+
+/// An island's kind in the language (the made-up names keep the English
+/// word: they are the same in every language).
+fn anon_kind_words(kind: &str) -> String {
+    match kind {
+        "this computer" => t!("island.kind.computer"),
+        "system" => t!("island.kind.system"),
+        "backend" => t!("island.kind.backend"),
+        "disk" => t!("island.kind.disk"),
+        _ => t!("island.kind.island"),
     }
 }
 
@@ -1098,6 +1127,8 @@ pub struct App {
     /// taken away): the window is started again ([`device_lost`]).
     pub device_lost: Arc<std::sync::atomic::AtomicBool>,
     device_lost_handled: bool,
+    /// Why the server is gone (with [`McpState::Failed`]).
+    server_end: Option<ServerEnd>,
     updater: Updater,
     captured: bool,
     started: Instant,
@@ -1443,6 +1474,7 @@ impl App {
             unsaved_said: false,
             device_lost: Default::default(),
             device_lost_handled: false,
+            server_end: None,
             updater,
             captured: false,
             started: Instant::now(),
@@ -1543,26 +1575,24 @@ impl App {
         };
         if let settings::Loaded::Salvaged { keys, backup } = &loaded {
             let kept = backup.as_ref().map_or(String::new(), |b| {
-                format!(
-                    "; the file as it was is kept as {}",
-                    shown_path(b.as_os_str())
-                )
+                t!("settings_file.kept_as", path = shown_path(b.as_os_str()))
             });
-            app.toast(format!(
-                "Some settings were not understood and have their defaults: {}{kept}",
-                shortlist(keys, 6)
+            app.toast(t!(
+                "settings_file.salvaged",
+                keys = shortlist(keys, 6),
+                kept = kept
             ));
         }
         if let settings::Loaded::NotOurs(p) = &loaded {
-            app.toast(format!(
-                "The settings file is not read: {} is not yours alone - not your own, open to others' writing, or reached through a link that is not yours (the defaults are used)",
-                shown_path(p.as_os_str())
+            app.toast(t!(
+                "settings_file.not_ours",
+                path = shown_path(p.as_os_str())
             ));
         }
         if let settings::Loaded::SetAside(p) = loaded {
-            app.toast(format!(
-                "The settings file could not be read; set aside as {}",
-                shown_path(p.as_os_str())
+            app.toast(t!(
+                "settings_file.set_aside",
+                path = shown_path(p.as_os_str())
             ));
         }
         app.ask_mode_open = app.settings.ask_mode_before_flight;
@@ -1948,7 +1978,7 @@ impl App {
                         kind,
                         root: root.clone(),
                     },
-                    kind.title().into(),
+                    kind.title(),
                     Ring::System,
                 );
                 // (never cached: they change, and say who runs what)
@@ -2075,10 +2105,12 @@ impl App {
             self.server_restarts = count;
             if let Some(wait) = wait {
                 self.mcp = McpState::Failed(t!("error.server.ended"));
+                self.server_end = Some(ServerEnd::Ended);
                 self.server_restart_at = Some(Instant::now() + wait);
                 self.toast(t!("toast.server_ended"));
             } else {
                 self.mcp = McpState::Failed(gave_up_server(self.server_restarts - 1));
+                self.server_end = Some(ServerEnd::GaveUp(self.server_restarts - 1));
                 self.server_restart_at = None;
                 self.toast(t!("toast.server_keeps_ending"));
             }
@@ -2673,9 +2705,9 @@ impl App {
         let text = text.trim().to_string();
         let path = expand_home(&text, dirs::home_dir().as_deref());
         if !path.is_absolute() {
-            self.toast(format!(
-                "{}: give the whole path (from / or ~)",
-                shown_path(std::ffi::OsStr::new(&text))
+            self.toast(t!(
+                "toast.whole_path",
+                path = shown_path(std::ffi::OsStr::new(&text))
             ));
             return;
         }
@@ -3344,6 +3376,7 @@ impl App {
                 Bg::Mcp(_, Err(None)) => self.mcp = McpState::NotFound,
                 Bg::Mcp(_, Err(Some(e))) => {
                     self.mcp = McpState::Failed(e);
+                    self.server_end = None;
                     if self.stale_systems.is_some() {
                         // (a start again after the server ended: once more,
                         // later - a few times)
@@ -3353,6 +3386,7 @@ impl App {
                                 Some(Instant::now() + server_backoff(self.server_restarts));
                         } else {
                             self.mcp = McpState::Failed(gave_up_server(self.server_restarts - 1));
+                            self.server_end = Some(ServerEnd::GaveUp(self.server_restarts - 1));
                         }
                     }
                 }
@@ -3393,10 +3427,10 @@ impl App {
                 Bg::CachePruned(pruned, usage) => {
                     self.cache_usage = Some(usage);
                     if pruned.files > 0 && self.cache_clearing {
-                        self.toast(format!(
-                            "The cache is cleared: {} files, {}",
-                            pruned.files,
-                            hw::human_bytes(pruned.bytes)
+                        self.toast(t!(
+                            "toast.cache_cleared",
+                            files = files_n(pruned.files as u64),
+                            size = hw::human_bytes(pruned.bytes)
                         ));
                     }
                     self.cache_clearing = false;
@@ -4141,7 +4175,7 @@ impl App {
         // view past the flash rule (tests/vr_gpu.rs); at once it is one
         // change of the picture, on the look's clock)
         self.relayout_all(!self.opts.headset);
-        self.toast(format!("Heights: {}", size_mode_words(m)));
+        self.toast(t!("toast.heights", mode = size_mode_words(m)));
     }
 
     /// The true and logarithmic scales per island (or one over the city).
@@ -5487,7 +5521,10 @@ impl App {
                         if let Some(n) = name {
                             self.cancel_system(&n);
                         }
-                        self.toast(format!("{}: cancelled", shown_text(&f.what, "place", 80)));
+                        self.toast(t!(
+                            "toast.cancelled",
+                            what = shown_text(&f.what, "place", 80)
+                        ));
                     } else {
                         self.selected = None;
                         self.sel_box = None;
@@ -5583,16 +5620,17 @@ impl App {
             });
         }
         let _ = self.save_settings();
-        self.toast(format!(
-            "Saved spot {n}: {}",
-            shown_text(&label, "spot", 80)
+        self.toast(t!(
+            "toast.spot_saved",
+            n = n,
+            label = shown_text(&label, "spot", 80)
         ));
     }
 
     pub fn jump_spot(&mut self, n: usize) {
         self.moves_asked += 1;
         let Some(Some(s)) = self.settings.bookmarks.get(n - 1).cloned() else {
-            self.toast(format!("No spot {n} yet (Ctrl+{n} saves one)"));
+            self.toast(t!("toast.no_spot", n = n));
             return;
         };
         if let Some(system) = &s.system {
@@ -5695,7 +5733,7 @@ impl App {
             .as_deref()
             .and_then(crate::systree::open_refused)
         {
-            self.toast(format!("Not opened: {why}"));
+            self.toast(t!("toast.not_opened", why = why));
             return;
         }
         if !self.can_open(how) {
@@ -5708,14 +5746,11 @@ impl App {
                     Axross::Ready(p) => p.clone(),
                     other => {
                         let why = match other {
-                            Axross::Looking => "axross is still being looked for".to_string(),
-                            Axross::Missing => {
-                                "axross is not installed (not on the PATH)".to_string()
+                            Axross::Looking => t!("open.axross_looking"),
+                            Axross::Missing => t!("open.axross_missing"),
+                            Axross::TooOld(p) => {
+                                t!("open.axross_old", path = shown_path(p.as_os_str()))
                             }
-                            Axross::TooOld(p) => format!(
-                                "the axross at {} is too old to open a path (that needs axross 0.15.186 or later)",
-                                shown_path(p.as_os_str())
-                            ),
                             Axross::Ready(_) => unreachable!(),
                         };
                         self.open_ask = Some(OpenAsk::NoAxross { why, path: local });
@@ -5733,10 +5768,7 @@ impl App {
                             profile,
                             &isl.tree.remote_path_bytes(root, node),
                         ),
-                        None => Err(format!(
-                            "{} has no saved profile: axross cannot open it by name",
-                            shown_title(isl)
-                        )),
+                        None => Err(t!("open.no_profile", title = shown_title(isl))),
                     },
                     _ => return,
                 };
@@ -5803,7 +5835,7 @@ impl App {
     fn open_default(&mut self, path: &std::path::Path, id: Option<open::Identity>) {
         // (the hard guard, whatever asked)
         if let Some(why) = crate::systree::open_refused(path) {
-            self.toast(format!("Not opened: {why}"));
+            self.toast(t!("toast.not_opened", why = why));
             return;
         }
         let path = path.to_path_buf();
@@ -5821,10 +5853,7 @@ impl App {
 
     fn open_rechecked(&mut self, path: PathBuf, same: bool) {
         if !same {
-            self.toast(format!(
-                "{} changed since it was checked (another file or a link in its place): not opened",
-                shown_path(path.as_os_str())
-            ));
+            self.toast(t!("open.changed", path = shown_path(path.as_os_str())));
             return;
         }
         match open::system_via(self.opts.opener.as_deref(), &path) {
@@ -6066,7 +6095,7 @@ impl App {
                     self.launch(Launch {
                         program: ax,
                         args: vec![arg],
-                        label: "axross's connection manager".into(),
+                        label: t!("open.connection_manager"),
                     });
                 }
             } else {
@@ -6420,10 +6449,10 @@ impl App {
             if self.time() - at < 1.5 {
                 // (the wheel's speed, said where it is looked at - not only
                 // in the status line)
-                let text = format!(
-                    "speed ×{:.1} · {:.0} m/s here",
-                    self.camera.speed / 25.0,
-                    self.speed_said_now()
+                let text = t!(
+                    "toast.speed",
+                    factor = format!("{:.1}", self.camera.speed / 25.0),
+                    speed = format!("{:.0}", self.speed_said_now())
                 );
                 let painter = ui.painter_at(rect);
                 let galley = painter.layout_no_wrap(
@@ -6919,33 +6948,36 @@ impl App {
                 .get(name)
                 .is_some_and(|l| l.state == SysState::Connecting)
         {
-            s.push_str("  · connecting…");
+            s.push_str(&format!("  · {}", t!("system.state.connecting")));
             return s;
         }
         if isl.from_cache.is_some() && isl.status.error.is_some() {
-            s.push_str("  · cached (cannot be read now)");
+            s.push_str(&format!("  · {}", t!("island.cached_unreadable")));
         } else if let Some(e) = &isl.status.error {
             // (an error may name the path: anonymous, only that it failed)
             let short: String = if crate::anon::on() {
-                "could not be read".into()
+                t!("dump.unreadable")
             } else {
                 e.chars().take(70).collect()
             };
-            s.push_str(&format!("  · failed: {short}"));
+            s.push_str(&format!(
+                "  · {}",
+                t!("system.state.failed", reason = short)
+            ));
         } else if isl.status.done && isl.tree.len() <= 1 && isl.hw.is_none() {
-            s.push_str("  · empty: nothing in it");
+            s.push_str(&format!("  · {}", t!("island.empty")));
         } else if isl.from_cache.is_some() {
-            s.push_str("  · cached, walking");
+            s.push_str(&format!("  · {}", t!("island.cached_walking")));
         } else if !isl.status.done && isl.hw.is_none() && (system.is_none() || isl.walker.is_some())
         {
             s.push_str(&format!("  · {} …", isl.status.entries));
         }
         let files = isl.tree.root().count;
         if isl.status.unknown_sizes > 0 && isl.status.unknown_sizes * 2 >= u64::from(files.max(1)) {
-            s.push_str("  · sizes unknown: equal footprints");
+            s.push_str(&format!("  · {}", t!("island.sizes_unknown")));
         }
         if isl.status.lazy {
-            s.push_str("  · read as approached");
+            s.push_str(&format!("  · {}", t!("island.read_near")));
         }
         s
     }
@@ -6968,9 +7000,12 @@ impl App {
         }
         match n.kind {
             Kind::Dir => format!(
-                "{name}/  {} in {}",
-                hw::human_bytes(n.total),
-                files_n(u64::from(n.count))
+                "{name}/  {}",
+                t!(
+                    "island.size_in",
+                    size = hw::human_bytes(n.total),
+                    files = files_n(u64::from(n.count))
+                )
             ),
             _ => format!("{name}  {}", hw::human_bytes(n.size)),
         }
@@ -8390,18 +8425,13 @@ impl App {
             McpState::Connected {
                 systems: Err(e), ..
             } => return Err(e.clone()),
-            McpState::Looking => return Err("looking for axross's MCP server…".into()),
-            McpState::Off => return Err("axross's MCP server is off (Settings)".into()),
+            McpState::Looking => return Err(t!("teleport.mcp_looking")),
+            McpState::Off => return Err(t!("teleport.mcp_off")),
             McpState::NotFound => {
-                return Err(
-                    "axross's MCP server was not found: no saved connections to show".into(),
-                );
+                return Err(t!("teleport.mcp_not_found"));
             }
             McpState::Failed(e) => {
-                return Err(format!(
-                    "axross's MCP server could not be started: {}",
-                    shown_reason(e)
-                ));
+                return Err(t!("sources.mcp.not_started", reason = shown_reason(e)));
             }
         };
         let fresh = self.tp_cache.key == (self.systems_version, self.teleport_filter.clone())
@@ -8433,10 +8463,7 @@ impl App {
             let host = shown_text(&p.host.clone().unwrap_or_default(), "host", 200);
             let shown = shown_text(&p.name, "system", 200);
             let state = if stale {
-                SysState::Unavailable(
-                    "axross's server ended: the list as it was last known; it is being started again"
-                        .into(),
-                )
+                SysState::Unavailable(t!("teleport.server_ended"))
             } else {
                 self.system_state_with(&p.name, island_of.get(p.name.as_str()).copied(), p)
             };
@@ -9228,10 +9255,11 @@ impl App {
                         );
                     }
                     McpState::Failed(e) => {
-                        let said = if e.starts_with(&t!("error.server.prefix")) {
-                            shown_reason(e)
-                        } else {
-                            t!("sources.mcp.not_started", reason = shown_reason(e))
+                        // (our own words are made now: the language may have
+                        // changed since the server ended)
+                        let said = match self.server_end {
+                            Some(end) => end.words(),
+                            None => t!("sources.mcp.not_started", reason = shown_reason(e)),
                         };
                         ui.label(RichText::new(said).color(t.warn));
                         if ui.button(t!("sources.try_again")).clicked() {

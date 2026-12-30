@@ -272,19 +272,24 @@ pub fn clean_text(text: &str, max: usize) -> String {
 /// is not plain or whose URL is not the release's own download URL is left
 /// out; a draft, a pre-release or a tag that is no `vX.Y.Z` is refused.
 pub fn parse_release(body: &[u8]) -> Result<Release, String> {
-    let data: Value =
-        serde_json::from_slice(body).map_err(|_| "GitHub's answer is not JSON".to_string())?;
+    crate::ensure_catalogs();
+    let data: Value = serde_json::from_slice(body).map_err(|_| t!("update.err.not_json"))?;
     let tag = data
         .get("tag_name")
         .and_then(Value::as_str)
-        .ok_or("the release has no tag")?;
+        .ok_or_else(|| t!("update.err.no_tag"))?;
     let version = Version::parse(tag)
         .filter(|v| tag == format!("v{v}"))
-        .ok_or_else(|| format!("the release's tag {:?} is no version", clean_text(tag, 40)))?;
+        .ok_or_else(|| {
+            t!(
+                "update.err.tag_not_version",
+                tag = format!("{:?}", clean_text(tag, 40))
+            )
+        })?;
     if data.get("draft").and_then(Value::as_bool) == Some(true)
         || data.get("prerelease").and_then(Value::as_bool) == Some(true)
     {
-        return Err("the latest release is a draft or a pre-release".into());
+        return Err(t!("update.err.draft"));
     }
     let mut assets = Vec::new();
     for raw in data
@@ -422,28 +427,29 @@ impl Install {
                 let _ = fs::remove_file(&probe);
                 None
             }
-            Err(e) => Some(format!("{} cannot be written ({e})", folder.display())),
+            Err(e) => {
+                crate::ensure_catalogs();
+                Some(t!(
+                    "update.err.unwritable",
+                    folder = folder.display().to_string(),
+                    error = e.to_string()
+                ))
+            }
         }
     }
 
     /// Why this program is not updated here (None: it is).
     pub fn why_not(&self) -> Option<String> {
+        crate::ensure_catalogs();
         match self.kind {
-            Kind::Cargo => Some(
-                "installed with cargo: update with \"cargo install axross-files-matrix\"".into(),
-            ),
-            Kind::Source => {
-                Some("a build from the source tree: update the checkout and build again".into())
-            }
-            Kind::Unsupported => Some(format!(
-                "the releases have no program for {} on {}",
-                self.os, self.arch
+            Kind::Cargo => Some(t!("update.why.cargo")),
+            Kind::Source => Some(t!("update.why.source")),
+            Kind::Unsupported => Some(t!(
+                "update.why.unsupported",
+                os = self.os.to_string(),
+                arch = self.arch.to_string()
             )),
-            Kind::Packaged => Some(
-                "installed by a package (built without the updater): \
-                 update it with the package manager"
-                    .into(),
-            ),
+            Kind::Packaged => Some(t!("update.why.packaged")),
             _ => None,
         }
     }
@@ -570,14 +576,14 @@ pub trait Fetch: Send + Sync {
 pub fn allowed_url(url: &str) -> Result<&str, String> {
     let rest = url
         .strip_prefix("https://")
-        .ok_or_else(|| "not an https address".to_string())?;
+        .ok_or_else(|| t!("update.err.not_https"))?;
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.contains('@') {
-        return Err("an address with a user name".into());
+        return Err(t!("update.err.user"));
     }
     let host = match authority.rsplit_once(':') {
         Some((host, "443")) => host,
-        Some(_) => return Err("an address with a port".into()),
+        Some(_) => return Err(t!("update.err.port")),
         None => authority,
     };
     ALLOWED_HOSTS
@@ -596,6 +602,7 @@ pub fn fetch_into(
     sink: &mut dyn FnMut(&[u8]) -> Result<(), String>,
     cancel: &AtomicBool,
 ) -> Result<u64, String> {
+    crate::ensure_catalogs();
     let mut url = url.to_string();
     for _ in 0..=MAX_REDIRECTS {
         let host = allowed_url(&url)?.to_string();
@@ -604,29 +611,36 @@ pub fn fetch_into(
             url = reply
                 .location
                 .filter(|l| l.starts_with("https://"))
-                .ok_or_else(|| format!("{host} redirected without an https address"))?;
+                .ok_or_else(|| t!("update.err.redirect", host = host.as_str()))?;
             continue;
         }
         match reply.status {
             200 => {}
             403 | 429 => {
-                return Err(format!(
-                    "{host} refused ({}): perhaps too many checks; try again in an hour",
-                    reply.status
+                return Err(t!(
+                    "update.err.refused",
+                    host = host.as_str(),
+                    status = reply.status
                 ));
             }
-            404 => return Err(format!("{host}: not found (404)")),
-            status => return Err(format!("{host} answered {status}")),
+            404 => return Err(t!("update.err.not_found", host = host.as_str())),
+            status => {
+                return Err(t!(
+                    "update.err.status",
+                    host = host.as_str(),
+                    status = status
+                ));
+            }
         }
         if reply.length.is_some_and(|n| n > max) {
-            return Err(format!("{host}: the file is larger than {max} bytes"));
+            return Err(t!("update.err.too_large", host = host.as_str(), max = max));
         }
         let mut body = reply.body;
         let mut buf = vec![0u8; CHUNK];
         let mut total = 0u64;
         loop {
             if cancel.load(Ordering::Relaxed) {
-                return Err("cancelled".into());
+                return Err(t!("view.cancelled"));
             }
             let n = body.read(&mut buf).map_err(|e| format!("{host}: {e}"))?;
             if n == 0 {
@@ -634,7 +648,7 @@ pub fn fetch_into(
             }
             total += n as u64;
             if total > max {
-                return Err(format!("{host}: the file is larger than {max} bytes"));
+                return Err(t!("update.err.too_large", host = host.as_str(), max = max));
             }
             sink(&buf[..n])?;
         }
@@ -719,10 +733,12 @@ pub fn latest(fetch: &dyn Fetch) -> Result<Release, String> {
 
 /// *signature* is a valid Ed25519 signature of *data* by one of *keys*.
 pub fn verify_signature(data: &[u8], signature: &[u8], keys: &[[u8; 32]]) -> Result<(), String> {
+    crate::ensure_catalogs();
     if signature.len() as u64 != SIG_BYTES {
-        return Err(format!(
-            "{SIG_NAME} is {} bytes, not an Ed25519 signature",
-            signature.len()
+        return Err(t!(
+            "update.err.signature_size",
+            file = SIG_NAME,
+            bytes = signature.len()
         ));
     }
     // (a weak key - the all-zero placeholder, a small-order point or a
@@ -730,9 +746,7 @@ pub fn verify_signature(data: &[u8], signature: &[u8], keys: &[[u8; 32]]) -> Res
     // forge a signature that ring accepts - SPEC.md R6; none left: refused)
     let usable: Vec<&[u8; 32]> = keys.iter().filter(|k| !weak_key(k)).collect();
     if usable.is_empty() {
-        return Err(format!(
-            "no usable release key is pinned (an all-zero, small-order or non-canonical key is none): {SUMS_NAME} not trusted"
-        ));
+        return Err(t!("update.err.no_key", file = SUMS_NAME));
     }
     let ok = usable.iter().any(|key| {
         ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &key[..])
@@ -742,9 +756,7 @@ pub fn verify_signature(data: &[u8], signature: &[u8], keys: &[[u8; 32]]) -> Res
     if ok {
         Ok(())
     } else {
-        Err(format!(
-            "{SUMS_NAME} is not signed with axross-files-matrix's release key"
-        ))
+        Err(t!("update.err.bad_signature", file = SUMS_NAME))
     }
 }
 
@@ -859,37 +871,45 @@ pub fn download(
     cancel: &AtomicBool,
 ) -> Result<Downloaded, String> {
     if release.version <= current {
-        return Err(format!(
-            "{} is not newer than this program ({current})",
-            release.version
+        return Err(t!(
+            "update.err.not_newer",
+            version = release.version.to_string(),
+            current = current.to_string()
         ));
     }
     if let Some(why) = install.why_not() {
         return Err(why);
     }
-    let name = asset_name(install, release.version).ok_or("no release file for this program")?;
+    let name = asset_name(install, release.version).ok_or_else(|| t!("update.err.no_file"))?;
     let asset = release
         .asset(&name)
-        .ok_or_else(|| format!("the release has no {name}"))?;
+        .ok_or_else(|| t!("update.err.no_asset", file = name.as_str()))?;
     let (sums_asset, sig_asset) = match (release.asset(SUMS_NAME), release.asset(SIG_NAME)) {
         (Some(s), Some(g)) => (s, g),
-        _ => return Err(format!("the release is not signed (no {SIG_NAME})")),
+        _ => return Err(t!("update.err.unsigned", file = SIG_NAME)),
     };
     let signature = fetch_bytes(fetch, &sig_asset.url, SIG_BYTES)?;
     let sums = fetch_bytes(fetch, &sums_asset.url, MAX_SUMS_BYTES)?;
     verify_signature(&sums, &signature, keys)?;
-    let sums =
-        parse_sums(std::str::from_utf8(&sums).map_err(|_| format!("{SUMS_NAME} is not text"))?)?;
-    let expected = *sums
-        .get(&name)
-        .ok_or_else(|| format!("{SUMS_NAME} has no entry for {name}"))?;
+    let sums = parse_sums(
+        std::str::from_utf8(&sums).map_err(|_| t!("update.err.not_text", file = SUMS_NAME))?,
+    )?;
+    let expected = *sums.get(&name).ok_or_else(|| {
+        t!(
+            "update.err.no_entry",
+            file = SUMS_NAME,
+            name = name.as_str()
+        )
+    })?;
     if asset.digest.is_some_and(|d| d != expected) {
-        return Err(format!("GitHub's digest of {name} is not the signed one"));
+        return Err(t!("update.err.digest", name = name.as_str()));
     }
     if asset.size == 0 || asset.size > MAX_ASSET_BYTES {
-        return Err(format!(
-            "{name} is {} bytes; at most {MAX_ASSET_BYTES} are fetched",
-            asset.size
+        return Err(t!(
+            "update.err.asset_size",
+            name = name.as_str(),
+            bytes = asset.size,
+            max = MAX_ASSET_BYTES
         ));
     }
     // (the folder cannot be written and the checked file is in the cache
@@ -1167,34 +1187,35 @@ pub fn install(
     downloaded: &Downloaded,
     test: impl Fn(&Path, Version) -> Result<(), String>,
 ) -> Result<Installed, String> {
+    crate::ensure_catalogs();
     if !downloaded.in_place {
-        return Err(format!(
-            "the program's folder cannot be written; the new program is in {}",
-            downloaded.path.display()
+        return Err(t!(
+            "update.err.saved_elsewhere",
+            path = downloaded.path.display().to_string()
         ));
     }
     if sha256_of(&downloaded.path).map_err(|e| e.to_string())? != downloaded.sha256 {
         let _ = fs::remove_file(&downloaded.path);
-        return Err("the downloaded file changed since it was checked".into());
+        return Err(t!("update.err.download_changed"));
     }
     let target = &downloaded.target;
     // (one copy at a time puts a program in place)
     let _lock = Lock::take(target)?;
     if downloaded.seen.is_some() && seen(target) != downloaded.seen {
         let _ = fs::remove_file(&downloaded.path);
-        return Err(format!(
-            "{} changed since this program started (another one updated it): \
-             it is the new program already",
-            target.display()
+        return Err(t!(
+            "update.err.already",
+            path = target.display().to_string()
         ));
     }
     if let Err(why) = test(&downloaded.path, downloaded.version) {
         let _ = fs::remove_file(&downloaded.path);
         // (never put in place by itself again)
         refuse(target, downloaded.version);
-        return Err(format!(
-            "axross-files-matrix {} was not installed: {why}; this one is kept",
-            downloaded.version
+        return Err(t!(
+            "update.err.not_installed",
+            version = downloaded.version.to_string(),
+            why = why
         ));
     }
     let previous = previous_of(target);
@@ -1208,9 +1229,9 @@ pub fn install(
     match fs::symlink_metadata(&previous) {
         Ok(m) if m.is_dir() => {
             let _ = fs::remove_file(&downloaded.path);
-            return Err(format!(
-                "{} is a folder: move it away to update",
-                previous.display()
+            return Err(t!(
+                "update.err.folder_in_way",
+                path = previous.display().to_string()
             ));
         }
         Ok(_) => {
@@ -1378,7 +1399,8 @@ pub const RESTART_ARGS: [&str; 1] = ["--after-update"];
 /// caller closes this one after Ok.
 pub fn restart(path: &Path, sha256: &[u8; 32], wait: std::time::Duration) -> Result<(), String> {
     if sha256_of(path).map_err(|e| e.to_string())? != *sha256 {
-        return Err("the new program changed since it was checked; not started".into());
+        crate::ensure_catalogs();
+        return Err(t!("update.err.new_changed"));
     }
     let mut command = std::process::Command::new(path);
     // (a start as anew: none of this copy's own variables - the GPU it
@@ -1479,16 +1501,20 @@ impl Lock {
                         .and_then(|t| t.elapsed().ok())
                         .is_some_and(|age| age > Duration::from_secs(600));
                     if !stale {
-                        return Err(
-                            "another axross-files-matrix is putting an update in place".into()
-                        );
+                        return Err({
+                            crate::ensure_catalogs();
+                            t!("update.err.other_installing")
+                        });
                     }
                     let _ = fs::remove_file(&path);
                 }
                 Err(e) => return Err(format!("{}: {e}", path.display())),
             }
         }
-        Err("another axross-files-matrix is putting an update in place".into())
+        Err({
+            crate::ensure_catalogs();
+            t!("update.err.other_installing")
+        })
     }
 }
 

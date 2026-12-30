@@ -265,7 +265,6 @@ sources.mcp.looking	Buscando axross-headless-mcp…
 sources.mcp.not_found	Servidor MCP de axross no encontrado: las carpetas locales y los montajes funcionan sin él.
 sources.mcp.install	Para otros sistemas (las conexiones guardadas de axross), instala axross {version} o posterior (su servidor se ejecuta como axross --mcp-server) o axross-headless-mcp (pip install axross-headless-mcp, o uvx), o indica su comando en Ajustes.
 sources.mcp.not_started	no se pudo iniciar axross: {reason}
-error.server.prefix	El servidor de axross
 sources.try_again	reintentar
 sources.mcp.server	servidor MCP: {label} ({name} {version}), {tools} herramientas
 sources.mcp.started_as	iniciado como: {command}
@@ -806,3 +805,156 @@ bench.memory	memoria en su punto máximo: {mib} MiB
 dump.head	ciudad de {name}: {nodes} nodos, {files} archivos, {bytes} bytes; isla {side} m, {districts} distritos, {buildings} edificios, el más alto {tallest} m; recorrida en {walk} s, dispuesta en {layout} s
 dump.unreadable	no se pudo leer
 dump.walk	recorrido: {reason}
+settings_file.kept_as	; el archivo anterior se conserva como {path}
+settings_file.salvaged	Algunos ajustes no se entendieron y tienen su valor por defecto: {keys}{kept}
+settings_file.not_ours	El archivo de ajustes no se lee: {path} no es solo tuyo - no es tuyo, otros pueden escribirlo o se llega por un enlace que no es tuyo (se usan los valores por defecto)
+settings_file.set_aside	No se pudo leer el archivo de ajustes; se apartó como {path}
+toast.whole_path	{path}: escribe la ruta completa (desde / o ~)
+toast.cache_cleared	Caché vaciada: {files}, {size}
+toast.heights	Alturas: {mode}
+toast.cancelled	{what}: cancelado
+toast.spot_saved	Sitio {n} guardado: {label}
+toast.no_spot	Aún no hay sitio {n} (Ctrl+{n} guarda uno)
+toast.not_opened	No se abrió: {why}
+open.axross_looking	todavía se está buscando axross
+open.axross_missing	axross no está instalado (no está en el PATH)
+open.axross_old	el axross de {path} es demasiado antiguo para abrir una ruta (hace falta axross 0.15.186 o posterior)
+open.no_profile	{title} no tiene perfil guardado: axross no puede abrirlo por su nombre
+open.changed	{path} cambió desde que se comprobó (otro archivo o un enlace en su lugar): no se abrió
+island.cached_unreadable	de la caché (ahora no se puede leer)
+island.empty	vacío: no hay nada dentro
+island.cached_walking	de la caché, recorriendo
+island.sizes_unknown	tamaños desconocidos: bases iguales
+island.read_near	se lee al acercarse
+island.size_in	{size} en {files}
+island.kind.computer	este equipo
+island.kind.system	sistema
+island.kind.backend	backend
+island.kind.disk	disco
+island.kind.island	isla
+teleport.mcp_looking	buscando el servidor MCP de axross…
+teleport.mcp_off	el servidor MCP de axross está desactivado (Ajustes)
+teleport.mcp_not_found	no se encontró el servidor MCP de axross: no hay conexiones guardadas
+teleport.server_ended	el servidor de axross terminó: la lista tal como se conocía; se está iniciando de nuevo
+pv.can.read_only	leer (atributo de solo lectura; las listas de acceso no se leen)
+pv.can.read_write	leer, escribir (las listas de acceso no se leen)
+open.not_regular	no es un archivo normal: no se abrió
+open.nul	un carácter NUL en la ruta
+open.system_via_link	un archivo de los árboles del sistema, alcanzado por un enlace: no se lee
+systree.preview.dev	sin vista previa de dispositivos: nada de /dev se abre
+systree.preview.sys	sin vista previa en /sys: algunos archivos actúan al leerlos
+systree.preview.proc	no se lee: puede bloquear, ser enorme, actuar al leerlo o contener secretos
+systree.open.dev	un dispositivo: nunca se abre
+systree.open.proc	la vista de procesos del núcleo: no se abre en ningún programa
+systree.open.sys	los objetos del núcleo: no se abren en ningún programa
+systree.write.dotdot	no se escribe en una ruta con ..
+systree.write.tree	nunca se escribe en los árboles del sistema
+systree.timeout	no respondió a tiempo (no se leyó)
+systree.command_line	línea de órdenes:
+systree.gone	ha desaparecido o no se puede leer
+walk.changed	cambió mientras se leía
+walk.not_folder	no es una carpeta
+mcp.no_answer	{method}: sin respuesta en {seconds} s
+mcp.server_stopped	se terminó el servidor
+mcp.not_json	el servidor respondió algo que no es JSON
+mcp.server_gone	el servidor ha terminado
+view.system_tree	los árboles del sistema no se abren en el visor
+view.slow_server	el servidor entrega demasiado poco cada vez: se abandonó
+view.cancelled	cancelado
+view.too_long_s	tardó demasiado en leerse (más de {seconds} s): un archivo dañado u hostil
+view.too_big	mostrarlo ocuparía demasiada memoria: un archivo dañado u hostil
+view.reader_stopped	no se pudo leer este archivo: su lector se detuvo (un archivo dañado u hostil)
+view.line_goes_on	(la línea continúa)
+view.archive.names	los nombres son demasiado largos para listarlos: un archivo comprimido dañado u hostil
+view.archive.stops32	la lista se detiene a los 32 MB del archivo
+view.archive.stops64	la lista se detiene a los 64 MB descomprimidos
+view.archive.inflate	no se pudo descomprimir
+view.archive.inside	(el archivo que contiene)
+view.archive.not_listed	{kind} no se lista aquí - ábrelo en axross
+view.archive.size	no se conoce su tamaño
+view.archive.no_directory	sin directorio central: un ZIP dañado
+view.archive.outside	su directorio está fuera del archivo: dañado
+view.db.page_outside	la página {page} está fuera del archivo
+view.db.too_many	demasiadas páginas
+view.db.cut	hay una página cortada
+view.db.not_sqlite	no es una base de datos SQLite
+view.db.page_size	su tamaño de página no es un tamaño de página de SQLite
+view.readers.no_start	el proceso lector no se inició: {error}
+view.readers.no_pipe_to	no hay canal hacia el proceso lector
+view.readers.no_pipe_from	no hay canal desde el proceso lector
+view.too_long	tardó demasiado en leerse: un archivo dañado u hostil
+view.over_limit	no se pudo leer este archivo: necesitó más memoria o tiempo del permitido (un archivo dañado u hostil)
+view.readers.no_answer	el proceso lector no respondió
+view.readers.bad_answer	respuesta del proceso lector: {error}
+view.readers.cut	la imagen llegó cortada
+update.err.not_json	la respuesta de GitHub no es JSON
+update.err.no_tag	la versión publicada no tiene etiqueta
+update.err.tag_not_version	la etiqueta {tag} de la publicación no es una versión
+update.err.draft	la última publicación es un borrador o una versión preliminar
+update.err.unwritable	no se puede escribir en {folder} ({error})
+update.why.cargo	instalado con cargo: actualiza con "cargo install axross-files-matrix"
+update.why.source	compilado desde el código fuente: actualiza la copia y compila de nuevo
+update.why.unsupported	las publicaciones no tienen programa para {os} en {arch}
+update.why.packaged	instalado desde un paquete (sin actualizador): actualízalo con el gestor de paquetes
+update.err.not_https	no es una dirección https
+update.err.user	una dirección con nombre de usuario
+update.err.port	una dirección con puerto
+update.err.redirect	{host} redirigió sin una dirección https
+update.err.refused	{host} rechazó ({status}): quizá demasiadas comprobaciones; inténtalo dentro de una hora
+update.err.not_found	{host}: no encontrado (404)
+update.err.status	{host} respondió {status}
+update.err.too_large	{host}: el archivo supera los {max} bytes
+update.err.signature_size	{file} tiene {bytes} bytes, no es una firma Ed25519
+update.err.no_key	no hay ninguna clave de publicación utilizable (una clave nula, de orden pequeño o no canónica no cuenta): no se confía en {file}
+update.err.bad_signature	{file} no está firmado con la clave de publicación de axross-files-matrix
+update.err.not_newer	{version} no es más reciente que este programa ({current})
+update.err.no_file	no hay archivo publicado para este programa
+update.err.no_asset	a la publicación le falta {file}
+update.err.unsigned	la publicación no está firmada (falta {file})
+update.err.not_text	{file} no es texto
+update.err.no_entry	{file} no tiene entrada para {name}
+update.err.digest	la suma de GitHub para {name} no es la firmada
+update.err.asset_size	{name} tiene {bytes} bytes; como máximo se descargan {max}
+update.err.saved_elsewhere	no se puede escribir en la carpeta del programa; el programa nuevo está en {path}
+update.err.download_changed	el archivo descargado cambió desde que se comprobó
+update.err.already	{path} cambió desde que se inició este programa (otro lo actualizó): ya es el programa nuevo
+update.err.not_installed	no se instaló axross-files-matrix {version}: {why}; se conserva esta
+update.err.folder_in_way	{path} es una carpeta: apártala para actualizar
+update.err.new_changed	el programa nuevo cambió desde que se comprobó; no se inició
+update.err.other_installing	otro axross-files-matrix está instalando una actualización
+update.replaced	entretanto otra copia actualizó axross-files-matrix: reinícialo para usar la nueva
+hw.v.cpus	{physical} físicos, {logical} lógicos
+hw.v.core_of_package	{core} del encapsulado {package}
+hw.v.core	núcleo {n}
+hw.v.slots_filled	{slots} (ocupadas: {filled})
+hw.v.used_of	{used} de {total} en uso
+hw.v.empty	vacía
+hw.v.memory_in_use	memoria en uso
+hw.v.share	{used} de {total} ({percent} %)
+hw.v.spinning	disco magnético
+hw.v.solid	estado sólido
+hw.v.wireless	inalámbrica
+hw.v.wired	por cable
+hw.v.up	activa
+hw.v.down	inactiva
+toast.speed	velocidad ×{factor} · aquí {speed} m/s
+offload.boot_draws	Dos GPU: {vendor} ya dibuja la pantalla - no hay nada que pedir
+offload.environment	Dos GPU ({first} y {second}): decide el entorno ({set} definido) - se deja como está
+offload.low_power	Dos GPU: se usa la integrada ({vendor}), como dice el ajuste (bajo consumo)
+offload.nvidia	GPU dedicada encontrada (NVIDIA, su propio controlador): se pide mediante PRIME render offload
+offload.no_egl	no se encontró el archivo EGL de NVIDIA, OpenGL puede quedarse en la GPU integrada
+offload.no_loader	no hay ningún cargador de Vulkan instalado (Debian y Ubuntu: libvulkan1, Fedora: vulkan-loader, Arch: vulkan-icd-loader) - Vulkan vería las dos GPU
+offload.mesa	GPU dedicada encontrada ({vendor}, controlador {driver}): se pide mediante DRI_PRIME
+offload.unknown_driver	desconocido
+offload.hidden_dedicated	Dos GPU: se pide la dedicada (detalles ocultos: anónimo)
+offload.hidden	Dos GPU (detalles ocultos: anónimo)
+systree.title.dev	dispositivos
+systree.title.proc	procesos, por memoria
+systree.title.sys	objetos del núcleo, tres niveles
+open.connection_manager	el gestor de conexiones de axross
+view.place.this_machine	este equipo
+settings_file.link_not_own	el archivo de ajustes es un enlace a un archivo que no es tuyo
+settings_file.not_own	el archivo de ajustes no es tuyo
+cache.in_the_way	en el lugar de la carpeta hay un enlace ajeno o un archivo
+cache.foreign	la carpeta pertenece a otro usuario
+mcp.no_profile_tools	el servidor MCP de este axross no puede listar las conexiones guardadas (sin list_remote_profiles: se inició sin el grupo de herramientas remotas o es anterior a axross 0.15.1)

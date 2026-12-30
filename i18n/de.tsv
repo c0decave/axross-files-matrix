@@ -265,7 +265,6 @@ sources.mcp.looking	Suche nach axross-headless-mcp…
 sources.mcp.not_found	MCP-Server von axross nicht gefunden: lokale Ordner und Mounts gehen auch ohne ihn.
 sources.mcp.install	Für andere Systeme (die gespeicherten Verbindungen von axross) installiere axross {version} oder neuer (sein Server läuft als axross --mcp-server) oder axross-headless-mcp (pip install axross-headless-mcp oder uvx), oder gib in den Einstellungen seinen Befehl an.
 sources.mcp.not_started	axross ließ sich nicht starten: {reason}
-error.server.prefix	Der Server von axross
 sources.try_again	erneut versuchen
 sources.mcp.server	MCP-Server: {label} ({name} {version}), {tools} Werkzeuge
 sources.mcp.started_as	gestartet als: {command}
@@ -806,3 +805,156 @@ bench.memory	Speicher auf dem Höhepunkt: {mib} MiB
 dump.head	Stadt von {name}: {nodes} Knoten, {files} Dateien, {bytes} Bytes; Insel {side} m, {districts} Bezirke, {buildings} Gebäude, höchstes {tallest} m; durchlaufen in {walk} s, ausgelegt in {layout} s
 dump.unreadable	konnte nicht gelesen werden
 dump.walk	Lauf: {reason}
+settings_file.kept_as	; die bisherige Datei bleibt als {path} erhalten
+settings_file.salvaged	Einige Einstellungen wurden nicht verstanden und haben ihre Voreinstellung: {keys}{kept}
+settings_file.not_ours	Die Einstellungsdatei wird nicht gelesen: {path} gehört nicht dir allein - nicht deine eigene, für andere beschreibbar oder über einen fremden Link erreicht (es gelten die Voreinstellungen)
+settings_file.set_aside	Die Einstellungsdatei konnte nicht gelesen werden; beiseitegelegt als {path}
+toast.whole_path	{path}: gib den ganzen Pfad an (ab / oder ~)
+toast.cache_cleared	Der Cache ist geleert: {files}, {size}
+toast.heights	Höhen: {mode}
+toast.cancelled	{what}: abgebrochen
+toast.spot_saved	Ort {n} gespeichert: {label}
+toast.no_spot	Noch kein Ort {n} (Strg+{n} speichert einen)
+toast.not_opened	Nicht geöffnet: {why}
+open.axross_looking	axross wird noch gesucht
+open.axross_missing	axross ist nicht installiert (nicht im PATH)
+open.axross_old	das axross unter {path} ist zu alt, um einen Pfad zu öffnen (dafür braucht es axross 0.15.186 oder neuer)
+open.no_profile	{title} hat kein gespeichertes Profil: axross kann es nicht nach Namen öffnen
+open.changed	{path} hat sich seit der Prüfung geändert (eine andere Datei oder ein Link an ihrer Stelle): nicht geöffnet
+island.cached_unreadable	aus dem Cache (gerade nicht lesbar)
+island.empty	leer: nichts darin
+island.cached_walking	aus dem Cache, wird durchsucht
+island.sizes_unknown	Größen unbekannt: gleiche Grundflächen
+island.read_near	wird beim Näherkommen gelesen
+island.size_in	{size} in {files}
+island.kind.computer	dieser Rechner
+island.kind.system	System
+island.kind.backend	Backend
+island.kind.disk	Datenträger
+island.kind.island	Insel
+teleport.mcp_looking	der MCP-Server von axross wird gesucht…
+teleport.mcp_off	der MCP-Server von axross ist aus (Einstellungen)
+teleport.mcp_not_found	der MCP-Server von axross wurde nicht gefunden: keine gespeicherten Verbindungen
+teleport.server_ended	der Server von axross wurde beendet: die Liste wie zuletzt bekannt; er wird neu gestartet
+pv.can.read_only	lesen (Schreibschutz-Attribut; die Zugriffslisten werden nicht gelesen)
+pv.can.read_write	lesen, schreiben (die Zugriffslisten werden nicht gelesen)
+open.not_regular	keine gewöhnliche Datei: nicht geöffnet
+open.nul	ein NUL-Zeichen im Pfad
+open.system_via_link	eine Datei aus den Systembäumen, über einen Link erreicht: nicht gelesen
+systree.preview.dev	keine Vorschau von Geräten: nichts in /dev wird geöffnet
+systree.preview.sys	keine Vorschau in /sys: manche Dateien wirken beim Lesen
+systree.preview.proc	nicht gelesen: es könnte blockieren, riesig sein, beim Lesen wirken oder Geheimnisse enthalten
+systree.open.dev	ein Gerät: wird nie geöffnet
+systree.open.proc	die Prozesssicht des Kernels: wird in keinem Programm geöffnet
+systree.open.sys	die Objekte des Kernels: werden in keinem Programm geöffnet
+systree.write.dotdot	in einen Pfad mit .. wird nicht geschrieben
+systree.write.tree	in die Systembäume wird nie geschrieben
+systree.timeout	es hat nicht rechtzeitig geantwortet (nicht gelesen)
+systree.command_line	Befehlszeile:
+systree.gone	weg oder nicht lesbar
+walk.changed	während des Lesens geändert
+walk.not_folder	kein Ordner
+mcp.no_answer	{method}: keine Antwort innerhalb von {seconds} s
+mcp.server_stopped	der Server wurde beendet
+mcp.not_json	der Server hat etwas geantwortet, das kein JSON ist
+mcp.server_gone	der Server hat sich beendet
+view.system_tree	die Systembäume werden im Betrachter nicht geöffnet
+view.slow_server	der Server liefert zu wenig auf einmal: aufgegeben
+view.cancelled	abgebrochen
+view.too_long_s	das Lesen dauerte zu lange (über {seconds} s): eine beschädigte oder bösartige Datei
+view.too_big	die Anzeige bräuchte zu viel Speicher: eine beschädigte oder bösartige Datei
+view.reader_stopped	diese Datei konnte nicht gelesen werden: ihr Leser ist abgebrochen (eine beschädigte oder bösartige Datei)
+view.line_goes_on	(die Zeile geht weiter)
+view.archive.names	die Namen sind zu lang zum Auflisten: ein beschädigtes oder bösartiges Archiv
+view.archive.stops32	die Liste endet bei 32 MB des Archivs
+view.archive.stops64	die Liste endet bei 64 MB entpackt
+view.archive.inflate	es ließ sich nicht entpacken
+view.archive.inside	(die Datei darin)
+view.archive.not_listed	{kind} wird hier nicht aufgelistet - öffne es in axross
+view.archive.size	die Größe ist unbekannt
+view.archive.no_directory	kein Zentralverzeichnis: ein beschädigtes ZIP
+view.archive.outside	das Verzeichnis liegt außerhalb der Datei: beschädigt
+view.db.page_outside	Seite {page} liegt außerhalb der Datei
+view.db.too_many	zu viele Seiten
+view.db.cut	eine Seite ist abgeschnitten
+view.db.not_sqlite	keine SQLite-Datenbank
+view.db.page_size	die Seitengröße ist keine SQLite-Seitengröße
+view.readers.no_start	der Leseprozess ist nicht gestartet: {error}
+view.readers.no_pipe_to	keine Verbindung zum Leseprozess
+view.readers.no_pipe_from	keine Verbindung vom Leseprozess
+view.too_long	das Lesen dauerte zu lange: eine beschädigte oder bösartige Datei
+view.over_limit	diese Datei konnte nicht gelesen werden: sie brauchte mehr Speicher oder Zeit als erlaubt (eine beschädigte oder bösartige Datei)
+view.readers.no_answer	der Leseprozess hat nicht geantwortet
+view.readers.bad_answer	die Antwort des Leseprozesses: {error}
+view.readers.cut	das Bild kam abgeschnitten an
+update.err.not_json	die Antwort von GitHub ist kein JSON
+update.err.no_tag	das Release hat kein Tag
+update.err.tag_not_version	das Tag {tag} des Releases ist keine Version
+update.err.draft	das neueste Release ist ein Entwurf oder eine Vorabversion
+update.err.unwritable	in {folder} kann nicht geschrieben werden ({error})
+update.why.cargo	mit cargo installiert: aktualisiere mit "cargo install axross-files-matrix"
+update.why.source	aus dem Quellbaum gebaut: aktualisiere den Stand und baue neu
+update.why.unsupported	die Releases enthalten kein Programm für {os} auf {arch}
+update.why.packaged	aus einem Paket installiert (ohne Updater gebaut): aktualisiere es mit der Paketverwaltung
+update.err.not_https	keine https-Adresse
+update.err.user	eine Adresse mit Benutzernamen
+update.err.port	eine Adresse mit Port
+update.err.redirect	{host} hat ohne https-Adresse umgeleitet
+update.err.refused	{host} hat abgelehnt ({status}): vielleicht zu viele Prüfungen; versuche es in einer Stunde wieder
+update.err.not_found	{host}: nicht gefunden (404)
+update.err.status	{host} antwortete mit {status}
+update.err.too_large	{host}: die Datei ist größer als {max} Byte
+update.err.signature_size	{file} hat {bytes} Byte, keine Ed25519-Signatur
+update.err.no_key	kein brauchbarer Release-Schlüssel ist hinterlegt (ein Null-, Kleinordnungs- oder nicht kanonischer Schlüssel ist keiner): {file} wird nicht vertraut
+update.err.bad_signature	{file} ist nicht mit dem Release-Schlüssel von axross-files-matrix signiert
+update.err.not_newer	{version} ist nicht neuer als dieses Programm ({current})
+update.err.no_file	keine Release-Datei für dieses Programm
+update.err.no_asset	dem Release fehlt {file}
+update.err.unsigned	das Release ist nicht signiert (kein {file})
+update.err.not_text	{file} ist kein Text
+update.err.no_entry	{file} hat keinen Eintrag für {name}
+update.err.digest	die Prüfsumme von GitHub für {name} ist nicht die signierte
+update.err.asset_size	{name} hat {bytes} Byte; geholt werden höchstens {max}
+update.err.saved_elsewhere	in den Ordner des Programms kann nicht geschrieben werden; das neue Programm liegt in {path}
+update.err.download_changed	die geladene Datei hat sich seit der Prüfung geändert
+update.err.already	{path} hat sich seit dem Start geändert (ein anderes Programm hat es aktualisiert): es ist schon das neue
+update.err.not_installed	axross-files-matrix {version} wurde nicht installiert: {why}; diese Version bleibt
+update.err.folder_in_way	{path} ist ein Ordner: schiebe ihn weg, um zu aktualisieren
+update.err.new_changed	das neue Programm hat sich seit der Prüfung geändert; nicht gestartet
+update.err.other_installing	ein anderes axross-files-matrix setzt gerade ein Update ein
+update.replaced	axross-files-matrix wurde inzwischen von einer anderen Instanz aktualisiert: starte es neu, um die neue Version zu nutzen
+hw.v.cpus	{physical} physisch, {logical} logisch
+hw.v.core_of_package	{core} in Gehäuse {package}
+hw.v.core	Kern {n}
+hw.v.slots_filled	{slots} ({filled} belegt)
+hw.v.used_of	{used} von {total} belegt
+hw.v.empty	leer
+hw.v.memory_in_use	belegter Speicher
+hw.v.share	{used} von {total} ({percent} %)
+hw.v.spinning	Magnetfestplatte
+hw.v.solid	Halbleiterspeicher
+hw.v.wireless	drahtlos
+hw.v.wired	kabelgebunden
+hw.v.up	aktiv
+hw.v.down	inaktiv
+toast.speed	Tempo ×{factor} · hier {speed} m/s
+offload.boot_draws	Zwei GPUs: {vendor} zeichnet den Bildschirm bereits - nichts anzufordern
+offload.environment	Zwei GPUs ({first} und {second}): die Umgebung entscheidet ({set} gesetzt) - bleibt so
+offload.low_power	Zwei GPUs: die integrierte ({vendor}) wird genutzt, wie eingestellt (Stromsparen)
+offload.nvidia	Dedizierte GPU gefunden (NVIDIA, eigener Treiber): über PRIME Render Offload angefordert
+offload.no_egl	die EGL-Vendor-Datei von NVIDIA fehlt, OpenGL bleibt vielleicht auf der integrierten GPU
+offload.no_loader	kein Vulkan-Loader installiert (Debian und Ubuntu: libvulkan1, Fedora: vulkan-loader, Arch: vulkan-icd-loader) - Vulkan sähe beide GPUs
+offload.mesa	Dedizierte GPU gefunden ({vendor}, Treiber {driver}): über DRI_PRIME angefordert
+offload.unknown_driver	unbekannt
+offload.hidden_dedicated	Zwei GPUs: die dedizierte wird angefordert (Einzelheiten verborgen: anonym)
+offload.hidden	Zwei GPUs (Einzelheiten verborgen: anonym)
+systree.title.dev	Geräte
+systree.title.proc	Prozesse, nach Speicher
+systree.title.sys	Kernel-Objekte, drei Ebenen
+open.connection_manager	die Verbindungsverwaltung von axross
+view.place.this_machine	dieser Rechner
+settings_file.link_not_own	die Einstellungsdatei ist ein Link auf eine Datei, die nicht dir gehört
+settings_file.not_own	die Einstellungsdatei gehört nicht dir
+cache.in_the_way	an der Stelle des Ordners steht ein fremder Link oder eine Datei
+cache.foreign	der Ordner gehört einer anderen Person
+mcp.no_profile_tools	der MCP-Server dieses axross kann keine gespeicherten Verbindungen auflisten (kein list_remote_profiles: ohne die Gruppe der Remote-Werkzeuge gestartet, oder älter als axross 0.15.1)

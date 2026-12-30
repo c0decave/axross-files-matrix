@@ -173,10 +173,13 @@ pub fn decide(sys: &System, dedicated: bool, env: &dyn Fn(&str) -> Option<String
     if !boot_integrated {
         return Decision {
             set: Vec::new(),
-            note: Some(format!(
-                "Two GPUs: {} draws the screen already - nothing to ask for",
-                boot.vendor_name()
-            )),
+            note: Some({
+                crate::ensure_catalogs();
+                t!(
+                    "offload.boot_draws",
+                    vendor = boot.vendor_name().to_string()
+                )
+            }),
         };
     }
     // (the program's own, from the process it was started by: not the
@@ -190,21 +193,24 @@ pub fn decide(sys: &System, dedicated: bool, env: &dyn Fn(&str) -> Option<String
     if !user_set.is_empty() {
         return Decision {
             set: Vec::new(),
-            note: Some(format!(
-                "Two GPUs ({} and {}): the environment chooses ({} set) - left as it is",
-                igpu.vendor_name(),
-                dgpu.vendor_name(),
-                user_set.join(", ")
-            )),
+            note: Some({
+                crate::ensure_catalogs();
+                t!(
+                    "offload.environment",
+                    first = igpu.vendor_name().to_string(),
+                    second = dgpu.vendor_name().to_string(),
+                    set = user_set.join(", ")
+                )
+            }),
         };
     }
     if !dedicated {
         return Decision {
             set: Vec::new(),
-            note: Some(format!(
-                "Two GPUs: the integrated one ({}) is used, as the setting says (low power)",
-                igpu.vendor_name()
-            )),
+            note: Some({
+                crate::ensure_catalogs();
+                t!("offload.low_power", vendor = igpu.vendor_name().to_string())
+            }),
         };
     }
     if dgpu.vendor == 0x10de && dgpu.driver == "nvidia"
@@ -224,18 +230,15 @@ pub fn decide(sys: &System, dedicated: bool, env: &dyn Fn(&str) -> Option<String
                 f.to_string_lossy().into_owned(),
             ));
         }
-        let mut note = format!(
-            "Dedicated GPU found (NVIDIA, its own driver): asked for through PRIME render offload{}",
-            if sys.nvidia_egl.is_none() {
-                " - NVIDIA's EGL vendor file was not found, OpenGL may stay on the integrated GPU"
-            } else {
-                ""
-            }
-        );
+        crate::ensure_catalogs();
+        let mut note = t!("offload.nvidia");
+        if sys.nvidia_egl.is_none() {
+            note.push_str(" - ");
+            note.push_str(&t!("offload.no_egl"));
+        }
         if !sys.vulkan_loader {
-            note.push_str(
-                "; no Vulkan loader is installed (Debian and Ubuntu: libvulkan1, Fedora: vulkan-loader, Arch: vulkan-icd-loader) - Vulkan would see both GPUs",
-            );
+            note.push_str("; ");
+            note.push_str(&t!("offload.no_loader"));
         }
         return Decision {
             set,
@@ -245,15 +248,18 @@ pub fn decide(sys: &System, dedicated: bool, env: &dyn Fn(&str) -> Option<String
     // a Mesa driver for the dedicated GPU (nouveau, amdgpu, radeon): DRI_PRIME
     Decision {
         set: vec![(MARK, "1".to_string()), ("DRI_PRIME", "1".to_string())],
-        note: Some(format!(
-            "Dedicated GPU found ({}, driver {}): asked for through DRI_PRIME",
-            dgpu.vendor_name(),
-            if dgpu.driver.is_empty() {
-                "unknown"
-            } else {
-                &dgpu.driver
-            }
-        )),
+        note: Some({
+            crate::ensure_catalogs();
+            t!(
+                "offload.mesa",
+                vendor = dgpu.vendor_name().to_string(),
+                driver = if dgpu.driver.is_empty() {
+                    t!("offload.unknown_driver")
+                } else {
+                    dgpu.driver.to_string()
+                }
+            )
+        }),
     }
 }
 
@@ -267,10 +273,12 @@ pub static NOTE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new(
 pub fn shown_note() -> Option<String> {
     let note = NOTE.get()?.as_ref()?;
     if crate::anon::on() {
-        return Some(if note.starts_with("Dedicated GPU found") {
-            "Two GPUs: the dedicated one is asked for (details hidden: anonymous)".into()
+        // (the two notes of a dedicated GPU name PRIME in every language)
+        crate::ensure_catalogs();
+        return Some(if note.contains("PRIME") {
+            t!("offload.hidden_dedicated")
         } else {
-            "Two GPUs (details hidden: anonymous)".into()
+            t!("offload.hidden")
         });
     }
     Some(note.clone())

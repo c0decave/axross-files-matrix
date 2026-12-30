@@ -275,9 +275,9 @@ fn protocol_of(w: ProtocolWire) -> Option<Protocol> {
 
 /// Why a server lists no saved connections: said plainly, never an empty
 /// list.
-pub const NO_PROFILE_TOOLS: &str = "this axross's MCP server cannot list saved connections \
-     (no list_remote_profiles: it was started without the remote tool group, or it is \
-     older than axross 0.15.1)";
+pub fn no_profile_tools() -> String {
+    mt!("mcp.no_profile_tools")
+}
 
 /// One entry of a listing or a walk.
 #[derive(Clone, Debug, PartialEq)]
@@ -659,9 +659,10 @@ impl Client {
                     json!({"requestId": id, "reason": "timeout"}),
                 );
                 if self.is_alive() {
-                    Err(format!(
-                        "{method}: no answer within {} s",
-                        timeout.as_secs()
+                    Err(mt!(
+                        "mcp.no_answer",
+                        method = method,
+                        seconds = timeout.as_secs()
                     ))
                 } else {
                     Err(mt!("mcp.ended"))
@@ -829,17 +830,17 @@ impl Client {
     pub fn profiles(&self, timeout: Duration) -> Result<Vec<String>, String> {
         match self.systems(timeout) {
             Ok(s) => Ok(s.profiles.into_iter().map(|p| p.name).collect()),
-            Err(e) if e == NO_PROFILE_TOOLS => Ok(Vec::new()),
+            Err(e) if e == no_profile_tools() => Ok(Vec::new()),
             Err(e) => Err(e),
         }
     }
 
     /// The saved connections of axross's connection manager and the
     /// protocols it has backends for (`list_remote_profiles`); Err with
-    /// [`NO_PROFILE_TOOLS`] when the server cannot list them.
+    /// [`no_profile_tools`] when the server cannot list them.
     pub fn systems(&self, timeout: Duration) -> Result<Systems, String> {
         if !self.has(Tool::ListProfiles) {
-            return Err(NO_PROFILE_TOOLS.into());
+            return Err(no_profile_tools());
         }
         let page = |args: serde_json::Value| -> Result<SystemsWire, String> {
             let payload = self.call_payload(Tool::ListProfiles, args, timeout, SMALL_LINE)?;
@@ -1128,7 +1129,7 @@ impl Client {
         }
         #[cfg(windows)]
         drop(self.job.lock().unwrap_or_else(|p| p.into_inner()).take());
-        fail_all(&self.waiters, "the server was ended");
+        fail_all(&self.waiters, &mt!("mcp.server_stopped"));
     }
 
     /// The server's process id (tests).
@@ -1427,10 +1428,7 @@ fn read_loop(reader: impl Read, waiters: Waiters, alive: Arc<AtomicBool>, writer
         }
         let Ok(msg) = serde_json::from_slice::<Envelope>(&text) else {
             // no JSON: whatever waits fails now, not at its timeout
-            fail_all(
-                &waiters,
-                "the server answered with something that is no JSON",
-            );
+            fail_all(&waiters, &mt!("mcp.not_json"));
             bad += 1;
             if bad >= BAD_LINES {
                 break;
@@ -1472,7 +1470,7 @@ fn read_loop(reader: impl Read, waiters: Waiters, alive: Arc<AtomicBool>, writer
     }
     alive.store(false, Ordering::Relaxed);
     // everyone still waiting hears it now, not at their timeout
-    fail_all(&waiters, "the server has ended");
+    fail_all(&waiters, &mt!("mcp.server_gone"));
 }
 
 /// A name a server may give for an entry: not empty, not `.` or `..`, no

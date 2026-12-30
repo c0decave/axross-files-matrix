@@ -52,11 +52,12 @@ impl SysKind {
         }
     }
 
-    pub fn title(self) -> &'static str {
+    pub fn title(self) -> String {
+        crate::ensure_catalogs();
         match self {
-            SysKind::Dev => "/dev  (devices)",
-            SysKind::Proc => "/proc  (processes, by memory)",
-            SysKind::Sys => "/sys  (kernel objects, three levels)",
+            SysKind::Dev => format!("/dev  ({})", t!("systree.title.dev")),
+            SysKind::Proc => format!("/proc  ({})", t!("systree.title.proc")),
+            SysKind::Sys => format!("/sys  ({})", t!("systree.title.sys")),
         }
     }
 
@@ -470,12 +471,12 @@ pub fn tree_of(path: &Path) -> Option<SysKind> {
 }
 
 /// How a file may be previewed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PreviewRule {
     /// As any file.
     Normal,
     /// Not at all (why).
-    Off(&'static str),
+    Off(String),
     /// At most `cap` bytes, given up after `time`.
     Bounded { cap: u64, time: Duration },
 }
@@ -483,19 +484,18 @@ pub enum PreviewRule {
 /// The preview's rule for a local path (by where it lies: any island, a
 /// folder given on the command line too).
 pub fn preview_rule(path: &Path) -> PreviewRule {
+    crate::ensure_catalogs();
     match tree_of(path) {
         None => PreviewRule::Normal,
-        Some(SysKind::Dev) => PreviewRule::Off("no preview of devices: nothing in /dev is opened"),
-        Some(SysKind::Sys) => {
-            PreviewRule::Off("no preview in /sys: some of its files act when read")
-        }
+        Some(SysKind::Dev) => PreviewRule::Off(t!("systree.preview.dev")),
+        Some(SysKind::Sys) => PreviewRule::Off(t!("systree.preview.sys")),
         Some(SysKind::Proc) => {
             let denied = path.components().any(|c| match c {
                 Component::Normal(n) => PROC_DENY.iter().any(|d| n == *d),
                 _ => false,
             });
             if denied {
-                PreviewRule::Off("not read: it may block, be huge, act when read or hold secrets")
+                PreviewRule::Off(t!("systree.preview.proc"))
             } else {
                 PreviewRule::Bounded {
                     cap: PROC_PREVIEW_BYTES,
@@ -509,23 +509,25 @@ pub fn preview_rule(path: &Path) -> PreviewRule {
 /// Why `path` is not opened in a program, if it is not: nothing of the
 /// system's trees is (a device opened can act; /proc and /sys are no
 /// documents).
-pub fn open_refused(path: &Path) -> Option<&'static str> {
+pub fn open_refused(path: &Path) -> Option<String> {
+    crate::ensure_catalogs();
     tree_of(path).map(|k| match k {
-        SysKind::Dev => "a device: never opened",
-        SysKind::Proc => "the kernel's view of processes: not opened in a program",
-        SysKind::Sys => "the kernel's objects: not opened in a program",
+        SysKind::Dev => t!("systree.open.dev"),
+        SysKind::Proc => t!("systree.open.proc"),
+        SysKind::Sys => t!("systree.open.sys"),
     })
 }
 
 /// Why nothing may be written at `path`, if not: /dev, /proc and /sys
 /// never are, whatever the write mode to come allows - a hard guard every
 /// write must pass.
-pub fn write_refused(path: &Path) -> Option<&'static str> {
+pub fn write_refused(path: &Path) -> Option<String> {
+    crate::ensure_catalogs();
     // (a path with .. in it is refused outright: no way round the guard)
     if path.components().any(|c| c == Component::ParentDir) {
-        return Some("a path with .. in it is not written to");
+        return Some(t!("systree.write.dotdot"));
     }
-    tree_of(path).map(|_| "the system's own trees are never written to")
+    tree_of(path).map(|_| t!("systree.write.tree"))
 }
 
 /// Reads `path` for a preview within `rule` (the bounded rule on a thread
@@ -540,10 +542,13 @@ pub fn read_bounded(path: &Path, cap: u64, time: Duration) -> std::io::Result<Ve
         })?;
     match rx.recv_timeout(time) {
         Ok(r) => r,
-        Err(_) => Err(std::io::Error::new(
-            std::io::ErrorKind::TimedOut,
-            "it did not answer in time (not read)",
-        )),
+        Err(_) => {
+            crate::ensure_catalogs();
+            Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                t!("systree.timeout"),
+            ))
+        }
     }
 }
 
@@ -577,13 +582,17 @@ pub fn process_summary(proc_dir: &Path) -> String {
             .collect::<Vec<_>>()
             .join(" ");
         if !cmd.is_empty() {
-            out.push_str("\ncommand line: ");
+            crate::ensure_catalogs();
+            out.push('\n');
+            out.push_str(&t!("systree.command_line"));
+            out.push(' ');
             out.push_str(&crate::tree::display_text(std::ffi::OsStr::new(&cmd)));
             out.push('\n');
         }
     }
     if out.is_empty() {
-        "gone, or not readable".into()
+        crate::ensure_catalogs();
+        t!("systree.gone")
     } else {
         out
     }

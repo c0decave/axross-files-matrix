@@ -260,7 +260,8 @@ impl LocalFile {
     /// disk here - the window's thread never waits on a hung mount).
     pub fn at(path: PathBuf, size: Option<u64>) -> Result<LocalFile, String> {
         if crate::systree::tree_of(&path).is_some() {
-            return Err("the system's own trees are not opened in the viewer".into());
+            crate::ensure_catalogs();
+            return Err(t!("view.system_tree"));
         }
         Ok(LocalFile { path, size })
     }
@@ -290,7 +291,8 @@ impl Bytes for LocalFile {
         Ok(b)
     }
     fn place(&self) -> String {
-        "this machine".into()
+        crate::ensure_catalogs();
+        t!("view.place.this_machine")
     }
     fn local_path(&self) -> Option<&std::path::Path> {
         Some(&self.path)
@@ -355,11 +357,12 @@ impl Bytes for RemoteFile {
     }
     fn read_at(&self, offset: u64, len: usize) -> Result<Vec<u8>, String> {
         let mut out = Vec::new();
+        crate::ensure_catalogs();
         let mut at = offset;
         let mut short = 0usize;
         while out.len() < len {
             if self.cancel.load(Ordering::Relaxed) {
-                return Err("cancelled".into());
+                return Err(cancelled_words());
             }
             let want = ((len - out.len()) as u64).min(REMOTE_WINDOW as u64) as u32;
             let (b, more) =
@@ -374,7 +377,7 @@ impl Bytes for RemoteFile {
             if (n as u32) < want / 4 {
                 short += 1;
                 if short >= SHORT_ANSWERS {
-                    return Err("the server hands out too little at a time: given up".into());
+                    return Err(t!("view.slow_server"));
                 }
             } else {
                 short = 0;
@@ -421,20 +424,24 @@ pub struct Progress {
     pub kept: Arc<std::sync::atomic::AtomicUsize>,
 }
 
+/// "cancelled", in the language.
+fn cancelled_words() -> String {
+    crate::ensure_catalogs();
+    t!("view.cancelled")
+}
+
 impl Progress {
     /// Cancelled, or past the deadline: an error (every reader's loops
     /// ask this).
     pub fn check(&self) -> Result<(), String> {
         if self.cancel.load(Ordering::Relaxed) {
-            return Err("cancelled".into());
+            return Err(cancelled_words());
         }
         if let Ok(d) = self.deadline.lock()
             && d.is_some_and(|d| std::time::Instant::now() > d)
         {
-            return Err(format!(
-                "it took too long to read (more than {} s): a damaged or hostile file",
-                PARSE_TIME.as_secs()
-            ));
+            crate::ensure_catalogs();
+            return Err(t!("view.too_long_s", seconds = PARSE_TIME.as_secs()));
         }
         Ok(())
     }
@@ -442,7 +449,8 @@ impl Progress {
     pub fn take(&self, n: usize) -> Result<(), String> {
         let before = self.kept.fetch_add(n, Ordering::Relaxed);
         if before.saturating_add(n) > MAX_RETAINED {
-            return Err("it would take too much memory to show: a damaged or hostile file".into());
+            crate::ensure_catalogs();
+            return Err(t!("view.too_big"));
         }
         self.check()
     }
@@ -462,7 +470,7 @@ fn read(src: &dyn Bytes, offset: u64, len: u64, p: &Progress) -> Result<Vec<u8>,
     let end = offset.saturating_add(len);
     while at < end {
         if p.cancel.load(Ordering::Relaxed) {
-            return Err("cancelled".into());
+            return Err(cancelled_words());
         }
         let want = (end - at).min(4 << 20) as usize;
         let b = src.read_at(at, want)?;
@@ -566,6 +574,7 @@ pub struct View {
 /// Opens `src` (named `name`) for the viewer: its kind by its content,
 /// then the body that kind has.
 pub fn open(src: &dyn Bytes, name: &str, p: &Progress) -> Result<View, String> {
+    crate::ensure_catalogs();
     if let Some(exe) = child::program() {
         return child::open(&exe, src, name, p);
     }
@@ -575,6 +584,7 @@ pub fn open(src: &dyn Bytes, name: &str, p: &Progress) -> Result<View, String> {
 /// [`open`] in this process (the child's own work; where no child is set
 /// up: the tests, Windows and macOS - within the readers' budgets).
 pub fn open_here(src: &dyn Bytes, name: &str, p: &Progress) -> Result<View, String> {
+    crate::ensure_catalogs();
     open_guarded(src, name, None, p)
 }
 
@@ -598,9 +608,10 @@ fn open_guarded(
         open_inner(src, name, kind, p)
     })) {
         Ok(r) => r,
-        Err(_) => Err(
-            "this file could not be read: its reader stopped (a damaged or hostile file)".into(),
-        ),
+        Err(_) => {
+            crate::ensure_catalogs();
+            Err(t!("view.reader_stopped"))
+        }
     }
 }
 
@@ -813,7 +824,9 @@ fn long_lines(text: &str) -> Vec<String> {
         .map(|l| {
             if l.chars().count() > LINE_MAX {
                 let mut s: String = l.chars().take(LINE_MAX).collect();
-                s.push_str(" … (the line goes on)");
+                crate::ensure_catalogs();
+                s.push_str(" … ");
+                s.push_str(&t!("view.line_goes_on"));
                 s
             } else {
                 l.to_string()
@@ -2254,7 +2267,8 @@ pub mod archive {
         }
         *total += name.len();
         if *total > NAMES_BYTES {
-            return Err("its names are too long to list: a damaged or hostile archive".into());
+            crate::ensure_catalogs();
+            return Err(t!("view.archive.names"));
         }
         p.take(name.len() + 32)?;
         Ok(name)
@@ -2266,6 +2280,7 @@ pub mod archive {
         size: Option<u64>,
         p: &Progress,
     ) -> Result<Listing, String> {
+        crate::ensure_catalogs();
         let at = |o: usize, m: &[u8]| head.len() >= o + m.len() && &head[o..o + m.len()] == m;
         if at(0, b"PK") {
             return zip(src, size, p);
@@ -2281,7 +2296,7 @@ pub mod archive {
             return Ok((
                 e,
                 vec![("format".into(), "TAR".into())],
-                more.then(|| "the listing stops at 32 MB of the archive".into()),
+                more.then(|| t!("view.archive.stops32")),
             ));
         }
         if at(0, b"\x1f\x8b") {
@@ -2295,7 +2310,7 @@ pub mod archive {
                 return Ok((
                     Vec::new(),
                     vec![("format".into(), "gzip".into())],
-                    Some("it could not be inflated".into()),
+                    Some(t!("view.archive.inflate")),
                 ));
             };
             if inner.get(257..262) == Some(b"ustar") {
@@ -2303,11 +2318,11 @@ pub mod archive {
                 return Ok((
                     e,
                     vec![("format".into(), "TAR in gzip".into())],
-                    more.then(|| "the listing stops at 64 MB inflated".into()),
+                    more.then(|| t!("view.archive.stops64")),
                 ));
             }
             return Ok((
-                vec![("(the file inside)".into(), inner.len() as u64, false)],
+                vec![(t!("view.archive.inside"), inner.len() as u64, false)],
                 vec![("format".into(), "gzip".into())],
                 None,
             ));
@@ -2326,7 +2341,7 @@ pub mod archive {
         Ok((
             Vec::new(),
             vec![("format".into(), kind.into())],
-            Some(format!("{kind} is not listed here - open it in axross")),
+            Some(t!("view.archive.not_listed", kind = kind)),
         ))
     }
 
@@ -2340,14 +2355,14 @@ pub mod archive {
     }
 
     fn zip(src: &dyn Bytes, size: Option<u64>, p: &Progress) -> Result<Listing, String> {
-        let size = size.ok_or("its size is not known")?;
+        let size = size.ok_or_else(|| t!("view.archive.size"))?;
         let tail_len = size.min(65_557);
         let tail = read(src, size - tail_len, tail_len, p)?;
         let Some(eocd) = tail.windows(4).rposition(|w| w == b"PK\x05\x06") else {
             return Ok((
                 Vec::new(),
                 vec![("format".into(), "ZIP".into())],
-                Some("no central directory: a damaged ZIP".into()),
+                Some(t!("view.archive.no_directory")),
             ));
         };
         let count = le16(&tail, eocd + 10);
@@ -2361,11 +2376,7 @@ pub mod archive {
             info.push(("note".into(), "ZIP64: the listing may be short".into()));
         }
         if cd_off.saturating_add(cd_size) > size || cd_size > 16 << 20 {
-            return Ok((
-                Vec::new(),
-                info,
-                Some("its directory lies outside it: damaged".into()),
-            ));
+            return Ok((Vec::new(), info, Some(t!("view.archive.outside"))));
         }
         let cd = read(src, cd_off, cd_size, p)?;
         let mut out = Vec::new();
@@ -2507,15 +2518,15 @@ pub mod sqlite {
     impl Db<'_> {
         fn page(&mut self, n: u64) -> Result<Vec<u8>, String> {
             if n == 0 || n > self.pages {
-                return Err(format!("page {n} is outside the file"));
+                return Err(t!("view.db.page_outside", page = n));
             }
             self.visited += 1;
             if self.visited > MAX_PAGES {
-                return Err("too many pages".into());
+                return Err(t!("view.db.too_many"));
             }
             let b = read(self.src, (n - 1) * self.page_size, self.page_size, self.p)?;
             if (b.len() as u64) < self.page_size {
-                return Err("a page is cut".into());
+                return Err(t!("view.db.cut"));
             }
             Ok(b)
         }
@@ -2774,14 +2785,15 @@ pub mod sqlite {
     }
 
     pub fn read_db(src: &dyn Bytes, p: &Progress) -> Result<(Vec<Table>, super::Info), String> {
+        crate::ensure_catalogs();
         let h = read(src, 0, 100, p)?;
         if h.len() < 100 || &h[..16] != b"SQLite format 3\0" {
-            return Err("not an SQLite database".into());
+            return Err(t!("view.db.not_sqlite"));
         }
         let ps = u16::from_be_bytes([h[16], h[17]]) as u64;
         let page_size = if ps == 1 { 65536 } else { ps };
         if !(512..=65536).contains(&page_size) || !page_size.is_power_of_two() {
-            return Err("its page size is no SQLite page size".into());
+            return Err(t!("view.db.page_size"));
         }
         let reserved = h[20] as u64;
         let size = src.size().unwrap_or(0);
@@ -3074,13 +3086,19 @@ pub mod child {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| format!("the readers' process did not start: {e}"))?;
-        let mut stdin = proc_.stdin.take().ok_or("no pipe to the readers")?;
+            .map_err(|e| t!("view.readers.no_start", error = e.to_string()))?;
+        let mut stdin = proc_
+            .stdin
+            .take()
+            .ok_or_else(|| t!("view.readers.no_pipe_to"))?;
         let writer = std::thread::spawn(move || {
             let _ = stdin.write_all(&question);
             let _ = stdin.write_all(&bytes);
         });
-        let mut stdout = proc_.stdout.take().ok_or("no pipe from the readers")?;
+        let mut stdout = proc_
+            .stdout
+            .take()
+            .ok_or_else(|| t!("view.readers.no_pipe_from"))?;
         let reader = std::thread::spawn(move || {
             let mut out = Vec::new();
             let _ = (&mut stdout).take(ANSWER_MAX as u64).read_to_end(&mut out);
@@ -3100,9 +3118,9 @@ pub mod child {
                 let _ = writer.join();
                 let _ = reader.join();
                 return Err(if p.cancel.load(Ordering::Relaxed) {
-                    "cancelled".into()
+                    cancelled_words()
                 } else {
-                    "it took too long to read: a damaged or hostile file".into()
+                    t!("view.too_long")
                 });
             }
             std::thread::sleep(Duration::from_millis(15));
@@ -3110,20 +3128,20 @@ pub mod child {
         let _ = writer.join();
         let out = reader.join().unwrap_or_default();
         if !status.is_some_and(|s| s.success()) {
-            return Err("this file could not be read: it took more memory or time than allowed (a damaged or hostile file)".into());
+            return Err(t!("view.over_limit"));
         }
         let nl = out
             .iter()
             .position(|&c| c == b'\n')
-            .ok_or("the readers gave no answer")?;
-        let answer: Answer =
-            serde_json::from_slice(&out[..nl]).map_err(|e| format!("the readers' answer: {e}"))?;
+            .ok_or_else(|| t!("view.readers.no_answer"))?;
+        let answer: Answer = serde_json::from_slice(&out[..nl])
+            .map_err(|e| t!("view.readers.bad_answer", error = e.to_string()))?;
         let (kind, info, note, body) = answer.view?;
         let body = match body {
             WireBody::Image { w, h, size, mean } => {
                 let raw = out
                     .get(nl + 1..nl + 1 + w * h * 4)
-                    .ok_or("the picture came cut")?;
+                    .ok_or_else(|| t!("view.readers.cut"))?;
                 Body::Image {
                     image: Arc::new(egui::ColorImage::from_rgba_unmultiplied([w, h], raw)),
                     size,

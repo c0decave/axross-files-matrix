@@ -265,7 +265,6 @@ sources.mcp.looking	Looking for axross-headless-mcp…
 sources.mcp.not_found	axross's MCP server not found: local folders and mounts work without it.
 sources.mcp.install	For other systems (axross's saved connections), install axross {version} or later (its server runs as axross --mcp-server), or axross-headless-mcp (pip install axross-headless-mcp, or uvx), or give its command in Settings.
 sources.mcp.not_started	axross could not be started: {reason}
-error.server.prefix	axross's server
 sources.try_again	try again
 sources.mcp.server	MCP server: {label} ({name} {version}), {tools} tools
 sources.mcp.started_as	started as: {command}
@@ -806,3 +805,156 @@ bench.memory	memory at its peak: {mib} MiB
 dump.head	city of {name}: {nodes} nodes, {files} files, {bytes} bytes; island {side} m, {districts} districts, {buildings} buildings, tallest {tallest} m; walked in {walk} s, laid out in {layout} s
 dump.unreadable	could not be read
 dump.walk	walk: {reason}
+settings_file.kept_as	; the file as it was is kept as {path}
+settings_file.salvaged	Some settings were not understood and have their defaults: {keys}{kept}
+settings_file.not_ours	The settings file is not read: {path} is not yours alone - not your own, open to others' writing, or reached through a link that is not yours (the defaults are used)
+settings_file.set_aside	The settings file could not be read; set aside as {path}
+toast.whole_path	{path}: give the whole path (from / or ~)
+toast.cache_cleared	The cache is cleared: {files}, {size}
+toast.heights	Heights: {mode}
+toast.cancelled	{what}: cancelled
+toast.spot_saved	Saved spot {n}: {label}
+toast.no_spot	No spot {n} yet (Ctrl+{n} saves one)
+toast.not_opened	Not opened: {why}
+open.axross_looking	axross is still being looked for
+open.axross_missing	axross is not installed (not on the PATH)
+open.axross_old	the axross at {path} is too old to open a path (that needs axross 0.15.186 or later)
+open.no_profile	{title} has no saved profile: axross cannot open it by name
+open.changed	{path} changed since it was checked (another file or a link in its place): not opened
+island.cached_unreadable	cached (cannot be read now)
+island.empty	empty: nothing in it
+island.cached_walking	cached, walking
+island.sizes_unknown	sizes unknown: equal footprints
+island.read_near	read as approached
+island.size_in	{size} in {files}
+island.kind.computer	this computer
+island.kind.system	system
+island.kind.backend	backend
+island.kind.disk	disk
+island.kind.island	island
+teleport.mcp_looking	looking for axross's MCP server…
+teleport.mcp_off	axross's MCP server is off (Settings)
+teleport.mcp_not_found	axross's MCP server was not found: no saved connections to show
+teleport.server_ended	axross's server ended: the list as it was last known; it is being started again
+pv.can.read_only	read (the read-only attribute; the access lists are not read)
+pv.can.read_write	read, write (the access lists are not read)
+open.not_regular	not a regular file: not opened
+open.nul	a NUL in the path
+open.system_via_link	a file of the system's own trees, reached through a link: not read
+systree.preview.dev	no preview of devices: nothing in /dev is opened
+systree.preview.sys	no preview in /sys: some of its files act when read
+systree.preview.proc	not read: it may block, be huge, act when read or hold secrets
+systree.open.dev	a device: never opened
+systree.open.proc	the kernel's view of processes: not opened in a program
+systree.open.sys	the kernel's objects: not opened in a program
+systree.write.dotdot	a path with .. in it is not written to
+systree.write.tree	the system's own trees are never written to
+systree.timeout	it did not answer in time (not read)
+systree.command_line	command line:
+systree.gone	gone, or not readable
+walk.changed	changed while it was read
+walk.not_folder	not a folder
+mcp.no_answer	{method}: no answer within {seconds} s
+mcp.server_stopped	the server was ended
+mcp.not_json	the server answered with something that is no JSON
+mcp.server_gone	the server has ended
+view.system_tree	the system's own trees are not opened in the viewer
+view.slow_server	the server hands out too little at a time: given up
+view.cancelled	cancelled
+view.too_long_s	it took too long to read (more than {seconds} s): a damaged or hostile file
+view.too_big	it would take too much memory to show: a damaged or hostile file
+view.reader_stopped	this file could not be read: its reader stopped (a damaged or hostile file)
+view.line_goes_on	(the line goes on)
+view.archive.names	its names are too long to list: a damaged or hostile archive
+view.archive.stops32	the listing stops at 32 MB of the archive
+view.archive.stops64	the listing stops at 64 MB inflated
+view.archive.inflate	it could not be inflated
+view.archive.inside	(the file inside)
+view.archive.not_listed	{kind} is not listed here - open it in axross
+view.archive.size	its size is not known
+view.archive.no_directory	no central directory: a damaged ZIP
+view.archive.outside	its directory lies outside it: damaged
+view.db.page_outside	page {page} is outside the file
+view.db.too_many	too many pages
+view.db.cut	a page is cut
+view.db.not_sqlite	not an SQLite database
+view.db.page_size	its page size is no SQLite page size
+view.readers.no_start	the readers' process did not start: {error}
+view.readers.no_pipe_to	no pipe to the readers
+view.readers.no_pipe_from	no pipe from the readers
+view.too_long	it took too long to read: a damaged or hostile file
+view.over_limit	this file could not be read: it took more memory or time than allowed (a damaged or hostile file)
+view.readers.no_answer	the readers gave no answer
+view.readers.bad_answer	the readers' answer: {error}
+view.readers.cut	the picture came cut
+update.err.not_json	GitHub's answer is not JSON
+update.err.no_tag	the release has no tag
+update.err.tag_not_version	the release's tag {tag} is no version
+update.err.draft	the latest release is a draft or a pre-release
+update.err.unwritable	{folder} cannot be written ({error})
+update.why.cargo	installed with cargo: update with "cargo install axross-files-matrix"
+update.why.source	a build from the source tree: update the checkout and build again
+update.why.unsupported	the releases have no program for {os} on {arch}
+update.why.packaged	installed by a package (built without the updater): update it with the package manager
+update.err.not_https	not an https address
+update.err.user	an address with a user name
+update.err.port	an address with a port
+update.err.redirect	{host} redirected without an https address
+update.err.refused	{host} refused ({status}): perhaps too many checks; try again in an hour
+update.err.not_found	{host}: not found (404)
+update.err.status	{host} answered {status}
+update.err.too_large	{host}: the file is larger than {max} bytes
+update.err.signature_size	{file} is {bytes} bytes, not an Ed25519 signature
+update.err.no_key	no usable release key is pinned (an all-zero, small-order or non-canonical key is none): {file} not trusted
+update.err.bad_signature	{file} is not signed with axross-files-matrix's release key
+update.err.not_newer	{version} is not newer than this program ({current})
+update.err.no_file	no release file for this program
+update.err.no_asset	the release has no {file}
+update.err.unsigned	the release is not signed (no {file})
+update.err.not_text	{file} is not text
+update.err.no_entry	{file} has no entry for {name}
+update.err.digest	GitHub's digest of {name} is not the signed one
+update.err.asset_size	{name} is {bytes} bytes; at most {max} are fetched
+update.err.saved_elsewhere	the program's folder cannot be written; the new program is in {path}
+update.err.download_changed	the downloaded file changed since it was checked
+update.err.already	{path} changed since this program started (another one updated it): it is the new program already
+update.err.not_installed	axross-files-matrix {version} was not installed: {why}; this one is kept
+update.err.folder_in_way	{path} is a folder: move it away to update
+update.err.new_changed	the new program changed since it was checked; not started
+update.err.other_installing	another axross-files-matrix is putting an update in place
+update.replaced	axross-files-matrix was updated by another copy meanwhile: restart it to use the new one
+hw.v.cpus	{physical} physical, {logical} logical
+hw.v.core_of_package	{core} of package {package}
+hw.v.core	core {n}
+hw.v.slots_filled	{slots} ({filled} filled)
+hw.v.used_of	{used} of {total} in use
+hw.v.empty	empty
+hw.v.memory_in_use	memory in use
+hw.v.share	{used} of {total} ({percent} %)
+hw.v.spinning	spinning disk
+hw.v.solid	solid state
+hw.v.wireless	wireless
+hw.v.wired	wired
+hw.v.up	up
+hw.v.down	down
+toast.speed	speed ×{factor} · {speed} m/s here
+offload.boot_draws	Two GPUs: {vendor} draws the screen already - nothing to ask for
+offload.environment	Two GPUs ({first} and {second}): the environment chooses ({set} set) - left as it is
+offload.low_power	Two GPUs: the integrated one ({vendor}) is used, as the setting says (low power)
+offload.nvidia	Dedicated GPU found (NVIDIA, its own driver): asked for through PRIME render offload
+offload.no_egl	NVIDIA's EGL vendor file was not found, OpenGL may stay on the integrated GPU
+offload.no_loader	no Vulkan loader is installed (Debian and Ubuntu: libvulkan1, Fedora: vulkan-loader, Arch: vulkan-icd-loader) - Vulkan would see both GPUs
+offload.mesa	Dedicated GPU found ({vendor}, driver {driver}): asked for through DRI_PRIME
+offload.unknown_driver	unknown
+offload.hidden_dedicated	Two GPUs: the dedicated one is asked for (details hidden: anonymous)
+offload.hidden	Two GPUs (details hidden: anonymous)
+systree.title.dev	devices
+systree.title.proc	processes, by memory
+systree.title.sys	kernel objects, three levels
+open.connection_manager	axross's connection manager
+view.place.this_machine	this machine
+settings_file.link_not_own	the settings file is a link to a file that is not the user's own
+settings_file.not_own	the settings file is not the user's own
+cache.in_the_way	a link of another user's, or a file, stands in the folder's place
+cache.foreign	the folder belongs to another user
+mcp.no_profile_tools	this axross's MCP server cannot list saved connections (no list_remote_profiles: it was started without the remote tool group, or it is older than axross 0.15.1)
