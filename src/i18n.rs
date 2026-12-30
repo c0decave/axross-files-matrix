@@ -772,13 +772,9 @@ pub fn tr(key: &str, args: &[(&str, Value)]) -> String {
 
 fn lookup(s: &State, key: &str, args: &[(&str, Value)]) -> String {
     let count = args.iter().find(|(k, _)| *k == "count").map(|(_, v)| v);
-    let mut order = vec![s.lang];
-    for l in [Lang::De, Lang::En] {
-        if !order.contains(&l) {
-            order.push(l);
-        }
-    }
-    for l in order {
+    // (an array, not a Vec: a tool looks up dozens of texts a frame; a language asked twice
+    // is only asked twice where the text is missing)
+    for l in [s.lang, Lang::De, Lang::En] {
         let m = &s.maps[l.index()];
         let found = match count {
             Some(c) => {
