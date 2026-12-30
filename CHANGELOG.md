@@ -33,10 +33,10 @@ Languages: German, English, Polish, Spanish
   at once.
 - Scrolling or dragging in the window's own drawing veils at the first transition, and the
   inspector laid out anew for another file cross-fades (its preview jumped at once: C 4).
-- **Known, not fixed, and over the limit:** turning close past tightly packed tall towers
-  (heights by true size) can read C 8 (the WCAG limit is six) and the guard does not stop it; other
-  flights close past lit slabs read C 4 to C 5 (this project's own bound is three). The city is drawn as in 0.2.2; whether 0.2.2
-  reaches this from the same view was not tested.
+- Turning close past a row of tall, tightly packed towers flashed (also 0.2.2 and earlier: C 4
+  to C 6 at one spot, C 8 in a test with random input; the WCAG limit is six, and the flash
+  guard does not see lines this fine). Lit outlines streaming past too often are now not drawn
+  at all instead of at a seventh of their light; the faces keep a faint tone.
 - A cross-fade begins from what was painted last. A change in a frame that was never painted
   brought an older picture back for a moment (also affects 0.2.2; no single key or click was
   found that does it in the program).

@@ -54,6 +54,14 @@ błyskał, i czego się nie twierdzi:
   zoomu naprzód - kółko kręcone swobodnie, setki ząbków na sekundę,
   zoomuje tak jak równe i zatrzymuje się wkrótce po nim); wycieczka demo
   leci wolniej, niż robi to „Mniej ruchu”, jeden lot do każdego trafienia wyszukiwania.
+  Świecące obrysy, które przepływają częściej niż trzy i pół raza na
+  sekundę, nie są w ogóle rysowane; ich światło zostaje jako słaby ton
+  ściany. Do wersji 0.2.2 zostawała jedna siódma każdej linii, dość jasna,
+  by błyskać: obrót tuż obok rzędu wysokich, ciasno stojących wież dawał w
+  jednym miejscu C 4 - 6, a w teście z losowym wejściem C 8 (reguła
+  pozwala na sześć). Strażnik nie może tego wyłapać - jego komórki
+  zachowują średnią, gdy taki grzebień linii przez nie przechodzi - więc
+  miasto nie może go rysować.
 - **Okno takie, jak pokazuje je ekran 60 Hz, przy każdej częstotliwości odświeżania.** Każda
   pokazana klatka - całe okno: miasto i wszystko, co egui rysuje nad nim i obok niego, tekst, podświetlenia, pole wyszukiwania, inspektor
   - jest mieszana z ostatnią pokazaną o udział klatki w jednej
@@ -170,16 +178,6 @@ błyskał, i czego się nie twierdzi:
   warp oraz spowalnia loty; w Datastream zatrzymuje strumienie
   i glify, a każdy wygląd leci wtedy klasycznie, bez przechyłu.
   Wycieczka demo leci też w tym wolniejszym tempie, bez warpu.
-
-**Znane i nienaprawione.** Obrót tuż obok ciasno stojących, wysokich wież
-(wysokości według rzeczywistego rozmiaru) może powodować, że ich cienkie
-świecące krawędzie migoczą 30 razy na sekundę: test z losowym wejściem
-odczytał C 8, powyżej sześciu z reguły, a strażnik
-tego nie powstrzymał -
-jego komórki zachowują swoją średnią. Nie polegaj tam na strażniku; jeśli
-jesteś wrażliwy, zostaw wysokości na panoramie lub włącz ograniczenie ruchu,
-które spowalnia loty (ani jednego, ani drugiego nie zmierzono w tym
-przypadku).
 
 ## Strażnik błysków
 

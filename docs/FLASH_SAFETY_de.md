@@ -55,6 +55,14 @@ blitzt, und was nicht behauptet wird:
   Zoom voraus - ein frei gedrehtes Rad, Hunderte Rasten pro Sekunde,
   zoomt wie ein gleichmäßiges und hält bald nach ihm an); die Tour der Demo
   fliegt langsamer, als es „Weniger Bewegung“ tut, ein Flug zu je einem Suchtreffer.
+  Leuchtende Umrisse, die öfter als dreieinhalbmal in der Sekunde
+  vorbeiziehen, werden gar nicht gezeichnet; ihr Licht bleibt als schwacher
+  Ton der Fläche. Bis 0.2.2 blieb ein Siebtel jeder Linie, hell genug zum
+  Blitzen: eine Drehung dicht an einer Reihe hoher, eng stehender Türme
+  vorbei las an einer Stelle C 4 - 6 und in einem Test mit zufälliger
+  Eingabe C 8 (die Regel erlaubt sechs). Der Blitzschutz kann das nicht
+  fangen - seine Zellen behalten ihr Mittel, während ein solcher Kamm aus
+  Linien durch sie zieht - also darf die Stadt ihn nicht zeichnen.
 - **Das Fenster, wie ein 60-Hz-Display es zeigt, bei jeder Bildwiederholrate.** Jedes
   gezeigte Bild - das ganze Fenster: die Stadt und alles, was egui darüber und daneben zeichnet, Text, Hervorhebungen, das Suchfeld, der Inspektor
   - wird mit dem zuletzt gezeigten überblendet, mit dem Anteil des Bildes an einer
@@ -175,16 +183,6 @@ blitzt, und was nicht behauptet wird:
   den Warp und verlangsamt die Flüge; in Datastream stellt es die Ströme
   und die Glyphen still, und jedes Design fliegt dann den klassischen Flug, ohne Schräglage.
   Die Tour der Demo fliegt auch in diesem langsameren Tempo, ohne den Warp.
-
-**Bekannt und nicht behoben.** Eine Drehung dicht an eng stehenden, hohen
-Türmen vorbei (Höhen nach wahrer Größe) kann deren dünne leuchtende Kanten
-30-mal in der Sekunde flackern lassen: ein Test mit zufälliger Eingabe las
-C 8, über den sechs der Regel, und der
-Blitzschutz hat es nicht verhindert -
-seine Zellen behalten ihr Mittel. Verlasse dich dort nicht auf den
-Blitzschutz; wenn du empfindlich bist, lass die Höhen auf Skyline oder
-schalte Weniger Bewegung ein, das die Flüge verlangsamt (beides wurde nicht
-gegen diesen Fall gemessen).
 
 ## Der Blitzschutz
 

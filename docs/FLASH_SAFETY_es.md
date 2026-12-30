@@ -54,6 +54,14 @@ destelle y lo que no se afirma:
   de zoom por delante - una rueda girada libremente, cientos de muescas por segundo,
   hace zoom como una constante y se detiene poco después de ella); el recorrido de la demo
   vuela más despacio de lo que lo hace «Reducir el movimiento», un vuelo por cada resultado de la búsqueda.
+  Los contornos iluminados que pasan más de tres veces y media por
+  segundo no se dibujan; su luz queda como un tono tenue de la cara. Hasta
+  la 0.2.2 quedaba un séptimo de cada línea, lo bastante brillante para
+  destellar: girar muy cerca de una fila de torres altas y apretadas daba
+  C 4 - 6 en un punto y C 8 en una prueba con entrada aleatoria (la
+  regla permite seis). El guardián no puede detectarlo - sus celdas
+  conservan su promedio mientras un peine de líneas así las atraviesa - así
+  que la ciudad no debe dibujarlo.
 - **La ventana como la muestra una pantalla de 60 Hz, con cualquier tasa de refresco.** Cada
   fotograma mostrado - la ventana entera: la ciudad y todo lo que egui dibuja encima y al lado, texto, resaltes, el campo de búsqueda, el inspector
   - se mezcla con el último mostrado según la parte del fotograma en una
@@ -172,15 +180,6 @@ destelle y lo que no se afirma:
   el warp, y ralentiza los vuelos; en Datastream detiene los flujos
   y los glifos, y cada diseño vuela entonces al modo clásico, sin alabeo.
   El recorrido de la demo vuela también a ese ritmo más lento, sin el warp.
-
-**Conocido y sin corregir.** Girar muy cerca de torres altas y apretadas
-(alturas por tamaño real) puede hacer parpadear sus finos bordes iluminados
-30 veces por segundo: una prueba con entrada aleatoria leyó C 8, por encima
-de las seis de la regla, y el guardián
-no lo impidió - sus celdas
-conservan su promedio. No confíe allí en el guardián; si es sensible, deje las
-alturas en horizonte o active la reducción de movimiento, que ralentiza los
-vuelos (ninguna de las dos cosas se midió en este caso).
 
 ## El guardián de destellos
 

@@ -542,6 +542,60 @@ fn random_input_in_a_window_s_frames_stays_calm() {
     }
 }
 
+/// Where seed 1113 gets to (C 8 up to 0.2.2's shader): beside a row of
+/// tall, tightly packed towers, flying down and turning. Their lit edges,
+/// some eight pixels apart, streamed past each pixel ten times a second;
+/// the guard's cells keep their mean as such a comb moves, so the city's
+/// shader must not draw what it cannot show calmly.
+#[test]
+fn a_close_turn_past_tall_towers_stays_calm() {
+    use axross_files_matrix::camera::Mode;
+    use axross_files_matrix::layout::SizeMode;
+    use axross_files_matrix::math::vec3;
+    if !support::gpu_available() {
+        return;
+    }
+    for mode in [SizeMode::Skyline, SizeMode::Log, SizeMode::True] {
+        let (_s, mut h) = window("towers", 60.0, SMALLEST);
+        h.state_mut().run_search("scan-");
+        h.state_mut().finish_search();
+        h.state_mut().set_size_mode(mode);
+        for _ in 0..120 {
+            h.step();
+        }
+        let c = &mut h.state_mut().camera;
+        c.mode = Mode::Fly;
+        c.flight = None;
+        c.pos = vec3(121.26, 42.34, -16.78);
+        c.yaw = -0.444;
+        c.pitch = -0.4224;
+        c.speed = 13.9;
+        for _ in 0..90 {
+            h.step();
+        }
+        h.event(k_ev(egui::Key::Q, true, false));
+        h.event(k_ev(egui::Key::PageDown, true, false));
+        let (r, _) = metered(&mut h, "towers", 60.0, SMALLEST, 0.6, |_, _| {});
+        eprintln!("TOWERS {mode:?}: C {:?}", r.c);
+        assert!(r.c[0] <= 3 && r.c[1] <= 3, "{mode:?}: {r:?}");
+    }
+}
+
+/// The sweep's seeds that read over the bound beside those towers (1113
+/// C 8, 1022 and 1178 C 5, 1131 and 1283 C 4). 1178 and 1283 still read
+/// C 4: the viewer and the Teleport window opened and changed by random
+/// input, under the guard's veil (which comes at the fourth transition).
+#[test]
+fn random_input_past_the_tall_towers_stays_calm() {
+    if !support::gpu_available() {
+        return;
+    }
+    for (seed, most) in [(1113, 3), (1022, 3), (1131, 3), (1178, 4), (1283, 4)] {
+        let r = random_input(60.0, SMALLEST, 8.0, seed, true);
+        assert!(r.c[0] <= most && r.c[1] <= most, "seed {seed}: {r:?}");
+    }
+}
+
 /// Many seeds in one process, for a sweep: `AFM_RANDOM_SEEDS=FROM-TO` at
 /// `AFM_RANDOM_FPS` (60), every seed read and every one over the bound
 /// named at the end.

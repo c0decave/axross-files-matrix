@@ -767,7 +767,7 @@ fn fs_box(in: BoxOut) -> @location(0) vec4<f32> {
     // dense city below a fast flight or a dive - give way to their
     // average light over the face: by the face's size on the screen, the
     // lines' spacing)
-    let keep = 1.0 - 0.85 * flips(ps, across_face);
+    let keep = 1.0 - flips(ps, across_face);
     c += edge_color * (edge * gain * 1.3 + halo * gain * 0.25) * small * calm * keep;
     // (what the edges give a face too small to draw them: their average;
     // and the lines calmed away from a larger one, spread over it as they
@@ -1132,7 +1132,7 @@ fn lit_lightgrid(in: BoxOut, f: Face) -> Lit {
     let trace = mix(base, g.edge.rgb, 0.3);
     // (lines streaming past more often than the rule allows give way to
     // their mean - as the edges do)
-    let keep = 1.0 - 0.85 * flips(f.ps, f.across_face);
+    let keep = 1.0 - flips(f.ps, f.across_face);
     let v = normalize(g.eye.xyz - in.world);
     var sheen = 0.0;
     if (!low_detail()) {

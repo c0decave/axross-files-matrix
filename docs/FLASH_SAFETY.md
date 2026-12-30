@@ -56,6 +56,13 @@ flash, and what is not claimed:
   zoom ahead at most - a wheel spun freely, hundreds of notches a second,
   zooms as a steady one does and stops soon after it); the demo's tour
   flies slower than reduced motion does, one flight to a search hit.
+  Lit outlines that stream past more than three and a half times a second
+  are not drawn at all; their light stays as a faint tone of the face. Up
+  to 0.2.2 a seventh of each line stayed, bright enough to flash: turning
+  close past a row of tall, tightly packed towers read C 4 - 6 at one
+  spot and C 8 in a test with random input (the rule allows six). The
+  guard cannot catch this - its cells keep their mean while such a comb of
+  lines moves through them - so the city must not draw it.
 - **The window as a 60 Hz display shows it, at any refresh rate.** Each
   frame as shown - the whole window: the city and everything egui draws
   over and beside it, text, highlights, the search field, the inspector
@@ -176,13 +183,6 @@ flash, and what is not claimed:
   the warp, and slows the flights; in Datastream it stills the streams
   and the glyphs, and every design then flies the classic way, unbanked.
   The demo's tour flies at that slower pace too, without the warp.
-
-**Known and not fixed.** Turning close past tightly packed, tall towers
-(heights by true size) can flicker their thin lit edges 30 times a second:
-a test with random input read C 8, over the rule's six, and the guard did
-not stop it - its cells keep their mean. Do not rely on the guard there; if
-you are sensitive, keep the heights on skyline or turn on Reduce motion,
-which slows flights (neither was measured against this case).
 
 ## The guard
 
