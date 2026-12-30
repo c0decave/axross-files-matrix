@@ -79,11 +79,17 @@ flash, and what is not claimed:
   notches a second reading C 11 at 240 Hz in the half-screen window
   (C 0 at 60 Hz: such fast flicker is not shown at 60 Hz) - the guard's
   16-pixel cells average it away, so it was never veiled; now C 0.
-- **Changes of look blended.** The heights (skyline, logarithmic, true
-  size) and the colours (by type, by access) change over 1.2 s, heights
-  and colours blended - never a jump of the whole picture - and at most
-  twice a second: a held B or P waits its turn (a test presses P every
-  0.15 s and holds the unguarded picture to the meter).
+- **Changes of look blended on the map, at once in flight.** The heights
+  (skyline, logarithmic, true size) and the colours (by type, by access)
+  change over 1.2 s on the map (orbit), standing still, heights and
+  colours blended, and at most twice a second: a held B or P waits its
+  turn (a test presses P every 0.15 s and holds the unguarded picture to
+  the meter). In free flight, while the view moves and in a headset the
+  new look is there at once, one change of the picture, and a blend under
+  way ends at once when the view begins to move: buildings growing beside
+  the eye while it flies sweep their lit edges across the view many times
+  a second (up to version 0.2.2 such a flight read C 17 - the rule allows
+  six - and the guard did not see lines so fine).
 - **No popping.** A far district that opens into its buildings, or
   closes into one block, does so over a third of a second: the block
   sinks into its floor while the buildings rise from its top, in its
@@ -235,6 +241,16 @@ As axross-amp's, at the output (`src/flash.rs`, `src/render/post.wgsl`):
 - While the view is still, a field also transits when, within 100 ms, more
   of its cells turn one way than the other by a quarter of the field and
   its mean swings that way (a flash that builds up over a few frames).
+- Where egui's drawing covers a quarter of a field or more, two of its
+  transitions within a fifth of a second veil it at once (95 %): nothing
+  the window does on its own changes it twice so fast - its changes come
+  half a second apart - content jumping under the wheel does. The measure
+  is read back a frame or two later, so content that flips with every
+  frame still gets a few transitions through before the veil is there;
+  text of solid blocks scrolled steadily is veiled too.
+- A cross-fade begins from what the renderer painted last: a frame that
+  is never painted (egui lays a window out twice when it first opens)
+  cannot bring an older picture back.
 - Where a field has transited four times in the last second, the guard
   lays a veil over it with soft edges: the picture there is blended
   towards its own slow average (a third of a second), 85 % (95 % from

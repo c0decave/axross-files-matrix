@@ -45,8 +45,9 @@ un corte), un cambio a la vez.
 
 ## Alturas: horizonte, logarítmica, tamaño real
 
-**B** (o la primera línea de la leyenda, o *Ajustes › Alturas*); la ciudad crece
-hasta las nuevas alturas en un segundo.
+**B** (o la primera línea de la leyenda, o *Ajustes › Alturas*); en el mapa, con la
+vista quieta, la ciudad crece hasta las nuevas alturas en un segundo; en vuelo
+están ahí al instante.
 
 | Modo | Altura |
 |---|---|

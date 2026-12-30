@@ -45,8 +45,9 @@ a cut), one change at a time.
 
 ## Heights: skyline, logarithmic, true size
 
-**B** (or the legend's first line, or *Settings › Heights*); the city grows
-into the new heights over a second.
+**B** (or the legend's first line, or *Settings › Heights*); on the map,
+standing still, the city grows into the new heights over a second, in flight
+they are there at once.
 
 | Mode | Height |
 |---|---|

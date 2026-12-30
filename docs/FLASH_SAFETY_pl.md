@@ -75,11 +75,18 @@ błyskał, i czego się nie twierdzi:
   ząbków na sekundę odczytuje C 11 przy 240 Hz w oknie o połowie ekranu
   (C 0 przy 60 Hz: tak szybkie migotanie nie jest pokazywane przy 60 Hz) - komórki strażnika
   o rozmiarze 16 pikseli uśredniają je, więc nigdy nie było zasłonięte; teraz C 0.
-- **Zmiany wyglądu mieszane.** Wysokości (panorama, logarytmiczne, rzeczywisty
-  rozmiar) i kolory (według typu, według dostępu) zmieniają się w ciągu 1,2 s,
-  wysokości i kolory mieszane - nigdy skok całego obrazu - i najwyżej
-  dwa razy na sekundę: przytrzymane B lub P czeka na swoją kolej (test naciska P co
-  0,15 s i trzyma niechroniony obraz przy mierniku).
+- **Zmiany wyglądu mieszane na mapie, natychmiastowe w locie.** Wysokości
+  (panorama, logarytmiczne, rzeczywisty rozmiar) i kolory (według typu,
+  według dostępu) zmieniają się w ciągu 1,2 s na mapie (orbita), gdy widok
+  stoi, wysokości i kolory mieszane, i najwyżej dwa razy na sekundę:
+  przytrzymane B lub P czeka na swoją kolej (test naciska P co 0,15 s i
+  trzyma niechroniony obraz przy mierniku). W swobodnym locie, gdy widok
+  się porusza, oraz w goglach nowy wygląd pojawia się od razu, jako jedna
+  zmiana obrazu, a trwające mieszanie kończy się natychmiast, gdy widok
+  zaczyna się ruszać: budynki rosnące obok oka w locie przeciągają swoje
+  świecące krawędzie przez widok wiele razy na sekundę (do wersji 0.2.2
+  taki lot dawał odczyt C 17 - reguła dopuszcza sześć - a strażnik nie
+  widział tak cienkich linii).
 - **Żadnego wyskakiwania.** Daleka dzielnica, która otwiera się w swoje budynki lub
   zamyka w jeden blok, robi to w ciągu jednej trzeciej sekundy: blok
   zapada się w swoją podłogę, podczas gdy budynki wyrastają z jego wierzchu, w jego
@@ -228,6 +235,17 @@ Tak jak w axross-amp, na wyjściu (`src/flash.rs`, `src/render/post.wgsl`):
 - Gdy widok stoi, pole robi też przejście, gdy w ciągu 100 ms więcej
   jego komórek zmienia się w jedną stronę niż w drugą o jedną czwartą pola
   i jego średnia wahnie się w tę stronę (błysk, który narasta przez kilka klatek).
+- Tam, gdzie rysunek egui zakrywa ćwierć pola lub więcej, dwa jego
+  przejścia w ciągu jednej piątej sekundy od razu kładą na nie zasłonę
+  (95 %): nic, co okno robi samo, nie zmienia go tak szybko dwa razy - jego
+  zmiany dzieli pół sekundy - a treść skacząca pod kółkiem myszy tak.
+  Pomiar jest odczytywany klatkę lub dwie później, więc przy treści, która
+  zmienia się z każdą klatką, kilka przejść jeszcze przechodzi, zanim
+  zasłona się pojawi; równomiernie przewijany tekst z pełnych bloków też
+  jest zasłaniany.
+- Płynne przejście zaczyna się od tego, co renderer narysował ostatnio:
+  klatka, która nigdy nie zostaje narysowana (egui rozkłada okno dwa razy przy pierwszym
+  otwarciu), nie może przywrócić starszego obrazu.
 - Tam, gdzie pole zrobiło cztery przejścia w ostatniej sekundzie, strażnik
   kładzie na nie zasłonę z miękkimi brzegami: obraz jest tam mieszany
   ku własnej powolnej średniej (jedna trzecia sekundy), w 85 % (95 % od

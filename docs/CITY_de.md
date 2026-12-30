@@ -45,8 +45,9 @@ ein Schnitt), eine Änderung nach der anderen.
 
 ## Höhen: Skyline, logarithmisch, wahre Größe
 
-**B** (oder die erste Zeile der Legende, oder *Einstellungen › Höhen*); die Stadt wächst
-über eine Sekunde in die neuen Höhen.
+**B** (oder die erste Zeile der Legende, oder *Einstellungen › Höhen*); auf der Karte im
+Stand wächst die Stadt über eine Sekunde in die neuen Höhen, im Flug sind sie
+sofort da.
 
 | Modus | Höhe |
 |---|---|

@@ -75,11 +75,18 @@ destelle y lo que no se afirma:
   muescas por segundo leía C 11 a 240 Hz en la ventana de media pantalla
   (C 0 a 60 Hz: un parpadeo tan rápido no se muestra a 60 Hz) - las celdas
   de 16 píxeles del guardián lo promedian, así que nunca se velaba; ahora C 0.
-- **Cambios de aspecto mezclados.** Las alturas (horizonte, logarítmica, tamaño
-  real) y los colores (por tipo, por acceso) cambian a lo largo de 1,2 s,
-  alturas y colores mezclados - nunca un salto de toda la imagen - y como máximo
-  dos veces por segundo: una B o P mantenida espera su turno (una prueba pulsa P cada
-  0,15 s y mantiene la imagen sin proteger en el medidor).
+- **Cambios de aspecto mezclados en el mapa, al instante en vuelo.** Las
+  alturas (horizonte, logarítmica, tamaño real) y los colores (por tipo,
+  por acceso) cambian a lo largo de 1,2 s en el mapa (órbita), con la vista
+  quieta, alturas y colores mezclados, y como máximo dos veces por segundo:
+  una B o P mantenida espera su turno (una prueba pulsa P cada 0,15 s y
+  mantiene la imagen sin proteger en el medidor). En vuelo libre, mientras
+  la vista se mueve y en un visor, el nuevo aspecto está ahí al instante,
+  un solo cambio de la imagen, y una mezcla en curso termina de inmediato
+  cuando la vista empieza a moverse: los edificios que crecen junto al ojo
+  durante el vuelo barren sus bordes iluminados por la vista muchas veces
+  por segundo (hasta la versión 0.2.2 un vuelo así leía C 17 - la regla
+  permite seis - y el guardián no veía líneas tan finas).
 - **Sin apariciones bruscas.** Un distrito lejano que se abre en sus edificios o
   se cierra en un solo bloque lo hace a lo largo de un tercio de segundo: el bloque
   se hunde en su suelo mientras los edificios suben desde su parte superior, con su
@@ -229,6 +236,17 @@ Como el de axross-amp, en la salida (`src/flash.rs`, `src/render/post.wgsl`):
 - Mientras la vista está quieta, un campo también hace una transición cuando, en 100 ms, más
   de sus celdas giran en un sentido que en el otro en un cuarto del campo
   y su media oscila en ese sentido (un destello que se acumula a lo largo de unos fotogramas).
+- Donde el dibujo de egui cubre un cuarto de un campo o más, dos de sus
+  transiciones en un quinto de segundo le ponen el velo de inmediato
+  (95 %): nada de lo que la ventana hace por sí sola la cambia dos veces tan
+  rápido - sus cambios llegan separados medio segundo -, pero sí el
+  contenido que salta bajo la rueda. La medida se lee uno o dos fotogramas
+  más tarde, así que con un contenido que cambia en cada fotograma aún
+  pasan algunas transiciones antes de que esté el velo; el texto de bloques
+  macizos desplazado de forma uniforme también se vela.
+- Una fusión empieza desde lo que el renderizador pintó por última vez: un
+  fotograma que nunca se pinta (egui dispone una ventana dos veces cuando se
+  abre por primera vez) no puede traer de vuelta una imagen anterior.
 - Donde un campo ha hecho cuatro transiciones en el último segundo, el guardián
   coloca sobre él un velo de bordes suaves: la imagen allí se mezcla
   hacia su propio promedio lento (un tercio de segundo), un 85 % (un 95 % desde

@@ -45,8 +45,8 @@ cięcie), jedna zmiana naraz.
 
 ## Wysokości: panorama, logarytmiczne, rzeczywisty rozmiar
 
-**B** (lub pierwszy wiersz legendy, lub *Ustawienia › Wysokości*); miasto rośnie
-do nowych wysokości w ciągu sekundy.
+**B** (lub pierwszy wiersz legendy, lub *Ustawienia › Wysokości*); na mapie, gdy widok
+stoi, miasto rośnie do nowych wysokości w ciągu sekundy, w locie są od razu.
 
 | Tryb | Wysokość |
 |---|---|

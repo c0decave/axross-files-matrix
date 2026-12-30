@@ -23,6 +23,19 @@ Languages: German, English, Polish, Spanish
   and the numbers against the English text.
 
 ### Fixed
+- **Photosensitivity - version 0.2.2 and earlier are affected:** switching the heights (B, the
+  legend, Settings) while flying low between buildings grew them beside the eye and swept their
+  lit edges across the view: C 17 by the flash meter (the WCAG limit is six transitions, three
+  flashes, in a second), and the guard did not see lines so fine. The new look is now there at
+  once in free flight and while the view moves; on the map, standing still, it still blends.
+- A wheel spun over scrollable content (the viewer's text of blocks) could read C 6 before the
+  veil: where the window's drawing flashes twice within a fifth of a second the guard now veils
+  at once.
+- A cross-fade begins from what was painted last. A change in a frame that was never painted
+  brought an older picture back for a moment (also affects 0.2.2; no single key or click was
+  found that does it in the program).
+- Toasts, the speed note and the frame rate on a simulated timeline follow the window's clock.
+
 - **Windows: the first-start rollback works.** It renamed the old program over the
   running one, which Windows refuses; the broken version stayed. The running program is
   now moved to `<name>.broken-<pid>` first (moved back if the old one cannot take its

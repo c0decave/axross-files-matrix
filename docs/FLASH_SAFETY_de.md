@@ -77,11 +77,19 @@ blitzt, und was nicht behauptet wird:
   Rasten pro Sekunde gedrehte Rad bei 240 Hz im Halbbildschirm-Fenster mit C 11
   (C 0 bei 60 Hz: so schnelles Flimmern wird bei 60 Hz nicht gezeigt) - die
   16-Pixel-Zellen des Blitzschutzes mitteln es weg, es wurde also nie verschleiert; jetzt C 0.
-- **Änderungen des Aussehens überblendet.** Die Höhen (Skyline, logarithmisch, wahre
-  Größe) und die Farben (nach Typ, nach Zugriff) ändern sich über 1,2 s,
-  Höhen und Farben überblendet - nie ein Sprung des ganzen Bildes - und höchstens
-  zweimal pro Sekunde: ein gehaltenes B oder P wartet, bis es dran ist (ein Test drückt P alle
-  0,15 s und hält das ungeschützte Bild am Messgerät).
+- **Änderungen des Aussehens auf der Karte überblendet, im Flug sofort.** Die
+  Höhen (Skyline, logarithmisch, wahre Größe) und die Farben (nach Typ,
+  nach Zugriff) wechseln auf der Karte (Orbit) im Stand über 1,2 s, Höhen
+  und Farben überblendet, und höchstens zweimal in der Sekunde: ein
+  gehaltenes B oder P wartet, bis es an der Reihe ist (ein Test drückt P
+  alle 0,15 s und hält das ungeschützte Bild an den Messer). Im freien
+  Flug, solange sich die Sicht bewegt, und im Headset ist das neue
+  Aussehen sofort da, eine einzige Änderung des Bildes, und eine laufende
+  Überblendung endet sofort, wenn die Sicht sich zu bewegen beginnt:
+  Gebäude, die während des Fluges neben dem Auge wachsen, ziehen ihre
+  leuchtenden Kanten viele Male in der Sekunde durch die Sicht (bis Version
+  0.2.2 las ein solcher Flug C 17 - die Regel erlaubt sechs -, und der
+  Blitzschutz sah so feine Linien nicht).
 - **Kein Aufpoppen.** Ein ferner Bezirk, der sich in seine Gebäude öffnet oder
   zu einem Block schließt, tut das über eine Drittelsekunde: der Block
   sinkt in seinen Boden, während die Gebäude aus seiner Oberseite wachsen, in seiner
@@ -232,6 +240,18 @@ Wie bei axross-amp, an der Ausgabe (`src/flash.rs`, `src/render/post.wgsl`):
 - Solange die Ansicht still steht, macht ein Feld auch dann einen Übergang, wenn innerhalb von 100 ms mehr
   seiner Zellen in die eine Richtung umschlagen als in die andere, um ein Viertel des Feldes,
   und sein Mittel in diese Richtung schwingt (ein Blitz, der sich über einige Bilder aufbaut).
+- Wo eguis Zeichnung ein Viertel eines Feldes oder mehr bedeckt, legen
+  zwei seiner Übergänge innerhalb einer Fünftelsekunde sofort den Schleier
+  darüber (95 %): nichts, was das Fenster von sich aus tut, ändert es so
+  schnell zweimal - seine Änderungen kommen eine halbe Sekunde auseinander
+  -, wohl aber Inhalt, der unter dem Mausrad springt. Die Messung wird ein
+  bis zwei Bilder später zurückgelesen, daher kommen bei Inhalt, der mit
+  jedem Bild wechselt, noch einige Übergänge durch, bevor der Schleier da
+  ist; gleichmäßig gerollter Text aus vollen Blöcken wird auch
+  verschleiert.
+- Eine Überblendung beginnt bei dem, was der Renderer zuletzt gezeichnet
+  hat: ein Bild, das nie gezeichnet wird (egui legt ein Fenster beim ersten
+  Öffnen zweimal aus), kann kein älteres Bild zurückbringen.
 - Wo ein Feld in der letzten Sekunde viermal einen Übergang gemacht hat, legt der Blitzschutz
   einen Schleier mit weichen Rändern darüber: das Bild wird dort zu seinem eigenen langsamen Mittel hin
   überblendet (einer Drittelsekunde), zu 85 % (95 % ab
