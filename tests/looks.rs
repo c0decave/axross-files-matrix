@@ -153,7 +153,11 @@ fn true_size_is_one_scale_over_the_city_unless_each_island_has_its_own() {
             .scale_words()
             .starts_with("one scale for the city")
     );
-    // each its own
+    // each its own (a change of look takes its turn, two a second at most:
+    // in free flight new heights are there at once, so the turn is not
+    // over yet)
+    // (half a second of the window's clock: a thirtieth a frame here)
+    h.run_steps(16);
     h.state_mut().set_size_per_island(true);
     until_done(&mut h);
     let own = scales(&mut h);
