@@ -84,7 +84,7 @@ links to its topic file with every detail.
 - Every file is in the maintainer-signed `SHA256SUMS`.
 - Needs a GPU reachable by Vulkan, Metal, DirectX 12 or OpenGL.
 - macOS is not notarised: *Open Anyway* once.
-- One update check a day to GitHub; *Settings › Updates* turns it off.
+- One update check a day to GitHub, only after you say so; *Settings › Updates*: ask first, always or never.
 
 Every file, the macOS steps and the update check: [INSTALL.md](INSTALL.md).
 

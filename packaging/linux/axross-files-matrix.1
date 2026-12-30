@@ -1,7 +1,7 @@
 .\" SPDX-License-Identifier: Apache-2.0
 .\" The options are those of `axross-files-matrix --help` (src/main.rs);
 .\" tests/packaging.rs checks that every one of them is here.
-.TH AXROSS-FILES-MATRIX 1 "2026-12-14" "axross-files-matrix 0.2.2" "User Commands"
+.TH AXROSS-FILES-MATRIX 1 "2026-12-30" "axross-files-matrix 0.2.3" "User Commands"
 .SH NAME
 axross-files-matrix \- the data on your mountpoints as a 3D city you fly through
 .SH SYNOPSIS
@@ -164,7 +164,9 @@ The GPU by a part of its name, the API (vulkan, metal, dx12, gl), the
 preference (high, low).
 .TP
 .B AXROSS_FILES_MATRIX_NO_UPDATE_CHECK
-Set to 1, true, yes or on: no check for new releases in the background.
+Set to 1, true, yes or on: no check for new releases in the background
+(and no question about it). Without it the program asks before the first
+automatic check.
 .TP
 .BR SSL_CERT_FILE ", " SSL_CERT_DIR
 In a build with the Cargo feature \fBsystem-certs\fR: the certificate

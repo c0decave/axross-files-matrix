@@ -27,7 +27,8 @@ hat die Dateien und ihre `SHA256SUMS` (vom Maintainer signiert):
 
 ## Updates
 
-- Beim Start und dann einmal am Tag fragt es die API von GitHub (`api.github.com`), ob ein neueres Release erschienen ist.
+- Vor der automatischen Prüfung (beim Start, dann einmal am Tag) fragt das Programm dich: *Immer*, *Ja* (dieses Mal) oder *Nein*. Vor deiner Antwort wird nichts gesendet.
+- Die Prüfung fragt die API von GitHub (`api.github.com`), ob ein neueres Release erschienen ist.
 - Eine Anfrage, die nur das Programm und seine Version nennt (GitHub sieht deine Adresse, wie bei jeder Webanfrage).
-- *Einstellungen › Updates* schaltet es ab oder holt das neue Release.
+- *Einstellungen › Updates*: immer fragen (Voreinstellung), immer erlauben oder nie; dazu nur melden oder das neue Release holen. Eine Prüfung, die du selbst startest, wird nicht erfragt.
 - Ein geholtes Release: seine signierte `SHA256SUMS` wird gegen den im Programm festgelegten Schlüssel geprüft und dann für den nächsten Start eingespielt.

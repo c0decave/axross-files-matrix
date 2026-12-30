@@ -31,10 +31,13 @@ has the files and their `SHA256SUMS` (signed by the maintainer):
 
 ## Updates
 
-- At the start and then once a day it asks GitHub's API (`api.github.com`)
-  whether a newer release is out.
+- Before the automatic check (at the start, then once a day) it asks you:
+  *Always*, *Yes* (this time) or *No*. Nothing is sent before the answer.
+- The check asks GitHub's API (`api.github.com`) whether a newer release is
+  out.
 - One request naming only the program and its version (GitHub sees your
   address, as for any web request).
-- *Settings › Updates* turns it off, or fetches the new release.
+- *Settings › Updates*: ask me first (default), always allow or never; and
+  only say it or fetch the new release. A check you start is not asked for.
 - A fetched release: its signed `SHA256SUMS` checked against the key pinned
   in the program, then put in place for the next start.

@@ -34,7 +34,7 @@ verlinkter Abschnitte (englisch) enthalten jede Einzelheit.
 - Jede Datei steht in der vom Maintainer signierten `SHA256SUMS`.
 - Es braucht eine GPU, die über Vulkan, Metal, DirectX 12 oder OpenGL erreichbar ist.
 - macOS ist nicht notarisiert: einmal *Trotzdem öffnen*.
-- Eine Update-Prüfung pro Tag bei GitHub; *Einstellungen › Updates* schaltet sie ab.
+- Eine Update-Prüfung pro Tag bei GitHub, erst wenn du zustimmst; *Einstellungen › Updates*: immer fragen, immer erlauben oder nie.
 
 Alle Dateien, die macOS-Schritte und die Update-Prüfung: [INSTALL_de.md](INSTALL_de.md).
 

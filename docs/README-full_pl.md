@@ -34,7 +34,7 @@ linkowanych sekcji (po angielsku) zawierają każdy szczegół.
 - Każdy plik jest w podpisanym przez opiekuna `SHA256SUMS`.
 - Potrzebny jest GPU dostępny przez Vulkan, Metal, DirectX 12 lub OpenGL.
 - macOS nie jest notaryzowany: jednorazowo *Otwórz mimo to*.
-- Jedno sprawdzenie aktualizacji dziennie w GitHubie; *Ustawienia › Aktualizacje* wyłącza je.
+- Jedno sprawdzenie aktualizacji dziennie w GitHubie, dopiero za twoją zgodą; *Ustawienia › Aktualizacje*: zawsze pytaj, zawsze pozwalaj albo nigdy.
 
 Wszystkie pliki, kroki dla macOS i sprawdzanie aktualizacji: [INSTALL_pl.md](INSTALL_pl.md).
 

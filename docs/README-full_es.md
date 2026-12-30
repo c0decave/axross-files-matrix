@@ -34,7 +34,7 @@ de las secciones enlazadas (en inglés) contienen cada detalle.
 - Cada archivo está en el `SHA256SUMS` firmado por el mantenedor.
 - Necesita una GPU accesible mediante Vulkan, Metal, DirectX 12 u OpenGL.
 - macOS no está notarizado: *Abrir igualmente* una vez.
-- Una comprobación de actualizaciones al día a GitHub; *Ajustes › Actualizaciones* la desactiva.
+- Una comprobación de actualizaciones al día en GitHub, solo si lo permites; *Ajustes › Actualizaciones*: preguntar siempre, permitir siempre o nunca.
 
 Todos los archivos, los pasos de macOS y la comprobación de actualizaciones: [INSTALL_es.md](INSTALL_es.md).
 

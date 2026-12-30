@@ -83,7 +83,7 @@ klawisze, Ctrl+Q kończy.
 oczyść obszar zabawy, zdejmij headset, jeśli źle się poczujesz -
 [VR](docs/README-full_pl.md#vr), niemiecki przewodnik [docs/VR-LINUX.de.md](docs/VR-LINUX.de.md).
 
-**Sieć:** jedno sprawdzenie aktualizacji dziennie w GitHubie (*Ustawienia › Aktualizacje* wyłącza je).
+**Sieć:** jedno sprawdzenie aktualizacji dziennie w GitHubie, dopiero za twoją zgodą (*Zawsze*, *Tak*, *Nie*; *Ustawienia › Aktualizacje*).
 
 ## Więcej
 

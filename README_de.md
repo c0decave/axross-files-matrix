@@ -83,7 +83,7 @@ Tasten, Strg+Q beendet.
 räume den Spielbereich frei, nimm das Headset ab, wenn dir unwohl wird -
 [VR](docs/README-full_de.md#vr), deutsche Anleitung [docs/VR-LINUX.de.md](docs/VR-LINUX.de.md).
 
-**Netzwerk:** eine Update-Prüfung pro Tag bei GitHub (*Einstellungen › Updates* schaltet sie ab).
+**Netzwerk:** eine Update-Prüfung pro Tag bei GitHub, erst wenn du zustimmst (*Immer*, *Ja*, *Nein*; *Einstellungen › Updates*).
 
 ## Mehr
 

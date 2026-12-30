@@ -27,7 +27,8 @@ tiene los archivos y su `SHA256SUMS` (firmado por el mantenedor):
 
 ## Actualizaciones
 
-- Al iniciar y luego una vez al día pregunta a la API de GitHub (`api.github.com`) si hay una versión más nueva.
+- Antes de la comprobación automática (al iniciar y luego una vez al día) el programa te pregunta: *Siempre*, *Sí* (esta vez) o *No*. No se envía nada antes de tu respuesta.
+- La comprobación pregunta a la API de GitHub (`api.github.com`) si hay una versión más nueva.
 - Una petición que solo nombra el programa y su versión (GitHub ve tu dirección, como en cualquier petición web).
-- *Ajustes › Actualizaciones* la desactiva o descarga la versión nueva.
+- *Ajustes › Actualizaciones*: preguntar siempre (por defecto), permitir siempre o nunca; y solo avisar o descargar la versión nueva. Una comprobación que inicias tú no se pregunta.
 - Una versión descargada: su `SHA256SUMS` firmado se comprueba con la clave fijada en el programa y luego se instala para el próximo inicio.

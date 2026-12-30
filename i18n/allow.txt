@@ -55,3 +55,4 @@ identical-key vinfo.format
 identical-key island.kind.system
 identical-key island.kind.backend
 identical-key island.size_in
+identical-key update.question.no

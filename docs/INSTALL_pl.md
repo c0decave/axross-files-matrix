@@ -27,7 +27,8 @@ ma pliki i ich `SHA256SUMS` (podpisane przez opiekuna):
 
 ## Aktualizacje
 
-- Przy uruchomieniu, a potem raz dziennie, pyta API GitHuba (`api.github.com`), czy jest nowsze wydanie.
+- Przed automatycznym sprawdzeniem (przy starcie, potem raz dziennie) program pyta cię: *Zawsze*, *Tak* (tym razem) albo *Nie*. Przed twoją odpowiedzią nic nie jest wysyłane.
+- Sprawdzenie pyta API GitHuba (`api.github.com`), czy jest nowsze wydanie.
 - Jedno zapytanie podające tylko program i jego wersję (GitHub widzi twój adres, jak przy każdym zapytaniu WWW).
-- *Ustawienia › Aktualizacje* wyłącza je lub pobiera nowe wydanie.
+- *Ustawienia › Aktualizacje*: zawsze pytaj (domyślnie), zawsze pozwalaj albo nigdy; oraz tylko powiadom lub pobierz nowe wydanie. O sprawdzenie, które sam uruchamiasz, program nie pyta.
 - Pobrane wydanie: jego podpisany `SHA256SUMS` jest sprawdzany kluczem zapisanym w programie, a potem instalowany na następne uruchomienie.

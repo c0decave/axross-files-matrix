@@ -3,25 +3,10 @@
 axross-files-matrix turns the data on your mountpoints into a 3D city you
 fly through, Matrix style, with real file access.
 
-## Unreleased
+## 0.2.3 - 2026-12-30
 
-Languages: German, English, Polish, Spanish
-
-### Added
-- **Four languages**: the window, the menus, the dialogs, the notices, `--help` and the
-  command line's messages, and the VR panel are in German, English, Polish and Spanish.
-  The language is the system's if it is one of them, else German; `--lang de|en|pl|es`, the
-  environment variable `AXROSS_LANG` and *Settings › Language* (live, no restart) choose it, in
-  this order.
-  File and folder names are shown as they are. The texts live in `i18n/*.tsv` (the shared
-  `i18n.rs` runtime of axross-shared, kept by `kit.lock`); `scripts/kit/check_catalogs.py`
-  holds the four catalogs complete in CI. Log files stay English.
-- README and the full README in German, Polish and Spanish; the `.desktop` entry and the
-  AppStream metainfo in the four languages.
-- The user docs in German, Polish and Spanish: photosensitivity (`FLASH_SAFETY`), what you see, settings,
-  other systems, the viewer, the demo, GPU, logs and VR, with install, keys and troubleshooting as
-  before; `scripts/check_docs_i18n.py` checks their links, the quoted UI labels against the catalogs
-  and the numbers against the English text.
+Less flashing first (see *Fixed*); the automatic update check asks before it goes out;
+German, English, Polish and Spanish.
 
 ### Fixed
 - **Photosensitivity - version 0.2.2 and earlier are affected:** switching the heights (B, the
@@ -47,6 +32,36 @@ Languages: German, English, Polish, Spanish
   running one, which Windows refuses; the broken version stayed. The running program is
   now moved to `<name>.broken-<pid>` first (moved back if the old one cannot take its
   place) and removed at a later start.
+
+### Changed
+- **The automatic update check asks first.** Before the first check of a run (at the start,
+  then once a day) a strip above the status bar asks *Always*, *Yes* (this time) or *No*;
+  nothing is sent before the answer. *Settings › Updates*: ask me first (default), always
+  allow or never. If you had chosen to install updates by themselves, that stays; the old
+  default ("say when one is out") was no choice and is asked for. A check you start yourself
+  is never asked. Connections the program makes by itself are lines in the log.
+
+### Added
+- **Four languages**: the window, the menus, the dialogs, the notices, `--help` and the
+  command line's messages, and the VR panel are in German, English, Polish and Spanish.
+  The language is the system's if it is one of them, else German (**also where the system
+  names none of the four, e.g. `LANG=C`: a script's run then reads German**; set
+  `AXROSS_LANG=en` there); `--lang de|en|pl|es`, the
+  environment variable `AXROSS_LANG` and *Settings › Language* (live, no restart) choose it, in
+  this order.
+  File and folder names are shown as they are. The texts live in `i18n/*.tsv` (the shared
+  `i18n.rs` runtime of axross-shared, kept by `kit.lock`); `scripts/kit/check_catalogs.py`
+  holds the four catalogs complete in CI. Log files stay English.
+- README and the full README in German, Polish and Spanish; the `.desktop` entry and the
+  AppStream metainfo in the four languages.
+- The user docs in German, Polish and Spanish: photosensitivity (`FLASH_SAFETY`), what you see, settings,
+  other systems, the viewer, the demo, GPU, logs and VR, with install, keys and troubleshooting as
+  before; `scripts/check_docs_i18n.py` checks their links, the quoted UI labels against the catalogs
+  and the numbers against the English text.
+
+### Security
+- zbus 5.19.2 and zvariant 5.15.2 (with zbus_macros 5.19.2, zvariant_utils 4.2.1): fixes for
+  denial of service through D-Bus messages (Linux).
 
 ## 0.2.2 - 2026-12-14
 

@@ -83,7 +83,7 @@ teclas, Ctrl+Q sale.
 despeja el área de juego, quítate el visor si te encuentras mal -
 [VR](docs/README-full_es.md#vr), guía en alemán [docs/VR-LINUX.de.md](docs/VR-LINUX.de.md).
 
-**Red:** una comprobación de actualizaciones al día a GitHub (*Ajustes › Actualizaciones* la desactiva).
+**Red:** una comprobación de actualizaciones al día en GitHub, solo si lo permites (*Siempre*, *Sí*, *No*; *Ajustes › Actualizaciones*).
 
 ## Más
 

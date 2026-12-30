@@ -83,7 +83,7 @@ key, Ctrl+Q quits.
 clear the play area, take the headset off if you feel unwell -
 [VR](docs/README-full.md#vr), German guide [docs/VR-LINUX.de.md](docs/VR-LINUX.de.md).
 
-**Network:** one update check a day to GitHub (*Settings › Updates* turns it off).
+**Network:** one update check a day to GitHub, only after you say so (*Always*, *Yes*, *No*; *Settings › Updates*).
 
 ## More
 
