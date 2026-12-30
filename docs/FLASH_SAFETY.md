@@ -177,6 +177,13 @@ flash, and what is not claimed:
   and the glyphs, and every design then flies the classic way, unbanked.
   The demo's tour flies at that slower pace too, without the warp.
 
+**Known and not fixed.** Turning close past tightly packed, tall towers
+(heights by true size) can flicker their thin lit edges 30 times a second:
+a test with random input read C 8, over the rule's six, and the guard did
+not veil - its cells keep their mean. Do not rely on the guard there; if
+you are sensitive, keep the heights on skyline or turn on Reduce motion,
+which slows flights (neither was measured against this case).
+
 ## The guard
 
 As axross-amp's, at the output (`src/flash.rs`, `src/render/post.wgsl`):

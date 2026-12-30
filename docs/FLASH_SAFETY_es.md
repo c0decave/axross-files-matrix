@@ -173,6 +173,14 @@ destelle y lo que no se afirma:
   y los glifos, y cada diseño vuela entonces al modo clásico, sin alabeo.
   El recorrido de la demo vuela también a ese ritmo más lento, sin el warp.
 
+**Conocido y sin corregir.** Girar muy cerca de torres altas y apretadas
+(alturas por tamaño real) puede hacer parpadear sus finos bordes iluminados
+30 veces por segundo: una prueba con entrada aleatoria leyó C 8, por encima
+de las seis de la regla, y el guardián no puso el velo - sus celdas
+conservan su promedio. No confíe allí en el guardián; si es sensible, deje las
+alturas en horizonte o active la reducción de movimiento, que ralentiza los
+vuelos (ninguna de las dos cosas se midió en este caso).
+
 ## El guardián de destellos
 
 Como el de axross-amp, en la salida (`src/flash.rs`, `src/render/post.wgsl`):

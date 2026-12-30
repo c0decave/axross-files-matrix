@@ -171,6 +171,15 @@ błyskał, i czego się nie twierdzi:
   i glify, a każdy wygląd leci wtedy klasycznie, bez przechyłu.
   Wycieczka demo leci też w tym wolniejszym tempie, bez warpu.
 
+**Znane i nienaprawione.** Obrót tuż obok ciasno stojących, wysokich wież
+(wysokości według rzeczywistego rozmiaru) może powodować, że ich cienkie
+świecące krawędzie migoczą 30 razy na sekundę: test z losowym wejściem
+odczytał C 8, powyżej sześciu z reguły, a strażnik nie położył zasłony -
+jego komórki zachowują swoją średnią. Nie polegaj tam na strażniku; jeśli
+jesteś wrażliwy, zostaw wysokości na panoramie lub włącz ograniczenie ruchu,
+które spowalnia loty (ani jednego, ani drugiego nie zmierzono w tym
+przypadku).
+
 ## Strażnik błysków
 
 Tak jak w axross-amp, na wyjściu (`src/flash.rs`, `src/render/post.wgsl`):

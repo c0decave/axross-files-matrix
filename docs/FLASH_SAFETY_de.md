@@ -176,6 +176,15 @@ blitzt, und was nicht behauptet wird:
   und die Glyphen still, und jedes Design fliegt dann den klassischen Flug, ohne Schräglage.
   Die Tour der Demo fliegt auch in diesem langsameren Tempo, ohne den Warp.
 
+**Bekannt und nicht behoben.** Eine Drehung dicht an eng stehenden, hohen
+Türmen vorbei (Höhen nach wahrer Größe) kann deren dünne leuchtende Kanten
+30-mal in der Sekunde flackern lassen: ein Test mit zufälliger Eingabe las
+C 8, über den sechs der Regel, und der Blitzschutz hat nicht verschleiert -
+seine Zellen behalten ihr Mittel. Verlasse dich dort nicht auf den
+Blitzschutz; wenn du empfindlich bist, lass die Höhen auf Skyline oder
+schalte Weniger Bewegung ein, das die Flüge verlangsamt (beides wurde nicht
+gegen diesen Fall gemessen).
+
 ## Der Blitzschutz
 
 Wie bei axross-amp, an der Ausgabe (`src/flash.rs`, `src/render/post.wgsl`):
