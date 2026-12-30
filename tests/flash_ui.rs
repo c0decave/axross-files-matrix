@@ -298,6 +298,172 @@ fn the_preview_s_worst_content() {
     assert!(bad.is_empty(), "{bad:?}");
 }
 
+/// The mean light of a part of the frame as shown (0..1), the part given
+/// in fractions of the window.
+fn light(img: &image::RgbaImage, x: (f32, f32), y: (f32, f32)) -> f32 {
+    let (w, h) = (img.width() as f32, img.height() as f32);
+    let (mut sum, mut n) = (0.0, 0);
+    for py in (y.0 * h) as u32..(y.1 * h) as u32 {
+        for px in (x.0 * w) as u32..(x.1 * w) as u32 {
+            let p = img.get_pixel(px, py);
+            sum += 0.2126 * support::m11::lin(p[0])
+                + 0.7152 * support::m11::lin(p[1])
+                + 0.0722 * support::m11::lin(p[2]);
+            n += 1;
+        }
+    }
+    sum / n as f32
+}
+
+fn frame(h: &mut Harness<'static, App>) -> image::RgbaImage {
+    h.state_mut().pump(std::time::Duration::from_millis(2));
+    h.step();
+    h.render().expect("rendered")
+}
+
+/// The middle of the window, right of the legend: where Help opens.
+const MIDDLE: ((f32, f32), (f32, f32)) = ((0.35, 0.9), (0.2, 0.65));
+
+/// A change that comes in a frame never painted - egui lays a window out
+/// twice when it first opens and paints the second; two inputs in one step
+/// of the harness do the same - cross-fades from what was shown, never
+/// from an older picture: Help opened and closed, then the legend opened in
+/// such a frame, showed Help again for a moment (the random input's seed 7
+/// read C 6 so).
+#[test]
+fn a_change_in_a_frame_never_painted_fades_from_what_was_shown() {
+    if !support::gpu_available() {
+        return;
+    }
+    let (_s, mut h) = window_over("unpainted", 60.0, SMALLEST, true);
+    let second = |h: &mut Harness<'static, App>| (0..60).map(|_| frame(h)).last().unwrap();
+    let middle = |img: &image::RgbaImage| light(img, MIDDLE.0, MIDDLE.1);
+    let closed = middle(&second(&mut h));
+    let help = |h: &mut Harness<'static, App>| {
+        key(h, egui::Key::H, false);
+        frame(h);
+        release(h, egui::Key::H);
+    };
+    help(&mut h);
+    let open = middle(&second(&mut h));
+    assert!(
+        (open - closed).abs() > 0.01,
+        "Help shows: {closed} to {open}"
+    );
+    help(&mut h);
+    let back = middle(&second(&mut h));
+    assert!(
+        (back - open).abs() > 0.01,
+        "Help is gone: {open} then {back}"
+    );
+    // (press and release queued together: a frame each, the first - with
+    // the change - never painted)
+    key(&mut h, egui::Key::L, false);
+    release(&mut h, egui::Key::L);
+    for k in 0..40 {
+        let now = middle(&frame(&mut h));
+        assert!(
+            (now - back).abs() < 0.004,
+            "frame {k} after the legend: {now}, before it {back}, Help open {open}"
+        );
+    }
+}
+
+/// The frame Help first opens in is laid out twice by egui and painted
+/// once: the bars stay as they are - the fade begins from what was shown,
+/// not from nothing - and Help comes in over several frames.
+#[test]
+fn a_window_first_opened_fades_in_from_what_was_shown() {
+    if !support::gpu_available() {
+        return;
+    }
+    let (_s, mut h) = window_over("first-open", 60.0, SMALLEST, true);
+    let before = (0..60).map(|_| frame(&mut h)).last().unwrap();
+    let bar = |img: &image::RgbaImage| light(img, (0.0, 1.0), (0.0, 0.06));
+    let middle = |img: &image::RgbaImage| light(img, MIDDLE.0, MIDDLE.1);
+    let (bar0, middle0) = (bar(&before), middle(&before));
+    key(&mut h, egui::Key::H, false);
+    let shown: Vec<_> = (0..40).map(|_| frame(&mut h)).collect();
+    let last = middle(shown.last().unwrap());
+    for (k, img) in shown.iter().enumerate() {
+        assert!(
+            (bar(img) - bar0).abs() < 0.004,
+            "frame {k}: the bar {} from {bar0}",
+            bar(img)
+        );
+    }
+    let first = middle(&shown[0]);
+    assert!(
+        (first - middle0).abs() < 0.5 * (last - middle0).abs(),
+        "faded in: {middle0} {first} {last}"
+    );
+}
+
+/// The wheel spun over text of blocks in the viewer, a notch a frame, back
+/// and forth: the lines are shown where they are not a frame before, again
+/// and again - no key held, nothing the window's clock spaces (the random
+/// input's seed 1019 read C 5 so).
+#[test]
+fn a_wheel_spun_over_the_viewer_stays_calm() {
+    if !support::gpu_available() {
+        return;
+    }
+    let mut bad = Vec::new();
+    for fps in [30.0f32, 60.0, 120.0, 144.0] {
+        for (turn, lines) in [
+            (0.1f32, 4.0f32),
+            (0.1, 1.0),
+            (0.25, 4.0),
+            (10.0, 4.0),
+            (10.0, 1.0),
+        ] {
+            let (_s, mut h) = window("wheel", fps, SMALLEST);
+            h.state_mut().run_search("blocks-");
+            h.state_mut().finish_search();
+            h.state_mut().next_hit(false);
+            for _ in 0..(1.5 * fps) as usize {
+                frame(&mut h);
+            }
+            key(&mut h, egui::Key::V, false);
+            frame(&mut h);
+            release(&mut h, egui::Key::V);
+            for _ in 0..(1.5 * fps) as usize {
+                frame(&mut h);
+            }
+            let at = h
+                .state_mut()
+                .viewer
+                .as_ref()
+                .unwrap()
+                .drawn
+                .unwrap()
+                .0
+                .center();
+            h.input_mut().events.push(egui::Event::PointerMoved(at));
+            frame(&mut h);
+            let notches = 240.0 / fps;
+            let (r, veiled) = metered(&mut h, "wheel", fps, SMALLEST, 3.0, |h, k| {
+                let down = ((k as f32 / fps / turn) as usize).is_multiple_of(2);
+                h.input_mut().events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: egui::vec2(0.0, if down { -lines } else { lines } * notches / 4.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            });
+            eprintln!(
+                "WHEEL {fps} turn {turn} lines {lines}: C {:?} veiled {veiled}",
+                r.c
+            );
+            if r.c[0] > 3 {
+                bad.push((fps, turn, lines, r.c[0]));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "over 3: {bad:?}");
+}
+
 /// A small random number source (the same sequence every run).
 struct Lcg(u64);
 
@@ -346,11 +512,77 @@ fn random_input_at(fps: f32) {
         None => vec![2026, 7, 99],
     };
     for seed in seeds {
-        random_input(fps, size, seconds, seed);
+        let r = random_input(fps, size, seconds, seed, false);
+        // (C 3 at most, half the rule: the window's own changes come at
+        // most twice a second, each cross-faded. The reads a frame shows are
+        // waited for, the guard's measure comes exactly a frame later, the
+        // level of detail follows a fixed frame time and what the window
+        // says goes by the simulated clock, so the same seed reads much the
+        // same on a busy machine as on an idle one)
+        assert!(
+            r.c[0] <= 3 && r.c[1] <= 3,
+            "random input at {fps} Hz (seed {seed}): {r:?}"
+        );
     }
 }
 
-fn random_input(fps: f32, size: egui::Vec2, seconds: f32, seed: u64) {
+/// Seeds a sweep found over the bound, their input delivered as a window
+/// delivers it: the heights switched while flying low grew the buildings
+/// beside the eye (1184, C 17 - the guard did not see lines so fine) and a
+/// wheel spun over the viewer's text (1019).
+#[test]
+fn random_input_in_a_window_s_frames_stays_calm() {
+    if !support::gpu_available() {
+        return;
+    }
+    for seed in [1019, 1184, 1193] {
+        let r = random_input(60.0, SMALLEST, 8.0, seed, true);
+        assert!(r.c[0] <= 3 && r.c[1] <= 3, "seed {seed}: {r:?}");
+    }
+}
+
+/// Many seeds in one process, for a sweep: `AFM_RANDOM_SEEDS=FROM-TO` at
+/// `AFM_RANDOM_FPS` (60), every seed read and every one over the bound
+/// named at the end.
+#[test]
+#[ignore = "a sweep: hours of rendering"]
+fn random_input_over_many_seeds() {
+    let range = std::env::var("AFM_RANDOM_SEEDS").expect("AFM_RANDOM_SEEDS=FROM-TO");
+    let (from, to) = range.split_once('-').expect("FROM-TO");
+    let fps: f32 = std::env::var("AFM_RANDOM_FPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(60.0);
+    if !support::gpu_available() {
+        return;
+    }
+    let mut bad = Vec::new();
+    for seed in from.parse::<u64>().unwrap()..=to.parse().unwrap() {
+        let r = random_input(fps, SMALLEST, 8.0, seed, true);
+        eprintln!("SEED {seed} at {fps} Hz: C {:?}", r.c);
+        if r.c[0] > 3 || r.c[1] > 3 {
+            bad.push((seed, r.c));
+        }
+    }
+    assert!(bad.is_empty(), "at {fps} Hz over 3: {bad:?}");
+}
+
+fn k_ev(key: egui::Key, pressed: bool, repeat: bool) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+/// The random input of `seed` held to the meter. `as_window`: a tick's
+/// events all in one frame, as a window delivers them - else each in a
+/// frame of its own of which only the last is painted (the harness's
+/// `step`: the program's simulated clock then runs ahead of what is shown,
+/// and frames with a change go unpainted).
+fn random_input(fps: f32, size: egui::Vec2, seconds: f32, seed: u64, as_window: bool) -> Reading {
     let (_s, mut h) = window(&format!("random-{seed}"), fps, size);
     h.state_mut().run_search("scan-");
     h.state_mut().finish_search();
@@ -380,25 +612,26 @@ fn random_input(fps: f32, size: egui::Vec2, seconds: f32, seed: u64) {
     let mut held: Option<egui::Key> = None;
     let mut tap: Option<(egui::Key, usize)> = None;
     let (r, _) = metered(&mut h, "random", fps, size, seconds, |h, k| {
+        let mut ev: Vec<egui::Event> = Vec::new();
         // (a decision every twentieth of a second, as fast as hands go)
         if k % every == 0 {
             match rng.below(6) {
                 // a key tapped, or held (its repeats)
                 0 | 1 => {
                     if let Some((k0, _)) = tap.take() {
-                        release(h, k0);
+                        ev.push(k_ev(k0, false, false));
                     }
                     let key_ = taps[rng.below(taps.len() as u32) as usize];
                     tap = Some((key_, k + (rng.below(3) as usize) * quarter));
-                    key(h, key_, false);
+                    ev.push(k_ev(key_, true, false));
                 }
                 // a flight or a turn, held or let go
                 2 => {
                     if let Some(k0) = held.take() {
-                        h.key_up(k0);
+                        ev.push(k_ev(k0, false, false));
                     } else {
                         let k0 = holds[rng.below(holds.len() as u32) as usize];
-                        h.key_down(k0);
+                        ev.push(k_ev(k0, true, false));
                         held = Some(k0);
                     }
                 }
@@ -408,14 +641,14 @@ fn random_input(fps: f32, size: egui::Vec2, seconds: f32, seed: u64) {
                         rng.below(size.x as u32) as f32,
                         rng.below(size.y as u32) as f32,
                     );
-                    h.hover_at(at);
-                    h.event(egui::Event::PointerButton {
+                    ev.push(egui::Event::PointerMoved(at));
+                    ev.push(egui::Event::PointerButton {
                         pos: at,
                         button: egui::PointerButton::Primary,
                         pressed: true,
                         modifiers: egui::Modifiers::NONE,
                     });
-                    h.event(egui::Event::PointerButton {
+                    ev.push(egui::Event::PointerButton {
                         pos: at,
                         button: egui::PointerButton::Primary,
                         pressed: false,
@@ -429,13 +662,13 @@ fn random_input(fps: f32, size: egui::Vec2, seconds: f32, seed: u64) {
         // half a second)
         if (k / (quarter * 2)) % 3 == 1 {
             let mid = h.ctx.content_rect().center();
-            h.hover_at(mid);
+            ev.push(egui::Event::PointerMoved(mid));
             let dir = if (k / (quarter / 2).max(1)).is_multiple_of(2) {
                 1.0
             } else {
                 -1.0
             };
-            h.event(egui::Event::MouseWheel {
+            ev.push(egui::Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Line,
                 delta: egui::vec2(0.0, dir * notches),
                 phase: egui::TouchPhase::Move,
@@ -447,22 +680,18 @@ fn random_input(fps: f32, size: egui::Vec2, seconds: f32, seed: u64) {
         if let Some((key_, until)) = tap {
             if k < until {
                 if k % every == every / 2 {
-                    key(h, key_, true);
+                    ev.push(k_ev(key_, true, true));
                 }
             } else {
-                release(h, key_);
+                ev.push(k_ev(key_, false, false));
                 tap = None;
             }
         }
+        if as_window {
+            h.input_mut().events.extend(ev);
+        } else {
+            ev.into_iter().for_each(|e| h.event(e));
+        }
     });
-    // (C 3 at most, half the rule: the window's own changes come at most
-    // twice a second, each cross-faded. The reads a frame shows are waited
-    // for, the guard's measure comes exactly a frame later and the level
-    // of detail follows a fixed frame time, so the same seed reads the
-    // same on a busy machine as on an idle one - review 10: before, 2 to 4
-    // by load)
-    assert!(
-        r.c[0] <= 3 && r.c[1] <= 3,
-        "random input at {fps} Hz (seed {seed}): {r:?}"
-    );
+    r
 }
