@@ -631,7 +631,7 @@ sich der Kopf bewegt, misst es wie die GPU (die CPU-Referenz von
 `measure.wgsl`) zwei Bilder später, legt den Schleier auf jedes Auge, wie post.wgsl
 ihn legt, und hält die gezeigten Bilder an das unabhängige Messgerät
 (`tests/support/m11.rs`; Felder von 10 Grad, mit einer Schrittweite von einem Viertel), bei
-72, 90 und 120 Bildern pro Sekunde, zweifach gelesen: **auf dem Display** (die
+72, 90 und 120 Bildern pro Sekunde, zweimal gelesen: **auf dem Display** (die
 Pixel jedes Auges, wo sie sind) und **in der Welt** (das Bild jedes Auges, bei
 festen Richtungen der Welt gelesen, ein 24-Grad-Fenster im Blick behalten - was ein
 auf die Welt gerichtetes Auge sieht, wenn der Kopf sich dreht). Bei stillem Kopf

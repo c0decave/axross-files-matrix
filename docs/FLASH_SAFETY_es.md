@@ -28,9 +28,9 @@ destelle y lo que no se afirma:
   píxeles. El shader de la ciudad lo calcula para cada punto (a partir de la
   velocidad del ojo y del giro de la vista, en cualquier dirección de vuelo - también
   de frente, donde la imagen crece desde el punto al que se vuela)
-  y cede el detalle a su luz media desde un pase y medio por segundo, del todo desde tres y medio
+  y cede el detalle a su luz promedio desde un pase y medio por segundo, del todo desde tres y medio
   (siete transiciones: más de las seis de la regla). Las caras grandes cercanas conservan su detalle; una ciudad densa bajo un
-  vuelo rápido o una picada conserva sus colores y su luz media, no su
+  vuelo rápido o una picada conserva sus colores y su luz promedio, no su
   destello. Esto se mide en píxeles por segundo, así que vale igual a
   60, 120 o 240 fotogramas por segundo - una pantalla muestra lo que hay en ella
   cada vez que se refresca, y el detalle fino que pasa a 30 fotogramas por
@@ -188,7 +188,7 @@ Como el de axross-amp, en la salida (`src/flash.rs`, `src/render/post.wgsl`):
 - La imagen mostrada se mide en la GPU en una cuadrícula de celdas de 16 x
   16 píxeles en cualquier ventana (80 x 50 a 1280 x 800, 40 x 27 en la ventana
   más pequeña, 640 x 420; desde 2560 x 1600 las celdas crecen): la
-  luminancia relativa media de cada celda sobre sus píxeles y el valor de rojo saturado (definiciones
+  luminancia relativa promedio de cada celda sobre sus píxeles y el valor de rojo saturado (definiciones
   de WCAG), leídos dos fotogramas después. Por encima de 60 Hz el guardián
   juzga dos imágenes y vela según la peor: el fotograma anterior a la
   mezcla de 60 Hz (la mezcla deshecha exactamente, píxel a píxel: lo que muestra una pantalla de 60 Hz) tomado una vez cada sesentava de segundo, el tiempo sobrante
@@ -214,9 +214,9 @@ Como el de axross-amp, en la salida (`src/flash.rs`, `src/render/post.wgsl`):
 - Donde el dibujo de egui cubre la mayor parte de una celda (el panel del visor), sus
   mitades superior e inferior también se miden, y para la regla de simultaneidad
   de abajo una celda cuenta como sus dos mitades: líneas de texto separadas 15 píxeles
-  que se invierten al desplazarse una línea dejan la media de una celda de 16 píxeles casi
-  donde estaba, pero hacen oscilar sus mitades (sobre la ciudad las mitades son la
-  media de la celda, y el guardián cuenta como siempre). Tal celda tampoco se
+  que se invierten al desplazarse una línea dejan el promedio de una celda de 16 píxeles casi
+  donde estaba, pero hacen oscilar sus mitades (sobre la ciudad las mitades son el
+  promedio de la celda, y el guardián cuenta como siempre). Tal celda tampoco se
   alinea con el movimiento de la vista: el panel no se mueve con la
   vista, y su texto desplazado mientras la cámara aún se asienta no es un
   movimiento que se pueda explicar.
@@ -244,7 +244,7 @@ Como el de axross-amp, en la salida (`src/flash.rs`, `src/render/post.wgsl`):
   alinea.
 - Mientras la vista está quieta, un campo también hace una transición cuando, en 100 ms, más
   de sus celdas giran en un sentido que en el otro en un cuarto del campo
-  y su media oscila en ese sentido (un destello que se acumula a lo largo de unos fotogramas).
+  y su promedio oscila en ese sentido (un destello que se acumula a lo largo de unos fotogramas).
 - Donde el dibujo de egui cubre un cuarto de un campo o más, dos de sus
   transiciones en un quinto de segundo le ponen el velo de inmediato
   (95 %): nada de lo que la ventana hace por sí sola la cambia dos veces tan
@@ -342,9 +342,9 @@ dando la vuelta cada 0,3 s, con un cabeceo), un vuelo al siguiente resultado, la
 crecidas a tamaño real y de vuelta y los colores cambiados dos veces por segundo
 (y P mantenida: un cambio cada 0,15 s, limitado a dos por segundo) se miden también
 tal como se muestran y no deben velarse donde la imagen sin proteger está dentro
-de la regla. Un vuelo conserva al menos la mitad de la luz media y un 40 % del
+de la regla. Un vuelo conserva al menos la mitad de la luz promedio y un 40 % del
 contraste de la misma vista parada (su destello fino cambiado por
-su luz media: unos 0,6 y 0,5 en la prueba).
+su luz promedio: unos 0,6 y 0,5 en la prueba).
 
 **Las pruebas propias del guardián.** Una imagen que destella a propósito a 7,5 Hz
 debe ser atrapada. Las imágenes de prueba que destellan (`test_picture` en post.wgsl)
@@ -377,20 +377,20 @@ a la hora de provocar destellos - así que cada uno se dibuja para cumplir la re
 se mide así; el guardián es la red de seguridad, no el diseño.
 
 - **Grandes áreas oscuras, luz solo en líneas finas.** Las caras, suelos, mar
-  y cielo de ambos permanecen oscuros (su luz media, unos pocos por ciento de blanco); las
+  y cielo de ambos permanecen oscuros (su luz promedio, unos pocos por ciento de blanco); las
   partes brillantes son líneas de un píxel o dos - bordes, la cuadrícula, los puntos de un
-  glifo - a las que el calmado anterior cede su luz media donde
+  glifo - a las que el calmado anterior cede su luz promedio donde
   pasan a toda velocidad (según su separación en la pantalla, como las ventanas). Un
   giro o un vuelo no puede entonces hacer oscilar un cuarto de un campo en los 0,1 del
   medidor de una vez.
 - **Texto sin franjas.** Las líneas de texto de Datastream se dibujan como
   glifos solo donde un glifo tiene al menos cinco píxeles de ancho y una fila siete
-  píxeles de alto en la pantalla; más pequeña, una fila es su luz media, una banda
+  píxeles de alto en la pantalla; más pequeña, una fila es su luz promedio, una banda
   suave con un cuarto de su luz modulado, y las filas de menos de dieciséis
-  píxeles ceden a la media de la cara tanto más cuanto más pequeñas son (desde
-  cuatro píxeles, solo la media) - nunca franjas de alto contraste. Las filas
+  píxeles ceden al promedio de la cara tanto más cuanto más pequeñas son (desde
+  cuatro píxeles, solo el promedio) - nunca franjas de alto contraste. Las filas
   y puntos que pasan a más de un pase y medio por segundo ceden
-  a la media de la cara y de la fila. Un glifo cambia celda a
+  al promedio de la cara y de la fila. Un glifo cambia celda a
   celda cada pocos segundos; nada se desplaza deprisa.
 - **Flujos lentos.** Un flujo de luz sube por unas pocas columnas de texto,
   la altura de una torre en 15 a 40 segundos: en un mismo lugar pasa
@@ -400,7 +400,7 @@ se mide así; el guardián es la red de seguridad, no el diseño.
   una vez cada medio minuto o más, calmados en un giro por su separación.
 - **Neón sin estroboscopio.** La cuadrícula de Lightgrid, sus bandas trazadas y los bordes de los tejados
   están quietos; nada en él parpadea ni pulsa. La cuadrícula del suelo
-  cede a su media donde sus líneas pasan a toda velocidad (un vuelo bajo), las
+  cede a su promedio donde sus líneas pasan a toda velocidad (un vuelo bajo), las
   líneas trazadas como los bordes.
 - **Vuelos suaves.** El vuelo curvo es la longitud del vuelo clásico
   por 1,3 (Datastream) o 1,2 (Lightgrid), con arranque y frenado suaves; la
@@ -821,13 +821,13 @@ más:
   tasa del runtime; un visor funciona a 72 - 120 Hz, donde el mismo balanceo en la
   ejecución del programa entero lee C 2, cortes incluidos, nunca velado.
 
-- **Los glifos de la lluvia ceden a su luz media cuando son diminutos.** En el
+- **Los glifos de la lluvia ceden a su luz promedio cuando son diminutos.** En el
   visor simulado de Monado en la CI (102 x 102 píxeles por ojo sobre 90
   grados: aproximadamente un píxel por grado) el guardián actuaba de 4 a 16 veces por
   ejecución, antes de este cambio, mientras el medidor leía C 1 - 2: la celda de un glifo de lluvia mide 1,4 grados, así que
   sus 5 x 7 puntos quedaban muy por debajo de un píxel, y cada píxel tomaba un punto
   de ellos - sobre un punto o no según la cabeza se balanceara una centésima de grado.
-  Ahora una celda de menos de siete píxeles cede a su luz media (del todo por debajo de
+  Ahora una celda de menos de siete píxeles cede a su luz promedio (del todo por debajo de
   tres): la lluvia nunca velada, la parte estricta por píxel del medidor 0,11
   -> 0,02. En lo que el guardián sigue actuando allí es en los pilares de los resultados de la búsqueda,
   arriba.
