@@ -17,7 +17,7 @@ de las secciones enlazadas (en inglés) contienen cada detalle.
 ## Idioma
 
 - El idioma es el del sistema si es alemán, inglés, polaco o español; si no, **alemán**.
-- Se cambia con `--lang de|en|pl|es`, la variable de entorno `AXROSS_LANG` o *Ajustes › Idioma* (surte efecto al instante).
+- Se cambia, por este orden, con `--lang de|en|pl|es`, la variable de entorno `AXROSS_LANG` o *Ajustes › Idioma* (surte efecto al instante).
 - Están traducidos la ventana, `--help` y los mensajes de la línea de comandos; los nombres de archivo se dejan como son. Los archivos de registro están en inglés.
 
 ## De un vistazo

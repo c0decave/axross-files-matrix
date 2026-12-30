@@ -21,8 +21,8 @@ macro_rules! t {
     };
 }
 
-/// The language, chosen before the first text: `--lang`, else the setting,
-/// else `AXROSS_LANG`, the system's, German (src/i18n.rs).
+/// The language, chosen before the first text: `--lang`, else `AXROSS_LANG`,
+/// else the setting, the system's, German (src/i18n.rs).
 fn start_language() {
     let argv: Vec<String> = std::env::args_os()
         .skip(1)
@@ -39,10 +39,8 @@ fn start_language() {
     };
     let path =
         axross_files_matrix::settings::config_dir().join(axross_files_matrix::settings::FILE);
-    let over = cli_lang
-        .map(|l| l.code().to_string())
-        .or_else(|| axross_files_matrix::settings::language_setting(&path));
-    axross_files_matrix::i18n::init(axross_files_matrix::CATALOGS, over.as_deref());
+    let setting = axross_files_matrix::settings::language_setting(&path);
+    axross_files_matrix::i18n::start(axross_files_matrix::CATALOGS, cli_lang, setting.as_deref());
 }
 
 fn main() -> eframe::Result {

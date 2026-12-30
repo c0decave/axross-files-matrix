@@ -1,7 +1,7 @@
 {
   "kit_lock": 1,
   "source": "axross-shared",
-  "commit": "834e6704502f68a0e696310b39483e05e3511f1d",
+  "commit": "72b6202f85314b30a537ea1676534491a977d896",
   "files": [
     {
       "path": "scripts/kit/check_catalogs.py",
@@ -21,7 +21,7 @@
     {
       "path": "src/i18n.rs",
       "from": "i18n/i18n.rs",
-      "sha256": "d5d4e51ab138cf9cc2058db828b3692ea52fe9cafb4d4f8e55a5cac5114756cb"
+      "sha256": "b117ceb6fb3f915af705145b48c29a0b6616a551a472dd9e51ee1f62b32a95c8"
     }
   ]
 }
