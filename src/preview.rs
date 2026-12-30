@@ -796,7 +796,7 @@ pub fn load(at: &Where, name: &str, size: u64, is_dir: bool) -> Preview {
             let rule = crate::systree::preview_rule(path);
             if let crate::systree::PreviewRule::Off(why) = rule {
                 return Preview {
-                    content: Content::Error(why.into()),
+                    content: Content::Error(why),
                     truncated: false,
                     details,
                 };
