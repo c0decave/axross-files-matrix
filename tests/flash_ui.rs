@@ -430,15 +430,21 @@ fn a_wheel_spun_over_the_viewer_stays_calm() {
             for _ in 0..(1.5 * fps) as usize {
                 frame(&mut h);
             }
-            let at = h
-                .state_mut()
-                .viewer
-                .as_ref()
-                .unwrap()
-                .drawn
-                .unwrap()
-                .0
-                .center();
+            // (the file is read on a worker, by the real clock: a busy machine may need longer
+            // than these frames, which run as fast as they are drawn)
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            let at = loop {
+                let v = h.state_mut().viewer.as_ref().and_then(|v| v.drawn);
+                if let Some((r, ..)) = v {
+                    break r.center();
+                }
+                assert!(
+                    std::time::Instant::now() < end,
+                    "{fps} fps: the viewer shows no text"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                frame(&mut h);
+            };
             h.input_mut().events.push(egui::Event::PointerMoved(at));
             frame(&mut h);
             let notches = 240.0 / fps;
