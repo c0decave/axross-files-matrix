@@ -3077,6 +3077,7 @@ impl App {
         lap.push(("layouts", start.elapsed()));
         // layouts, and instances for islands that moved
         let now_clock = self.time();
+        let calm = self.may_morph();
         while let Ok(made) = self.layout.rx.try_recv() {
             match made {
                 world::Made::Layout(done) => {
@@ -3099,7 +3100,7 @@ impl App {
                     if let Some(tint) = family_tint(&isl.source) {
                         Arc::make_mut(&mut inst).ground.color = tint;
                     }
-                    let morph = std::mem::take(&mut isl.morph_next);
+                    let morph = std::mem::take(&mut isl.morph_next) && calm;
                     match isl.city.as_ref().filter(|_| morph) {
                         // (the look changed: from what is shown, over a
                         // second)
@@ -3134,7 +3135,7 @@ impl App {
                         if let Some(tint) = tint {
                             Arc::make_mut(&mut inst).ground.color = tint;
                         }
-                        if std::mem::take(&mut isl.morph_next) {
+                        if std::mem::take(&mut isl.morph_next) && calm {
                             c.morph_to(inst, now_clock);
                         } else {
                             let old = std::mem::take(&mut c.inst);
@@ -3194,11 +3195,12 @@ impl App {
                 self.open_viewer();
             }
         }
-        // a change of look under way: a step further
+        // a change of look under way: a step further - or, the view moving
+        // meanwhile, finished at once ([`App::may_morph`])
         let mut morphing = false;
         for isl in &mut self.islands {
             if let Some(c) = isl.city.as_mut()
-                && c.step_morph(now_clock)
+                && c.step_morph(if calm { now_clock } else { f32::MAX })
             {
                 morphing = true;
             }
@@ -4066,6 +4068,19 @@ impl App {
             scale: self.city_scale(),
             color: self.color_mode(),
         }
+    }
+
+    /// Whether the buildings may grow or shrink into a new look over a
+    /// second: only on the map and standing still. Flying - or in a
+    /// headset - the buildings beside the eye would sweep their lit edges
+    /// across the view many times a second (C 17 by the flash meter, the
+    /// guard not seeing lines so fine): the new look is there at once
+    /// then, one change of the picture, on the look's clock.
+    fn may_morph(&self) -> bool {
+        !self.opts.headset
+            && self.camera.mode == Mode::Orbit
+            && !self.camera.flying()
+            && !self.view_moving()
     }
 
     /// Every city laid out again (the size mode, its scale), morphing
