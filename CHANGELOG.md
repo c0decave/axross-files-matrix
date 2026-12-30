@@ -33,8 +33,8 @@ Languages: German, English, Polish, Spanish
   at once.
 - Scrolling or dragging in the window's own drawing veils at the first transition, and the
   inspector laid out anew for another file cross-fades (its preview jumped at once: C 4).
-- Known: a flight close past lit towers while the wheel raises the speed can still read C 4
-  (the WCAG limit is six, this project's own bound three); 0.2.2 reads the same there.
+- Known, not fixed: a flight close past tall lit slabs with a turn or the wheel can still read
+  C 4 to C 5 (the WCAG limit is six, this project's own bound three).
 - A cross-fade begins from what was painted last. A change in a frame that was never painted
   brought an older picture back for a moment (also affects 0.2.2; no single key or click was
   found that does it in the program).
