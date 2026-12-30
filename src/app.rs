@@ -10295,6 +10295,7 @@ mod tests {
 
     #[test]
     fn a_server_that_keeps_ending_is_left_after_a_few_starts() {
+        crate::i18n::load(crate::CATALOGS, crate::i18n::Lang::En);
         // (one that lives 1.5 s each time: started five times, ever later,
         // then left - its count is not reset by a start that soon ends)
         let mut count = 0;
