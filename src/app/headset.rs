@@ -304,7 +304,7 @@ impl App {
     pub fn toast_now(&self) -> Option<&str> {
         self.toast
             .as_ref()
-            .filter(|(_, at)| at.elapsed() < Duration::from_secs(6))
+            .filter(|(_, at)| self.time() - at < TOAST_SECONDS)
             .map(|(t, _)| t.as_str())
     }
 

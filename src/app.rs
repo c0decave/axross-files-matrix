@@ -950,6 +950,9 @@ pub struct FrameParts {
     pub labels_ms: f32,
 }
 
+/// How long what was said stays said (seconds of the window's clock).
+pub(crate) const TOAST_SECONDS: f32 = 6.0;
+
 /// Frame times (seconds), the last two hundred.
 #[derive(Default)]
 pub struct FrameTimes {
@@ -1052,7 +1055,8 @@ pub struct App {
     /// question shown; and the answer "quit" given (the next close goes).
     pub quit_ask: bool,
     allow_quit: bool,
-    toast: Option<(String, Instant)>,
+    /// What was said last, and when (the window's clock, [`App::time`]).
+    toast: Option<(String, f32)>,
     pub times: FrameTimes,
     /// The last frame's parts (milliseconds): picking under the pointer,
     /// the level of detail and the instances, the labels.
@@ -1180,7 +1184,8 @@ pub struct App {
     stuck_for: f32,
     stuck_said: bool,
     /// When the wheel last changed the flight's speed (said for a moment).
-    pub speed_said: Option<Instant>,
+    /// (the window's clock, [`App::time`])
+    pub speed_said: Option<f32>,
     /// Where the islands' titles stand on the screen (the hover's tip
     /// keeps off them).
     title_rects: Vec<Rect>,
@@ -1602,7 +1607,7 @@ impl App {
     }
 
     fn toast(&mut self, text: String) {
-        self.toast = Some((text, Instant::now()));
+        self.toast = Some((text, self.time()));
     }
 
     fn cache_dir(&self) -> Option<PathBuf> {
@@ -6395,10 +6400,10 @@ impl App {
         self.key_hint(ui, rect, &input);
         self.tour_caption(ui, rect);
         if input.scroll != 0.0 && self.camera.mode == Mode::Fly {
-            self.speed_said = Some(Instant::now());
+            self.speed_said = Some(self.time());
         }
         if let Some(at) = self.speed_said {
-            if at.elapsed() < Duration::from_millis(1500) {
+            if self.time() - at < 1.5 {
                 // (the wheel's speed, said where it is looked at - not only
                 // in the status line)
                 let text = format!(
@@ -6471,7 +6476,7 @@ impl App {
             Repaint::Idle => {}
         }
         if let Some((_, at)) = &self.toast {
-            let left = Duration::from_secs(6).saturating_sub(at.elapsed());
+            let left = Duration::from_secs_f32((TOAST_SECONDS - (self.time() - at)).max(0.0));
             if !left.is_zero() {
                 ui.ctx().request_repaint_after(left);
             }
@@ -7880,7 +7885,7 @@ impl App {
         let toast = self
             .toast
             .as_ref()
-            .filter(|(_, at)| at.elapsed() < Duration::from_secs(6))
+            .filter(|(_, at)| self.time() - at < TOAST_SECONDS)
             .map(|(text, _)| text.clone());
         let stats = self
             .render_stats
@@ -7888,7 +7893,12 @@ impl App {
             .and_then(|s| s.lock().ok().map(|s| s.clone()));
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let ms = FrameTimes::mean_ms(&self.times.frames);
+                // (on a simulated timeline, the step's rate: what the
+                // machine manages would change the picture with its load)
+                let ms = self
+                    .opts
+                    .step
+                    .map_or_else(|| FrameTimes::mean_ms(&self.times.frames), |s| s * 1000.0);
                 let fps = if ms > 0.0 { 1000.0 / ms } else { 0.0 };
                 let adapter = stats
                     .as_ref()
