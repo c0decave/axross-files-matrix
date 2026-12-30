@@ -174,7 +174,8 @@ błyskał, i czego się nie twierdzi:
 **Znane i nienaprawione.** Obrót tuż obok ciasno stojących, wysokich wież
 (wysokości według rzeczywistego rozmiaru) może powodować, że ich cienkie
 świecące krawędzie migoczą 30 razy na sekundę: test z losowym wejściem
-odczytał C 8, powyżej sześciu z reguły, a strażnik nie położył zasłony -
+odczytał C 8, powyżej sześciu z reguły, a strażnik
+tego nie powstrzymał -
 jego komórki zachowują swoją średnią. Nie polegaj tam na strażniku; jeśli
 jesteś wrażliwy, zostaw wysokości na panoramie lub włącz ograniczenie ruchu,
 które spowalnia loty (ani jednego, ani drugiego nie zmierzono w tym

@@ -176,7 +176,8 @@ destelle y lo que no se afirma:
 **Conocido y sin corregir.** Girar muy cerca de torres altas y apretadas
 (alturas por tamaño real) puede hacer parpadear sus finos bordes iluminados
 30 veces por segundo: una prueba con entrada aleatoria leyó C 8, por encima
-de las seis de la regla, y el guardián no puso el velo - sus celdas
+de las seis de la regla, y el guardián
+no lo impidió - sus celdas
 conservan su promedio. No confíe allí en el guardián; si es sensible, deje las
 alturas en horizonte o active la reducción de movimiento, que ralentiza los
 vuelos (ninguna de las dos cosas se midió en este caso).
