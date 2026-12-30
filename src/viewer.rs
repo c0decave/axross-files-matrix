@@ -2905,6 +2905,9 @@ pub mod child {
         path: Option<Vec<u8>>,
         size: Option<u64>,
         place: String,
+        /// The window's language now ([`crate::i18n::lang`]): what the
+        /// readers say is in it.
+        lang: String,
     }
 
     #[derive(serde::Serialize, serde::Deserialize)]
@@ -2959,6 +2962,9 @@ pub mod child {
             // (it writes no file)
             limit(libc::RLIMIT_FSIZE, 0);
         }
+        // (the words, loaded here as the program does at its start: this
+        // process has no window; the question names the language)
+        crate::i18n::init(crate::CATALOGS, None);
         let mut input = Vec::new();
         let _ = std::io::stdin()
             .take(MAX_FILE + (1 << 20))
@@ -2972,6 +2978,9 @@ pub mod child {
                 view: Err(format!("the question could not be read: {e}")),
             },
             Ok(ask) => {
+                if let Some(lang) = crate::i18n::Lang::from_tag(&ask.lang) {
+                    crate::i18n::set_lang(lang);
+                }
                 let bytes = input.get(nl + 1..).unwrap_or(&[]).to_vec();
                 drop(input);
                 let src: Result<Box<dyn Bytes>, String> = match &ask.path {
@@ -3043,6 +3052,7 @@ pub mod child {
                 .map(|p| crate::tree::os_to_bytes(p.as_os_str())),
             size: src.size(),
             place: src.place(),
+            lang: crate::i18n::lang().code().to_string(),
         };
         // a remote file's bytes, read here (the readers' process has no
         // connection of its own)

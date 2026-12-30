@@ -3,11 +3,16 @@
 //! handed over (remote), and a reader that runs out of its memory or time
 //! ending its own process - never this one.
 
+use axross_files_matrix::i18n::{self, Lang};
 use axross_files_matrix::samples;
 use axross_files_matrix::viewer::{self, Body, LocalFile, MemFile, Progress};
 
+static LANG: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn the_readers_process_gives_the_same_view_and_takes_the_blows() {
+    let _g = LANG.lock().unwrap_or_else(|e| e.into_inner());
+    axross_files_matrix::ensure_catalogs();
     if !cfg!(target_os = "linux") {
         return;
     }
@@ -65,6 +70,53 @@ fn the_readers_process_gives_the_same_view_and_takes_the_blows() {
     // process)
     let _ = r;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The readers' process speaks the window's language, whichever it is now
+/// (a change in the menu counts): what the real process answers is what
+/// this process reads itself, and never a catalog key.
+#[test]
+fn the_readers_process_speaks_the_windows_language() {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    viewer::child::isolate_with(env!("CARGO_BIN_EXE_axross-files-matrix").into());
+    let _g = LANG.lock().unwrap_or_else(|e| e.into_inner());
+    let p = Progress::default();
+    // (the kinds another process reads; a broken picture for a note)
+    let files = [
+        ("a.png", samples::png(40, 30, 1)),
+        ("broken.png", b"\x89PNG\r\n\x1a\nnot a picture".to_vec()),
+        ("a.pdf", samples::pdf("Title", &[vec!["first page".into()]])),
+        ("a.zip", samples::zip(&[("x.txt", b"x")])),
+        ("a.db", samples::sqlite("t", &[("one", 1)])),
+        ("a.wav", samples::wav(0.5)),
+        ("a.mp4", samples::mp4(5, 640, 480)),
+    ];
+    axross_files_matrix::ensure_catalogs();
+    for lang in Lang::ALL {
+        i18n::load(axross_files_matrix::CATALOGS, lang);
+        for (name, bytes) in &files {
+            let src = MemFile(bytes.clone(), "test".into());
+            let here = viewer::open_here(&src, name, &p).unwrap();
+            let there = viewer::open(&src, name, &p).unwrap();
+            assert_eq!(there.info, here.info, "{} {name}", lang.code());
+            assert_eq!(there.note, here.note, "{} {name}", lang.code());
+            let said = there
+                .info
+                .iter()
+                .map(|(_, v)| v.as_str())
+                .chain(there.note.as_deref());
+            for text in said {
+                assert!(
+                    !text.contains("viewer.") && !text.contains("error."),
+                    "{} {name}: a key, not words: {text}",
+                    lang.code()
+                );
+            }
+        }
+    }
+    i18n::load(axross_files_matrix::CATALOGS, Lang::En);
 }
 
 /// A source whose first read is text and whose later reads are a PDF: a
