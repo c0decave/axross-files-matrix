@@ -292,3 +292,43 @@ fn adapters_choose_as_the_window_does() {
         assert!(chosen.contains("software renderer"), "{chosen}");
     }
 }
+
+/// The language of the texts: `--lang`, then `AXROSS_LANG`, then the saved setting.
+// (Windows asks the system for the settings folder: no test can point it elsewhere)
+#[cfg(unix)]
+#[test]
+fn lang_then_axross_lang_then_the_saved_setting() {
+    let home = std::env::temp_dir().join(format!("afm-cli-lang-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    // (the settings folder of Linux and of macOS)
+    for dir in [
+        "c/axross-files-matrix",
+        "Library/Application Support/axross-files-matrix",
+    ] {
+        std::fs::create_dir_all(home.join(dir)).unwrap();
+        std::fs::write(home.join(dir).join("settings.json"), r#"{"language":"pl"}"#).unwrap();
+    }
+    let help = |variable: Option<&str>, args: &[&str]| {
+        let mut c = exe();
+        c.args(args).arg("--help");
+        c.env("HOME", &home).env("XDG_CONFIG_HOME", home.join("c"));
+        c.env_remove("AXROSS_LANG")
+            .env_remove("LC_ALL")
+            .env_remove("LC_MESSAGES");
+        c.env("LANG", "de_DE.UTF-8");
+        if let Some(v) = variable {
+            c.env("AXROSS_LANG", v);
+        }
+        String::from_utf8_lossy(&c.output().unwrap().stdout).into_owned()
+    };
+    let said = [
+        (help(None, &[]), "język: de"),
+        (help(Some("fr"), &[]), "język: de"),
+        (help(Some("es"), &[]), "el idioma: de"),
+        (help(Some("es"), &["--lang=en"]), "the language: de"),
+    ];
+    let _ = std::fs::remove_dir_all(&home);
+    for (text, want) in said {
+        assert!(text.contains(want), "{want}: {text}");
+    }
+}

@@ -17,7 +17,7 @@ linkowanych sekcji (po angielsku) zawierają każdy szczegół.
 ## Język
 
 - Językiem jest język systemu, jeśli to niemiecki, angielski, polski lub hiszpański, w przeciwnym razie **niemiecki**.
-- Zmiana: `--lang de|en|pl|es`, zmienna środowiskowa `AXROSS_LANG` lub *Ustawienia › Język* (działa od razu).
+- Zmiana, w tej kolejności: `--lang de|en|pl|es`, zmienna środowiskowa `AXROSS_LANG` lub *Ustawienia › Język* (działa od razu).
 - Przetłumaczone są okno, `--help` i komunikaty w wierszu poleceń; nazwy plików pozostają bez zmian. Pliki dziennika są po angielsku.
 
 ## W skrócie

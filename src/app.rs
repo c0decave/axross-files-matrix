@@ -9606,9 +9606,8 @@ impl App {
             // (every text is looked up as it is drawn: the window is in the
             // new language at the next frame)
             self.settings.language = language;
-            let over = (self.settings.language != "auto").then(|| self.settings.language.clone());
-            let (lang, _) = crate::i18n::detect(over.as_deref());
-            crate::i18n::set_lang(lang);
+            // (`--lang` and `AXROSS_LANG` still decide this run)
+            crate::i18n::choose(Some(&self.settings.language));
             ctx.request_repaint();
         }
         // (its close button: on the window's one clock)

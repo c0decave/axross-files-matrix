@@ -17,7 +17,7 @@ verlinkter Abschnitte (englisch) enthalten jede Einzelheit.
 ## Sprache
 
 - Die Sprache ist die des Systems, wenn sie Deutsch, Englisch, Polnisch oder Spanisch ist, sonst **Deutsch**.
-- Überschreiben: `--lang de|en|pl|es`, die Umgebungsvariable `AXROSS_LANG` oder *Einstellungen › Sprache* (wirkt sofort).
+- Überschreiben: in dieser Reihenfolge `--lang de|en|pl|es`, die Umgebungsvariable `AXROSS_LANG` oder *Einstellungen › Sprache* (wirkt sofort).
 - Übersetzt sind das Fenster, `--help` und die Meldungen auf der Befehlszeile; Dateinamen bleiben, wie sie sind. Logdateien sind englisch.
 
 ## Auf einen Blick

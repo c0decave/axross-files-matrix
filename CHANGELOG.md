@@ -11,7 +11,8 @@ Languages: German, English, Polish, Spanish
 - **Four languages**: the window, the menus, the dialogs, the notices, `--help` and the
   command line's messages, and the VR panel are in German, English, Polish and Spanish.
   The language is the system's if it is one of them, else German; `--lang de|en|pl|es`, the
-  environment variable `AXROSS_LANG` and *Settings › Language* (live, no restart) choose it.
+  environment variable `AXROSS_LANG` and *Settings › Language* (live, no restart) choose it, in
+  this order.
   File and folder names are shown as they are. The texts live in `i18n/*.tsv` (the shared
   `i18n.rs` runtime of axross-shared, kept by `kit.lock`); `scripts/kit/check_catalogs.py`
   holds the four catalogs complete in CI. Log files stay English.
