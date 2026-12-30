@@ -958,3 +958,11 @@ settings_file.not_own	el archivo de ajustes no es tuyo
 cache.in_the_way	en el lugar de la carpeta hay un enlace ajeno o un archivo
 cache.foreign	la carpeta pertenece a otro usuario
 mcp.no_profile_tools	el servidor MCP de este axross no puede listar las conexiones guardadas (sin list_remote_profiles: se inició sin el grupo de herramientas remotas o es anterior a axross 0.15.1)
+update.consent.title	Búsqueda automática de actualizaciones (al iniciar y después una vez al día):
+update.consent.ask	Preguntar siempre
+update.consent.always	Permitir siempre
+update.consent.never	Nunca
+update.question	¿Puede axross-files-matrix preguntar a GitHub (api.github.com) si hay una versión nueva? No se envía nada sobre tus archivos. «Nunca» está en los ajustes.
+update.question.always	Siempre
+update.question.once	Sí
+update.question.no	No

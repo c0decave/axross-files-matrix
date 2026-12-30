@@ -171,6 +171,9 @@ pub struct Settings {
     pub bookmarks: Vec<Option<Spot>>,
     /// "off", "notify" or "auto" ("install" too) (src/update.rs).
     pub update_mode: String,
+    /// Whether the automatic update check asks first: "always" (no
+    /// question), "ask", or empty (never answered: asked).
+    pub update_consent: String,
     /// When the last check ran (seconds since 1970) and whether it failed.
     pub update_last_check: Option<i64>,
     pub update_last_failed: bool,
@@ -238,6 +241,7 @@ impl Default for Settings {
             gpu: "auto".into(),
             bookmarks: vec![None; 9],
             update_mode: "notify".into(),
+            update_consent: String::new(),
             update_last_check: None,
             update_last_failed: false,
             window: None,
@@ -306,6 +310,16 @@ impl Settings {
         }
         if !["off", "notify", "auto", "install"].contains(&self.update_mode.as_str()) {
             self.update_mode = d.update_mode;
+        }
+        if !["", "ask", "always"].contains(&self.update_consent.as_str()) {
+            self.update_consent.clear();
+        }
+        // (a choice made before there was a question stays: installing by
+        // itself was chosen by the user; "notify" was only the default)
+        if self.update_consent.is_empty()
+            && ["auto", "install"].contains(&self.update_mode.as_str())
+        {
+            self.update_consent = "always".into();
         }
         if let Some(w) = self.window
             && !w

@@ -606,6 +606,7 @@ pub fn fetch_into(
     let mut url = url.to_string();
     for _ in 0..=MAX_REDIRECTS {
         let host = allowed_url(&url)?.to_string();
+        log::info!("network: request to {host} (update)");
         let reply = fetch.get(&url)?;
         if matches!(reply.status, 301 | 302 | 303 | 307 | 308) {
             url = reply

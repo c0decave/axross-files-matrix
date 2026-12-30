@@ -22,6 +22,7 @@ use crate::systems::SysState;
 use crate::theme::{self, Theme};
 use crate::tree::{Kind, NodeId};
 use crate::update::{Install, UpdateMode};
+use crate::update_ui::Answer;
 use crate::update_ui::Updater;
 use crate::walk::{self, Event, Msg, Walker};
 use crate::world::{self, Island, IslandSource, Job, LayoutWorker};
@@ -209,6 +210,11 @@ impl ServerEnd {
         };
         shown_reason(&said)
     }
+}
+
+/// The setting's word for the answer "may it check without asking".
+fn consent_key(always: bool) -> &'static str {
+    if always { "always" } else { "ask" }
 }
 
 /// What the search for axross's server found: the client, how it was
@@ -2145,6 +2151,11 @@ impl App {
         // (never a download from VR: an axross installed already - review
         // 12, I-6)
         let allow = self.settings.mcp.allow_uvx_download && !self.opts.headset;
+        if allow && !self.opts.demo {
+            log::info!(
+                "network: uvx may download axross's server (allowed in the settings), host pypi.org"
+            );
+        }
         let given = self.opts.mcp_client.clone();
         let _ = std::thread::Builder::new()
             .name("afm-mcp".into())
@@ -3342,6 +3353,13 @@ impl App {
                     } else {
                         self.settings.mcp.open_profiles.clone()
                     };
+                    if !self.opts.demo && !at_start.is_empty() {
+                        // (the user's own servers: no names, no hosts)
+                        log::info!(
+                            "network: opening {} saved connection(s) by itself (auto-open)",
+                            at_start.len()
+                        );
+                    }
                     for name in at_start {
                         if !(again && reopen.contains(&name)) && self.system_island(&name).is_none()
                         {
@@ -5271,6 +5289,30 @@ impl App {
             }
             Some(false) => self.quit_ask = false,
             None => {}
+        }
+    }
+
+    /// May it ask GitHub? "Immer" (saved), "Ja" (this time), "Nein".
+    fn update_question(&mut self, ui: &mut Ui) {
+        let mut answer = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t!("update.question"));
+            for (a, words) in [
+                (Answer::Always, t!("update.question.always")),
+                (Answer::Once, t!("update.question.once")),
+                (Answer::No, t!("update.question.no")),
+            ] {
+                if ui.button(words).clicked() {
+                    answer = Some(a);
+                }
+            }
+        });
+        if let Some(a) = answer {
+            if a == Answer::Always {
+                self.settings.update_consent = consent_key(true).into();
+                let _ = self.save_settings();
+            }
+            self.updater.answer(ui.ctx(), a);
         }
     }
 
@@ -9625,8 +9667,9 @@ impl App {
                 if !self.opts.headset {
                     ui.separator();
                     ui.label(RichText::new(t!("settings.updates")).strong());
-                    for m in [UpdateMode::Off, UpdateMode::Notify, UpdateMode::Install] {
-                        ui.radio_value(&mut mode, m, m.label());
+                    let mut always = s.update_consent == "always";
+                    if crate::update_ui::mode_choice(ui, &mut mode, &mut always) {
+                        s.update_consent = consent_key(always).into();
                     }
                     if ui.button(t!("settings.updates.check")).clicked() {
                         self.updater.open = true;

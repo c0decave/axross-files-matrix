@@ -180,6 +180,7 @@ fn only_weak_keys_pinned_the_updater_checks_nothing() {
     // checks are turned off where the test runs)
     if std::env::var_os(update::NO_CHECK_ENV).is_none() {
         let mut u = updater(&dir, keys.clone());
+        u.set_always(true);
         u.tick(&ctx, UpdateMode::Notify);
         assert!(
             !matches!(u.stage, Stage::Idle),

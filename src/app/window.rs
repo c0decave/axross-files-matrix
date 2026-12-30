@@ -136,8 +136,9 @@ impl App {
                 self.asked_updates = true;
                 self.note_asked(Asked::Updates);
             }
+            self.updater
+                .set_always(self.settings.update_consent == "always");
             self.updater.background(&ctx, mode);
-            self.updater.tick(&ctx, mode);
         }
         // (what the check found - one is out, put in place, refused: said)
         if let Some(notice) = self.updater.take_notice() {
@@ -158,6 +159,18 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(8, 3)),
             )
             .show(ui, |ui| self.status_bar(ui));
+        // (a strip of its own above the status bar: it covers nothing and
+        // blocks nothing)
+        if self.updater.asking() {
+            egui::Panel::bottom("update-question")
+                .frame(
+                    egui::Frame::new()
+                        .fill(t.surface)
+                        .stroke((1.0, t.accent))
+                        .inner_margin(egui::Margin::symmetric(8, 5)),
+                )
+                .show(ui, |ui| self.update_question(ui));
+        }
         let full = ctx.content_rect();
         if self.selected.is_some() {
             let side = (full.width() * 0.4).clamp(200.0, 340.0);
@@ -200,6 +213,7 @@ impl App {
         let mut mode = mode;
         if self.updater.window(&ctx, &mut mode) {
             self.settings.update_mode = mode.key().to_string();
+            self.settings.update_consent = consent_key(self.updater.always()).into();
             let _ = self.save_settings();
         }
         // a window opened or closed, a view come or gone, anonymous mode

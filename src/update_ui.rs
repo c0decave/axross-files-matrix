@@ -81,6 +81,25 @@ pub struct Updater {
     handed_over: bool,
     /// The program in place was replaced while this one ran (said once).
     replaced: bool,
+    /// The user said "Immer": the automatic checks need no question.
+    always: bool,
+    /// "Ja": the next automatic check is allowed, this one only.
+    once: bool,
+    /// "Nein": no automatic check and no question until the next start.
+    declined: bool,
+    /// A check is due and the user has not been asked yet.
+    question: bool,
+}
+
+/// What the user answers to "may it ask GitHub?".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// Immer: from now on without asking (saved).
+    Always,
+    /// Ja: this time.
+    Once,
+    /// Nein: not now.
+    No,
 }
 
 impl Default for Updater {
@@ -142,7 +161,43 @@ impl Updater {
             not_by_itself: None,
             frames: 0,
             replaced: false,
+            always: false,
+            once: false,
+            declined: false,
+            question: false,
         }
+    }
+
+    /// Whether the automatic checks may run without asking (the setting
+    /// "Immer"; without it each is asked for first).
+    pub fn set_always(&mut self, always: bool) {
+        self.always = always;
+        if always {
+            self.question = false;
+        }
+    }
+
+    pub fn always(&self) -> bool {
+        self.always
+    }
+
+    /// Whether the question is to be shown: an automatic check is due and
+    /// nothing goes out before [`Updater::answer`].
+    pub fn asking(&self) -> bool {
+        self.question
+    }
+
+    pub fn answer(&mut self, ctx: &egui::Context, answer: Answer) {
+        self.question = false;
+        match answer {
+            Answer::Always => self.always = true,
+            Answer::Once => self.once = true,
+            Answer::No => {
+                self.declined = true;
+                log::info!("network: update check refused by the user, nothing sent");
+            }
+        }
+        ctx.request_repaint();
     }
 
     /// The checks in the background, as `mode` asks (each frame): at the
@@ -152,6 +207,7 @@ impl Updater {
     /// turns them off.
     pub fn tick(&mut self, ctx: &egui::Context, mode: UpdateMode) {
         self.mode = mode;
+        self.question = false;
         // (no usable release key pinned: nothing could be verified - no
         // check; a weak key is none - update::weak_key)
         if !update::usable_key(&self.source.keys) {
@@ -186,6 +242,11 @@ impl Updater {
             ctx.request_repaint_after(every.saturating_sub(since.unwrap_or_default()));
             return;
         }
+        // (nothing goes out before the answer)
+        if !self.always && !self.once && !self.install.replaced() {
+            self.question = !self.declined;
+            return;
+        }
         self.last_check = Some((std::time::SystemTime::now(), false));
         // (another copy - a second one, --new-instance - put the new
         // program in place: downloaded in full and refused every day after,
@@ -197,6 +258,8 @@ impl Updater {
             }
             return;
         }
+        self.once = false;
+        log::info!("network: automatic update check, host api.github.com");
         self.quiet = true;
         // (by themselves only where the program's folder can be written:
         // else downloaded at every start and never put in place - said)
@@ -292,6 +355,10 @@ impl Updater {
         if self.busy() || !update::usable_key(&self.source.keys) {
             return;
         }
+        // (asked by the user: never a question, and what was due is done)
+        self.last_check = Some((std::time::SystemTime::now(), false));
+        self.question = false;
+        log::info!("network: update check asked for by the user, host api.github.com");
         self.stage = Stage::Checking;
         let (tx, rx) = channel();
         self.rx = Some(rx);
@@ -492,7 +559,7 @@ impl Updater {
             }
             ui.close();
         }
-        let changed = mode_choice(ui, mode);
+        let changed = mode_choice(ui, mode, &mut self.always);
         if changed {
             // (a new setting: looked for at once)
             self.last_check = None;
@@ -578,7 +645,7 @@ impl Updater {
                 ui.add_space(6.0);
                 self.stage_ui(ui);
                 ui.add_space(6.0);
-                changed = mode_choice(ui, mode);
+                changed = mode_choice(ui, mode, &mut self.always);
             });
         if changed {
             // (a new setting: looked for at once - as from the menu)
@@ -689,27 +756,52 @@ impl Updater {
     }
 }
 
-/// The setting: updates looked for - not at all, said, or put in place by
-/// themselves (once a day, and at the start).
-fn mode_choice(ui: &mut Ui, mode: &mut UpdateMode) -> bool {
-    let mut changed = false;
-    ui.label(t!("update.mode.title"));
-    for m in UpdateMode::ALL {
-        if ui
-            .radio(*mode == m, m.label())
-            .on_hover_text(match m {
-                UpdateMode::Off => t!("update.mode.off.tip"),
-                UpdateMode::Notify => t!("update.mode.notify.tip"),
-                UpdateMode::Install => t!("update.mode.install.tip"),
-            })
-            .clicked()
-            && *mode != m
-        {
-            *mode = m;
-            changed = true;
+/// The setting: whether the automatic check (at the start, then once a
+/// day) asks first, runs by itself or never, and what is done with a
+/// release that is out. True when something changed.
+pub(crate) fn mode_choice(ui: &mut Ui, mode: &mut UpdateMode, always: &mut bool) -> bool {
+    let before = (*mode, *always);
+    ui.label(t!("update.consent.title"));
+    let off = *mode == UpdateMode::Off;
+    if ui
+        .radio(!off && !*always, t!("update.consent.ask"))
+        .clicked()
+    {
+        *always = false;
+        if off {
+            *mode = UpdateMode::Notify;
         }
     }
-    changed
+    if ui
+        .radio(!off && *always, t!("update.consent.always"))
+        .clicked()
+    {
+        *always = true;
+        if off {
+            *mode = UpdateMode::Notify;
+        }
+    }
+    if ui
+        .radio(off, t!("update.consent.never"))
+        .on_hover_text(t!("update.mode.off.tip"))
+        .clicked()
+    {
+        *mode = UpdateMode::Off;
+        *always = false;
+    }
+    if *mode != UpdateMode::Off {
+        ui.label(t!("update.mode.title"));
+        for m in [UpdateMode::Notify, UpdateMode::Install] {
+            let tip = match m {
+                UpdateMode::Install => t!("update.mode.install.tip"),
+                _ => t!("update.mode.notify.tip"),
+            };
+            if ui.radio(*mode == m, m.label()).on_hover_text(tip).clicked() {
+                *mode = m;
+            }
+        }
+    }
+    before != (*mode, *always)
 }
 
 #[cfg(test)]

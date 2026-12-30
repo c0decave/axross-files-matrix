@@ -958,3 +958,11 @@ settings_file.not_own	the settings file is not the user's own
 cache.in_the_way	a link of another user's, or a file, stands in the folder's place
 cache.foreign	the folder belongs to another user
 mcp.no_profile_tools	this axross's MCP server cannot list saved connections (no list_remote_profiles: it was started without the remote tool group, or it is older than axross 0.15.1)
+update.consent.title	Automatic update check (at the start, then once a day):
+update.consent.ask	Ask me first
+update.consent.always	Always allow
+update.consent.never	Never
+update.question	May axross-files-matrix ask GitHub (api.github.com) whether a new version is out? Nothing about your files is sent. "Never" is in the settings.
+update.question.always	Always
+update.question.once	Yes
+update.question.no	No

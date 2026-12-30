@@ -48,7 +48,8 @@ fn a_new_release_is_said_in_the_window() {
             current: Version(0, 0, 1),
         },
     );
-    // (the check at the start, in the background)
+    // (the user said "Immer": the check at the start, in the background)
+    u.set_always(true);
     let ctx = egui::Context::default();
     let end = std::time::Instant::now() + Duration::from_secs(10);
     loop {

@@ -958,3 +958,11 @@ settings_file.not_own	die Einstellungsdatei gehört nicht dir
 cache.in_the_way	an der Stelle des Ordners steht ein fremder Link oder eine Datei
 cache.foreign	der Ordner gehört einer anderen Person
 mcp.no_profile_tools	der MCP-Server dieses axross kann keine gespeicherten Verbindungen auflisten (kein list_remote_profiles: ohne die Gruppe der Remote-Werkzeuge gestartet, oder älter als axross 0.15.1)
+update.consent.title	Automatische Suche nach Updates (beim Start, dann einmal am Tag):
+update.consent.ask	Immer fragen
+update.consent.always	Immer erlauben
+update.consent.never	Nie
+update.question	Darf axross-files-matrix bei GitHub (api.github.com) nachfragen, ob es eine neue Version gibt? Über deine Dateien wird nichts gesendet. „Nie“ findest du in den Einstellungen.
+update.question.always	Immer
+update.question.once	Ja
+update.question.no	Nein

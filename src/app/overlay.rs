@@ -275,6 +275,7 @@ impl App {
             self.open_ask.is_some(),
             crate::anon::on(),
             self.selected.is_some(),
+            self.updater.asking(),
         ];
         bits.iter()
             .enumerate()

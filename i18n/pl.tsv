@@ -972,3 +972,11 @@ settings_file.not_own	plik ustawień nie należy do ciebie
 cache.in_the_way	w miejscu folderu stoi cudzy link albo plik
 cache.foreign	folder należy do innego użytkownika
 mcp.no_profile_tools	serwer MCP tego axross nie potrafi wylistować zapisanych połączeń (brak list_remote_profiles: uruchomiono go bez grupy narzędzi zdalnych albo jest starszy niż axross 0.15.1)
+update.consent.title	Automatyczne sprawdzanie aktualizacji (przy starcie, potem raz dziennie):
+update.consent.ask	Zawsze pytaj
+update.consent.always	Zawsze pozwalaj
+update.consent.never	Nigdy
+update.question	Czy axross-files-matrix może zapytać GitHuba (api.github.com), czy jest nowa wersja? Nic o twoich plikach nie jest wysyłane. „Nigdy” znajdziesz w ustawieniach.
+update.question.always	Zawsze
+update.question.once	Tak
+update.question.no	Nie
