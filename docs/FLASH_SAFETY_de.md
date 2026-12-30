@@ -83,9 +83,10 @@ blitzt, und was nicht behauptet wird:
   und Farben überblendet, und höchstens zweimal in der Sekunde: ein
   gehaltenes B oder P wartet, bis es an der Reihe ist (ein Test drückt P
   alle 0,15 s und hält das ungeschützte Bild an den Messer). Im freien
-  Flug, solange sich die Sicht bewegt, und im Headset ist das neue
-  Aussehen sofort da, eine einzige Änderung des Bildes, und eine laufende
-  Überblendung endet sofort, wenn die Sicht sich zu bewegen beginnt:
+  Flug, solange sich die Sicht bewegt, und im Headset sind neue Höhen sofort
+  da, eine einzige Änderung des Bildes (neue Farben allein werden weiter
+  überblendet), und ein laufendes Wachsen endet sofort, wenn die Sicht sich
+  zu bewegen beginnt:
   Gebäude, die während des Fluges neben dem Auge wachsen, ziehen ihre
   leuchtenden Kanten viele Male in der Sekunde durch die Sicht (bis Version
   0.2.2 las ein solcher Flug C 17 - die Regel erlaubt sechs -, und der
@@ -249,6 +250,9 @@ Wie bei axross-amp, an der Ausgabe (`src/flash.rs`, `src/render/post.wgsl`):
   jedem Bild wechselt, noch einige Übergänge durch, bevor der Schleier da
   ist; gleichmäßig gerollter Text aus vollen Blöcken wird auch
   verschleiert.
+- Solange das Mausrad oder ein Ziehen auf die Zeichnung des Fensters wirkt
+  (nicht auf die Stadt), wird ein davon bedecktes Feld bei seinem ersten
+  Übergang verschleiert.
 - Eine Überblendung beginnt bei dem, was der Renderer zuletzt gezeichnet
   hat: ein Bild, das nie gezeichnet wird (egui legt ein Fenster beim ersten
   Öffnen zweimal aus), kann kein älteres Bild zurückbringen.

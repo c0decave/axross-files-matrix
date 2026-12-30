@@ -84,9 +84,10 @@ flash, and what is not claimed:
   change over 1.2 s on the map (orbit), standing still, heights and
   colours blended, and at most twice a second: a held B or P waits its
   turn (a test presses P every 0.15 s and holds the unguarded picture to
-  the meter). In free flight, while the view moves and in a headset the
-  new look is there at once, one change of the picture, and a blend under
-  way ends at once when the view begins to move: buildings growing beside
+  the meter). In free flight, while the view moves and in a
+  headset new heights are there at once, one change of the picture (new
+  colours alone still blend), and growth under way ends at once when the
+  view begins to move: buildings growing beside
   the eye while it flies sweep their lit edges across the view many times
   a second (up to version 0.2.2 such a flight read C 17 - the rule allows
   six - and the guard did not see lines so fine).
@@ -248,6 +249,8 @@ As axross-amp's, at the output (`src/flash.rs`, `src/render/post.wgsl`):
   is read back a frame or two later, so content that flips with every
   frame still gets a few transitions through before the veil is there;
   text of solid blocks scrolled steadily is veiled too.
+- While the wheel or a drag works on the window's drawing (not on the
+  city), a field it covers is veiled at its first transition.
 - A cross-fade begins from what the renderer painted last: a frame that
   is never painted (egui lays a window out twice when it first opens)
   cannot bring an older picture back.

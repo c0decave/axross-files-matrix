@@ -81,9 +81,10 @@ destelle y lo que no se afirma:
   quieta, alturas y colores mezclados, y como máximo dos veces por segundo:
   una B o P mantenida espera su turno (una prueba pulsa P cada 0,15 s y
   mantiene la imagen sin proteger en el medidor). En vuelo libre, mientras
-  la vista se mueve y en un visor, el nuevo aspecto está ahí al instante,
-  un solo cambio de la imagen, y una mezcla en curso termina de inmediato
-  cuando la vista empieza a moverse: los edificios que crecen junto al ojo
+  la vista se mueve y en un visor, las nuevas alturas están ahí al instante,
+  un solo cambio de la imagen (los colores nuevos solos se siguen mezclando),
+  y un crecimiento en curso termina de inmediato cuando la vista empieza a
+  moverse: los edificios que crecen junto al ojo
   durante el vuelo barren sus bordes iluminados por la vista muchas veces
   por segundo (hasta la versión 0.2.2 un vuelo así leía C 17 - la regla
   permite seis - y el guardián no veía líneas tan finas).
@@ -244,6 +245,9 @@ Como el de axross-amp, en la salida (`src/flash.rs`, `src/render/post.wgsl`):
   más tarde, así que con un contenido que cambia en cada fotograma aún
   pasan algunas transiciones antes de que esté el velo; el texto de bloques
   macizos desplazado de forma uniforme también se vela.
+- Mientras la rueda o un arrastre actúan sobre el dibujo de la ventana (no
+  sobre la ciudad), un campo que este cubre recibe el velo en su primera
+  transición.
 - Una fusión empieza desde lo que el renderizador pintó por última vez: un
   fotograma que nunca se pinta (egui dispone una ventana dos veces cuando se
   abre por primera vez) no puede traer de vuelta una imagen anterior.

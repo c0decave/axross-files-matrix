@@ -81,9 +81,9 @@ błyskał, i czego się nie twierdzi:
   stoi, wysokości i kolory mieszane, i najwyżej dwa razy na sekundę:
   przytrzymane B lub P czeka na swoją kolej (test naciska P co 0,15 s i
   trzyma niechroniony obraz przy mierniku). W swobodnym locie, gdy widok
-  się porusza, oraz w goglach nowy wygląd pojawia się od razu, jako jedna
-  zmiana obrazu, a trwające mieszanie kończy się natychmiast, gdy widok
-  zaczyna się ruszać: budynki rosnące obok oka w locie przeciągają swoje
+  się porusza, oraz w goglach nowe wysokości pojawiają się od razu, jako jedna
+  zmiana obrazu (same nowe kolory nadal się mieszają), a trwający wzrost
+  kończy się natychmiast, gdy widok zaczyna się ruszać: budynki rosnące obok oka w locie przeciągają swoje
   świecące krawędzie przez widok wiele razy na sekundę (do wersji 0.2.2
   taki lot dawał odczyt C 17 - reguła dopuszcza sześć - a strażnik nie
   widział tak cienkich linii).
@@ -243,6 +243,8 @@ Tak jak w axross-amp, na wyjściu (`src/flash.rs`, `src/render/post.wgsl`):
   zmienia się z każdą klatką, kilka przejść jeszcze przechodzi, zanim
   zasłona się pojawi; równomiernie przewijany tekst z pełnych bloków też
   jest zasłaniany.
+- Dopóki kółko myszy lub przeciąganie działa na rysunek okna (nie na
+  miasto), zakryte nim pole dostaje zasłonę przy pierwszym przejściu.
 - Płynne przejście zaczyna się od tego, co renderer narysował ostatnio:
   klatka, która nigdy nie zostaje narysowana (egui rozkłada okno dwa razy przy pierwszym
   otwarciu), nie może przywrócić starszego obrazu.

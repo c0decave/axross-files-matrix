@@ -26,11 +26,15 @@ Languages: German, English, Polish, Spanish
 - **Photosensitivity - version 0.2.2 and earlier are affected:** switching the heights (B, the
   legend, Settings) while flying low between buildings grew them beside the eye and swept their
   lit edges across the view: C 17 by the flash meter (the WCAG limit is six transitions, three
-  flashes, in a second), and the guard did not see lines so fine. The new look is now there at
-  once in free flight and while the view moves; on the map, standing still, it still blends.
+  flashes, in a second), and the guard did not see lines so fine. New heights are now there at
+  once in free flight and while the view moves; on the map, standing still, they still grow.
 - A wheel spun over scrollable content (the viewer's text of blocks) could read C 6 before the
   veil: where the window's drawing flashes twice within a fifth of a second the guard now veils
   at once.
+- Scrolling or dragging in the window's own drawing veils at the first transition, and the
+  inspector laid out anew for another file cross-fades (its preview jumped at once: C 4).
+- Known: a flight close past lit towers while the wheel raises the speed can still read C 4
+  (the WCAG limit is six, this project's own bound three); 0.2.2 reads the same there.
 - A cross-fade begins from what was painted last. A change in a frame that was never painted
   brought an older picture back for a moment (also affects 0.2.2; no single key or click was
   found that does it in the program).
