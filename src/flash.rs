@@ -144,6 +144,11 @@ const AREA: f32 = 0.25;
 /// from which it closes further.
 const VEIL_AT: usize = 4;
 const CLOSE_AT: usize = 6;
+/// Where egui's drawing covers a field: two transitions this close (seconds)
+/// veil it at once. Nothing the window does on its own changes it twice so
+/// fast (its changes come half a second apart) - content jumping under the
+/// wheel, a drag or clicks does, and by the fourth it would have flashed.
+const UI_FAST: f32 = 0.2;
 
 #[derive(Clone, Copy, Debug)]
 struct Track {
@@ -920,8 +925,24 @@ impl FlashGuard {
                     }
                 }
             }
+            // (egui's drawing over a quarter of the field or more, and its
+            // second transition within a fifth of a second: the veil now)
+            let covered = (y0..y0 + fh)
+                .flat_map(|y| (x0..x0 + fw).map(move |x| y * gw + x))
+                .filter(|&i| fixed[i])
+                .count() as f32;
             let count = f.times.len();
-            if count >= VEIL_AT {
+            let ui_fast = covered >= cells * AREA
+                && count >= 2
+                && f.times[count - 1] == now
+                && now - f.times[count - 2] <= UI_FAST;
+            if ui_fast {
+                if f.level == 0.0 {
+                    self.engaged += 1;
+                }
+                f.danger_at = now;
+                f.level = 0.95;
+            } else if count >= VEIL_AT {
                 if f.level == 0.0 {
                     self.engaged += 1;
                 }
