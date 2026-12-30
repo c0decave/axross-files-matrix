@@ -937,6 +937,8 @@ fn updater(
     self_test: fn(&Path, Version) -> Result<(), String>,
     network: fn() -> Network,
 ) -> crate::update_ui::Updater {
+    // (its notices are read: loaded here, whichever test runs first)
+    crate::ensure_catalogs();
     crate::update_ui::Updater::with_source(
         linux(dir),
         crate::update_ui::Source {
