@@ -200,7 +200,7 @@ fn main() {
                         guard: true,
                         dt: 1.0 / 60.0,
                         msaa: true,
-                        cut: false,
+                        cut: 0,
                         moving: true,
                         bloom: true,
                         sky: true,
