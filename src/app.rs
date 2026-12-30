@@ -7441,6 +7441,9 @@ impl App {
         }
         let t = self.theme;
         let at = Pos2::new(rect.center().x, rect.bottom() - 44.0);
+        // (the smallest window: the words go onto a second line, never past
+        // the view's edges; the frame's own margins taken off)
+        let room = (rect.width() - 40.0).max(120.0);
         let offer = !self.settings.demo_offered && !self.opts.demo;
         let mut demo = false;
         let mut close = false;
@@ -7455,7 +7458,8 @@ impl App {
                     .corner_radius(4.0)
                     .inner_margin(egui::Margin::symmetric(10, 6))
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
+                        ui.set_max_width(room);
+                        ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(key_hint()).color(t.strong));
                             // (the first start offers the demo, once)
                             if offer

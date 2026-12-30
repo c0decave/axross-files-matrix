@@ -260,69 +260,133 @@ fn the_flag_is_taken_out_before_the_arguments_are_read() {
     assert!(axross_files_matrix::cli::parse(&a(&["--lang=pl", "--version"])).is_ok());
 }
 
-/// The window at its default size, in every language: nothing a widget
-/// draws reaches past the right edge, the bar and the windows keep their
-/// words in view.
+/// Every visible text of the last frame that reaches past the window's left
+/// or right edge (a text clipped away above or below - a list scrolled - is
+/// none), and how many texts were looked at.
+fn cut_texts(
+    h: &mut egui_kittest::Harness<'static, axross_files_matrix::app::App>,
+    width: f32,
+) -> (Vec<String>, usize) {
+    fn go(s: &egui::Shape, clip: egui::Rect, width: f32, out: &mut (Vec<String>, usize)) {
+        match s {
+            egui::Shape::Text(t) if !t.galley.text().trim().is_empty() => {
+                let r = t.visual_bounding_rect();
+                if r.bottom() <= clip.top() || r.top() >= clip.bottom() {
+                    return;
+                }
+                out.1 += 1;
+                if r.left() < -1.0 || r.right() > width + 1.0 {
+                    out.0.push(format!(
+                        "{:?} from {:.0} to {:.0}",
+                        t.galley.text(),
+                        r.left(),
+                        r.right()
+                    ));
+                }
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| go(s, clip, width, out)),
+            _ => {}
+        }
+    }
+    let mut out = (Vec::new(), 0);
+    for c in &h.output().shapes {
+        go(&c.shape, c.clip_rect, width, &mut out);
+    }
+    // (what the city's renderer draws for egui: the output holds no text)
+    for c in h.state_mut().drawn() {
+        go(&c.shape, c.clip_rect, width, &mut out);
+    }
+    out
+}
+
+/// The window in `lang` (loaded before), without the city's own labels
+/// (they lie where their buildings are, also half outside).
+fn fit_window(
+    name: &str,
+    size: egui::Vec2,
+) -> (
+    support::Scratch,
+    egui_kittest::Harness<'static, axross_files_matrix::app::App>,
+) {
+    let scratch = support::Scratch::new(name);
+    let mut h = support::harness(support::options(&scratch), size);
+    support::settle(&mut h);
+    h.state_mut().settings.labels = false;
+    for _ in 0..4 {
+        h.step();
+    }
+    (scratch, h)
+}
+
+/// The window at its default and its smallest size, in every language:
+/// no text reaches past an edge - the bar, the key hint, the windows.
 #[test]
 fn the_window_fits_in_every_language() {
     if !support::gpu_available() {
         return;
     }
     let _g = LANG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let size = egui::vec2(1280.0, 800.0);
-    for lang in Lang::ALL {
-        let scratch = support::Scratch::new(&format!("i18n-{}", lang.code()));
-        // (the language before the window: the machine island's and the
-        // islands' names are made at the start, in it)
-        i18n::load(CATALOGS, lang);
-        let mut h = support::harness(support::options(&scratch), size);
-        support::settle(&mut h);
-        for step in 0..5 {
-            {
-                let app = h.state_mut();
-                app.settings_open = step == 1;
-                app.teleport_open = step == 2;
-                app.sources_open = step == 3;
-                app.help_open = step == 4;
-            }
-            for _ in 0..4 {
-                h.step();
-            }
-            let width = size.x;
-            let mut over = Vec::new();
-            let mut walk = |shape: &egui::Shape| {
-                fn go(s: &egui::Shape, width: f32, out: &mut Vec<String>) {
-                    match s {
-                        egui::Shape::Text(t) => {
-                            let right = t.pos.x + t.galley.size().x;
-                            if right > width + 1.0 {
-                                out.push(format!("{:?}", t.galley.text()));
-                            }
-                        }
-                        egui::Shape::Vec(v) => v.iter().for_each(|s| go(s, width, out)),
-                        _ => {}
+    let mut all = Vec::new();
+    for size in [egui::vec2(1280.0, 800.0), egui::vec2(640.0, 420.0)] {
+        for lang in Lang::ALL {
+            // (the language before the window: the machine island's and the
+            // islands' names are made at the start, in it)
+            i18n::load(CATALOGS, lang);
+            let (_scratch, mut h) = fit_window(&format!("i18n-{}-{}", lang.code(), size.x), size);
+            for step in 0..5 {
+                {
+                    let app = h.state_mut();
+                    app.settings_open = step == 1;
+                    app.teleport_open = step == 2;
+                    app.sources_open = step == 3;
+                    app.help_open = step == 4;
+                }
+                for _ in 0..4 {
+                    h.step();
+                }
+                let name = ["main", "settings", "teleport", "sources", "keys"][step];
+                if let Ok(dir) = std::env::var("AFM_SHOTS") {
+                    let _ = std::fs::create_dir_all(&dir);
+                    if let Ok(img) = h.render() {
+                        let _ = img.save(format!("{dir}/{name}-{}-{}.png", size.x, lang.code()));
                     }
                 }
-                go(shape, width, &mut over);
-            };
-            for c in &h.output().shapes {
-                walk(&c.shape);
-            }
-            assert!(
-                over.is_empty(),
-                "{}: step {step}: text reaches past the right edge: {over:?}",
-                lang.code()
-            );
-            if let Ok(dir) = std::env::var("AFM_SHOTS") {
-                let name = ["main", "settings", "teleport", "sources", "keys"][step];
-                let _ = std::fs::create_dir_all(&dir);
-                if let Ok(img) = h.render() {
-                    let _ = img.save(format!("{dir}/{name}-{}.png", lang.code()));
-                }
+                let (over, seen) = cut_texts(&mut h, size.x);
+                assert!(seen > 5, "{}: {name}: only {seen} texts seen", lang.code());
+                all.extend(
+                    over.into_iter()
+                        .map(|t| format!("{} {} {name}: {t}", size.x, lang.code())),
+                );
             }
         }
     }
     i18n::load(CATALOGS, Lang::En);
+    assert!(all.is_empty(), "text past an edge:\n{}", all.join("\n"));
+}
+
+/// The test above does find a cut: with every English text eight times as
+/// long, texts reach past the smallest window's edges.
+#[test]
+fn a_text_that_is_too_long_is_found() {
+    if !support::gpu_available() {
+        return;
+    }
+    let _g = LANG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let long: String = include_str!("../i18n/en.tsv")
+        .lines()
+        .map(|l| match l.split_once('\t') {
+            Some((key, text)) => format!("{key}\t{}\n", [text; 8].join(" ")),
+            None => format!("{l}\n"),
+        })
+        .collect();
+    let catalogs: &'static [(Lang, &'static str)] =
+        Box::leak(Box::new([(Lang::En, &*long.leak())]));
+    i18n::load(catalogs, Lang::En);
+    let size = egui::vec2(640.0, 420.0);
+    let (_scratch, mut h) = fit_window("i18n-long", size);
+    let (over, _) = cut_texts(&mut h, size.x);
+    i18n::load(CATALOGS, Lang::En);
+    assert!(!over.is_empty(), "the check finds nothing");
 }
 
 /// A language chosen in Settings is the window's at the next frame.
