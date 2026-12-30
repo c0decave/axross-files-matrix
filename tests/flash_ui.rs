@@ -528,14 +528,15 @@ fn random_input_at(fps: f32) {
 
 /// Seeds a sweep found over the bound, their input delivered as a window
 /// delivers it: the heights switched while flying low grew the buildings
-/// beside the eye (1184, C 17 - the guard did not see lines so fine) and a
-/// wheel spun over the viewer's text (1019).
+/// beside the eye (1184, C 17 - the guard did not see lines so fine), a
+/// wheel spun over the viewer's text (1019, 1037) and the inspector laid
+/// out anew at once for another file (1187, 1222).
 #[test]
 fn random_input_in_a_window_s_frames_stays_calm() {
     if !support::gpu_available() {
         return;
     }
-    for seed in [1019, 1184, 1193] {
+    for seed in [1019, 1037, 1184, 1187, 1193, 1222] {
         let r = random_input(60.0, SMALLEST, 8.0, seed, true);
         assert!(r.c[0] <= 3 && r.c[1] <= 3, "seed {seed}: {r:?}");
     }
