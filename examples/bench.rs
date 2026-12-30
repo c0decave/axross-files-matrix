@@ -201,6 +201,7 @@ fn main() {
                         dt: 1.0 / 60.0,
                         msaa: true,
                         cut: 0,
+                        scrolling: false,
                         moving: true,
                         bloom: true,
                         sky: true,

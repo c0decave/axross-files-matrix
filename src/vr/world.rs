@@ -1544,6 +1544,7 @@ impl Headset {
                 dt,
                 msaa,
                 cut: self.cuts,
+                scrolling: false,
                 moving,
                 bloom: true,
                 sky: true,

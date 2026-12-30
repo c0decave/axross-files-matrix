@@ -228,6 +228,9 @@ pub struct FrameData {
     /// The view moves (a flight, a turn, a zoom, a jump): the flash guard
     /// counts only what changes at the same moment then ([`crate::flash`]).
     pub moving: bool,
+    /// What egui draws is being scrolled or dragged by hand
+    /// ([`FlashGuard::scrolling`]).
+    pub scrolling: bool,
     /// The bloom passes (false: skipped - the benchmark's `--no-bloom`).
     pub bloom: bool,
     /// The sky and its rain (false: skipped - the benchmark's `--no-sky`).
@@ -281,6 +284,7 @@ struct Staging {
     dt: f32,
     /// The view moved in any of them.
     moving: bool,
+    scrolling: bool,
     /// The grid it measured.
     grid: Grid,
 }
@@ -355,6 +359,7 @@ pub struct Renderer {
     guard: FlashGuard,
     pending_dt: f32,
     pending_moving: bool,
+    pending_scrolling: bool,
     /// The jumps ([`FrameData::cut`]) and the cross-fade
     /// ([`Overlay::fade_id`]) of the last frame painted, and how far that
     /// cross-fade was as shown.
@@ -929,6 +934,7 @@ impl Renderer {
                 state: Arc::new(AtomicU8::new(FREE)),
                 dt: 0.0,
                 moving: false,
+                scrolling: false,
                 grid: Grid::default(),
             })
             .collect();
@@ -961,6 +967,7 @@ impl Renderer {
             guard: FlashGuard::new(),
             pending_dt: 0.0,
             pending_moving: false,
+            pending_scrolling: false,
             cuts_seen: 0,
             fade_id: 0,
             fade_shown: 1.0,
@@ -1316,6 +1323,7 @@ impl Renderer {
                         .map(|v| crate::flash::resample(&v, grid, to));
                     let dt = st.dt;
                     self.guard.moving = st.moving;
+                    self.guard.scrolling = st.scrolling;
                     let over = crate::flash::Over {
                         top: &top,
                         bottom: &bottom,
@@ -1589,6 +1597,7 @@ impl Renderer {
         if f.guard && !self.xr {
             self.pending_dt += f.dt;
             self.pending_moving |= f.moving || cut;
+            self.pending_scrolling |= f.scrolling;
             post(
                 encoder,
                 "afm luma",
@@ -1626,6 +1635,8 @@ impl Renderer {
                 st.grid = self.guard.grid;
                 st.dt = self.pending_dt;
                 st.moving = self.pending_moving;
+                st.scrolling = self.pending_scrolling;
+                self.pending_scrolling = false;
                 self.pending_dt = 0.0;
                 self.pending_moving = false;
                 st.state.store(COPIED, Ordering::Release);

@@ -562,6 +562,7 @@ pub fn run(opts: &BenchOptions) -> Result<BenchReport, String> {
             // (the low detail draws one sample a pixel, as the window does)
             msaa: opts.msaa && !opts.low_detail,
             cut: 0,
+            scrolling: false,
             moving: true,
             bloom: opts.bloom,
             sky: opts.sky,

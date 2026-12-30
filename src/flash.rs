@@ -327,6 +327,11 @@ pub struct FlashGuard {
     /// same moment counts then - over a few frames, motion changes cells
     /// one after another, which is no flash.
     pub moving: bool,
+    /// What egui draws is being scrolled or dragged by hand (set before
+    /// each frame): a field it covers is veiled at its first transition -
+    /// content jumping under the hand can flash faster than the veil's
+    /// measure comes back.
+    pub scrolling: bool,
     /// The time since the last frame the guard took, and the time towards
     /// the next: above 60 Hz it takes a frame every sixtieth of a second
     /// ([`SAMPLE`]), as a 60 Hz display shows the picture.
@@ -412,6 +417,7 @@ impl FlashGuard {
             started: false,
             engaged: 0,
             moving: false,
+            scrolling: false,
             since: 0.0,
             phase: 0.0,
             known: None,
@@ -569,6 +575,7 @@ impl FlashGuard {
                 .fast
                 .get_or_insert_with(|| Box::new(FlashGuard::per_frame(grid)));
             fast.moving = self.moving;
+            fast.scrolling = self.scrolling;
             let before = fast.engaged;
             let [l, r, t, b] = &self.shown;
             let shown_over = over_n.map(|o| Over {
@@ -932,9 +939,8 @@ impl FlashGuard {
             let covered = field(8) as f32;
             let count = f.times.len();
             let ui_fast = covered >= cells * AREA
-                && count >= 2
-                && f.times[count - 1] == now
-                && now - f.times[count - 2] <= UI_FAST;
+                && f.times.last() == Some(&now)
+                && (self.scrolling || (count >= 2 && now - f.times[count - 2] <= UI_FAST));
             if ui_fast {
                 if f.level == 0.0 {
                     self.engaged += 1;
