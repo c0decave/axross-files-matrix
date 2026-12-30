@@ -191,15 +191,15 @@ pub struct Overlay {
     /// Nothing drawn this frame: the last overlay stays (a texture egui
     /// had not made yet - egui draws the shapes itself for that frame).
     pub keep: bool,
-    /// A cross-fade from what was shown begins now (the viewer's content
-    /// jumped: a page, a scroll by the keys).
-    pub fade_start: bool,
+    /// The changes of the window asked to cross-fade, counted: when the
+    /// count differs from the one drawn last, what is shown now is what the
+    /// new content fades in over. A count, not a "begins now": the frame a
+    /// change came in may never be painted (egui lays a window out twice
+    /// when it first opens and paints the second pass only), and the
+    /// renderer alone knows what was shown.
+    pub fade_id: u64,
     /// How far the cross-fade is (1: the new content only).
     pub fade: f32,
-    /// When a cross-fade begins: how far the one before had come (1: it
-    /// was over - the new one fades from the last overlay; less: from the
-    /// mix shown).
-    pub fade_from: f32,
 }
 
 /// Where the window leaves a frame's [`Overlay`] for the paint callback
@@ -220,10 +220,11 @@ pub struct FrameData {
     /// Smooth edges: the scene drawn with four samples a pixel (where the
     /// GPU can).
     pub msaa: bool,
-    /// The camera jumped (a teleport): the veil's ground is set to black -
-    /// what the guard softens fades through black, never towards a ghost of
-    /// the view before.
-    pub cut: bool,
+    /// The camera's jumps (teleports), counted: at a new one the veil's
+    /// ground is set to black - what the guard softens fades through black,
+    /// never towards a ghost of the view before. A count, as
+    /// [`Overlay::fade_id`] is.
+    pub cut: u64,
     /// The view moves (a flight, a turn, a zoom, a jump): the flash guard
     /// counts only what changes at the same moment then ([`crate::flash`]).
     pub moving: bool,
@@ -354,6 +355,14 @@ pub struct Renderer {
     guard: FlashGuard,
     pending_dt: f32,
     pending_moving: bool,
+    /// The jumps ([`FrameData::cut`]) and the cross-fade
+    /// ([`Overlay::fade_id`]) of the last frame painted, and how far that
+    /// cross-fade was as shown.
+    cuts_seen: u64,
+    fade_id: u64,
+    fade_shown: f32,
+    /// The overlay's pictures were just made: nothing in them to fade from.
+    overlay_fresh: bool,
     linear_target: bool,
     /// egui's renderer of its own for the [`Overlay`] (made at the first),
     /// and the textures lent to it: egui's id, the texture, its id here.
@@ -952,6 +961,10 @@ impl Renderer {
             guard: FlashGuard::new(),
             pending_dt: 0.0,
             pending_moving: false,
+            cuts_seen: 0,
+            fade_id: 0,
+            fade_shown: 1.0,
+            overlay_fresh: true,
             linear_target: target.is_srgb(),
             overlay_egui: None,
             overlay_textures: Vec::new(),
@@ -1189,6 +1202,7 @@ impl Renderer {
             self.group_all(device, [&persist[0], d, &history[1], d], ov, &persist[1]),
         ];
         self.fresh = true;
+        self.overlay_fresh = true;
         self.targets = Some(Targets {
             size,
             frame,
@@ -1353,7 +1367,8 @@ impl Renderer {
         // (a third of a second: the veil's ground holds a flicker of a few
         // a second still)
         g.params[3] = 1.0 - (-f.dt.max(0.001) / 0.3).exp();
-        if f.cut {
+        let cut = std::mem::replace(&mut self.cuts_seen, f.cut) != f.cut;
+        if cut {
             // (after a cut the ground is the new view at once: a veil
             // never shows the place left, nor black for long)
             g.params[3] = 1.0;
@@ -1367,7 +1382,7 @@ impl Renderer {
         if fresh {
             g.params[3] = 1.0;
         }
-        let share = if f.cut || vivid || fresh || self.xr {
+        let share = if cut || vivid || fresh || self.xr {
             1.0
         } else {
             (f.dt * 60.0).clamp(0.05, 1.0)
@@ -1386,7 +1401,7 @@ impl Renderer {
         ];
         if let Some(o) = overlay {
             g.overlay = [1.0, o.fade.clamp(0.0, 1.0), fw, fh];
-            g.fade[0] = o.fade_from.clamp(0.0, 1.0);
+            g.fade[0] = self.fade_shown;
             self.draw_overlay(device, queue, encoder, o, frame);
             self.overlay_on = true;
         } else if self.xr {
@@ -1425,7 +1440,7 @@ impl Renderer {
         let Some(t) = self.targets.as_mut() else {
             return;
         };
-        if f.cut {
+        if cut {
             for h in &t.history {
                 let _ = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("afm history cleared (a cut)"),
@@ -1573,7 +1588,7 @@ impl Renderer {
         t.current = 1 - cur;
         if f.guard && !self.xr {
             self.pending_dt += f.dt;
-            self.pending_moving |= f.moving || f.cut;
+            self.pending_moving |= f.moving || cut;
             post(
                 encoder,
                 "afm luma",
@@ -1639,11 +1654,11 @@ impl Renderer {
         let Some(t) = self.targets.as_ref() else {
             return;
         };
-        if o.fade_start {
+        if o.fade_id != self.fade_id && !self.overlay_fresh {
             // (what was shown is what the new content fades in over: the
             // last overlay - or, a cross-fade under way, the mix of the two
             // as shown)
-            let from = if o.fade_from < 0.999 {
+            let from = if self.fade_shown < 0.999 {
                 {
                     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                         label: Some("afm overlay mix"),
@@ -1671,6 +1686,8 @@ impl Renderer {
                 t.overlay[0].size(),
             );
         }
+        self.fade_id = o.fade_id;
+        self.fade_shown = o.fade.clamp(0.0, 1.0);
         if o.keep {
             return;
         }
@@ -1741,6 +1758,16 @@ impl Renderer {
             })
             .forget_lifetime();
         r.render(&mut pass, &prims, &screen);
+        drop(pass);
+        // (new pictures: the same on both sides of a cross-fade - one under
+        // way across a resize never fades from an empty picture)
+        if std::mem::take(&mut self.overlay_fresh) {
+            encoder.copy_texture_to_texture(
+                t.overlay[0].as_image_copy(),
+                t.overlay[1].as_image_copy(),
+                t.overlay[0].size(),
+            );
+        }
     }
 
     /// Whether the last frame laid egui's drawing over the picture.

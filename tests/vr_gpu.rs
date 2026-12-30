@@ -429,7 +429,7 @@ fn run_city(sc: Scene<'_>) -> Option<Run> {
                 guard: true,
                 dt,
                 msaa: false,
-                cut: false,
+                cut: 0,
                 moving: fly > 0.0,
                 bloom: true,
                 sky: true,

@@ -1071,10 +1071,9 @@ pub struct App {
     /// When the viewer's content last jumped (a page, a scroll by the
     /// keys).
     /// What egui draws cross-fades ([`App::cross_fade`]): since when,
-    /// whether it begins this frame, and how far the one before had come.
+    /// and how many have begun.
     ui_fade_at: f32,
-    ui_fade_start: bool,
-    ui_fade_from: f32,
+    ui_fade_id: u64,
     /// The tests': the viewer's jumps shown at once, not half a second
     /// apart (the flash guard alone between them and the eye).
     pub viewer_jumps_free: bool,
@@ -1123,8 +1122,10 @@ pub struct App {
     pub axross: Axross,
     /// The beams need placing again (an island moved).
     beams_dirty: bool,
-    /// The camera jumped this frame (the veil's ground is cleared).
+    /// The camera jumped this frame (the veil's ground is cleared), and
+    /// how often it has ([`render::FrameData::cut`]).
     cut: bool,
+    cuts: u64,
     /// Until the camera is moved by hand, it frames the biggest city (the
     /// first view): which island and at which size it framed.
     pub auto_frame: bool,
@@ -1425,8 +1426,7 @@ impl App {
             overlay_frame: None,
             drawn: Vec::new(),
             ui_fade_at: f32::MIN,
-            ui_fade_start: false,
-            ui_fade_from: 1.0,
+            ui_fade_id: 0,
             viewer_jumps_free: false,
             ui_state: 0,
             overlay_kept: 0,
@@ -1455,6 +1455,7 @@ impl App {
             axross: Axross::Looking,
             beams_dirty: false,
             cut: false,
+            cuts: 0,
             auto_frame: true,
             framed: None,
             frame_on: None,
@@ -6333,7 +6334,10 @@ impl App {
             // (the low detail draws one sample a pixel: on a weaker GPU,
             // and a software renderer, the most of a frame's cost)
             msaa: self.settings.msaa && !self.settings.low_detail,
-            cut: std::mem::take(&mut self.cut),
+            cut: {
+                self.cuts += u64::from(std::mem::take(&mut self.cut));
+                self.cuts
+            },
             moving: self.view_moving(),
             bloom: true,
             sky: true,

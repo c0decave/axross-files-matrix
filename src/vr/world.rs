@@ -633,6 +633,8 @@ pub struct Headset {
     clock: f32,
     flow: [f32; 4],
     motion: f32,
+    /// The rig's jumps, counted ([`FrameData::cut`]).
+    cuts: u64,
     last_cam: Option<(Vec3, f32, f32)>,
     last_world_turn: Option<Quat>,
     pub panel_quad: Option<Quad>,
@@ -733,6 +735,7 @@ impl Headset {
             clock: 0.0,
             flow: [0.0; 4],
             motion: 0.0,
+            cuts: 0,
             last_cam: None,
             last_world_turn: None,
             panel_quad: None,
@@ -1302,6 +1305,7 @@ impl Headset {
             pitch,
             ..Default::default()
         };
+        self.cuts += u64::from(moved.cut);
         let turn_before = self.flow[3];
         self.flow = crate::app::view_flow(self.flow, self.last_cam, &cam, dt, moved.cut);
         // (the turn: the head's - from its pose, roll and all - and the
@@ -1539,7 +1543,7 @@ impl Headset {
                 guard: true,
                 dt,
                 msaa,
-                cut: moved.cut,
+                cut: self.cuts,
                 moving,
                 bloom: true,
                 sky: true,

@@ -116,8 +116,7 @@ impl App {
                 }
             }
         }
-        let fade_start = std::mem::take(&mut self.ui_fade_start);
-        let fade_from = self.ui_fade_from;
+        let fade_id = self.ui_fade_id;
         let fade = ((self.time() - self.ui_fade_at) / viewer_ui::FADE).clamp(0.0, 1.0);
         if fade < 1.0 {
             ctx.request_repaint_after(Duration::from_millis(16));
@@ -144,9 +143,8 @@ impl App {
                 textures,
                 pixels_per_point: ppp,
                 keep: false,
-                fade_start,
+                fade_id,
                 fade,
-                fade_from,
             }
         } else {
             render::Overlay {
@@ -154,9 +152,8 @@ impl App {
                 textures: Vec::new(),
                 pixels_per_point: ppp,
                 keep: true,
-                fade_start,
+                fade_id,
                 fade,
-                fade_from,
             }
         };
         if let Ok(mut s) = f.slot.lock() {
@@ -179,16 +176,10 @@ impl App {
     /// cross-fades into it over [`viewer_ui::FADE`] - never a change at
     /// once.
     pub(super) fn cross_fade(&mut self) {
-        let now = self.time();
-        // (one under way: the new begins from the mix shown now - taken at
-        // the first call of a frame: a second in the same frame, which
-        // would find a fade just begun and start from the snapshot of the
-        // one before, an old picture, changes nothing)
-        if !self.ui_fade_start {
-            self.ui_fade_from = ((now - self.ui_fade_at) / viewer_ui::FADE).clamp(0.0, 1.0);
-        }
-        self.ui_fade_at = now;
-        self.ui_fade_start = true;
+        // (what it fades from is what the renderer painted last - the mix
+        // of a cross-fade under way too: src/render/mod.rs)
+        self.ui_fade_at = self.time();
+        self.ui_fade_id += 1;
     }
 
     /// Whether `w` is open now.
