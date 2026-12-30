@@ -15,6 +15,7 @@ mod support;
 
 use axross_files_matrix::app::App;
 use egui_kittest::Harness;
+use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use support::m11::{M11, Reading};
 use support::{Scratch, options};
 
@@ -50,7 +51,43 @@ fn files(root: &std::path::Path) {
     }
 }
 
-fn window(name: &str, fps: f32, size: egui::Vec2) -> (Scratch, Harness<'static, App>) {
+/// Anonymous mode is the process's, not one window's, and random input
+/// clicks it on (the bar's badge): the tests here run at once, and another
+/// window's viewer then refused to open ("no text" in CI: viewer None,
+/// anonymous true). Random input runs alone; the others run beside each
+/// other.
+static ANONYMOUS: RwLock<()> = RwLock::new(());
+
+/// What a test's window holds while it lives.
+struct Held {
+    _files: Scratch,
+    _anonymous: Anonymous,
+}
+
+enum Anonymous {
+    Off {
+        _others: RwLockReadGuard<'static, ()>,
+    },
+    Clicked {
+        _alone: RwLockWriteGuard<'static, ()>,
+    },
+}
+
+impl Anonymous {
+    fn off() -> Anonymous {
+        Anonymous::Off {
+            _others: ANONYMOUS.read().unwrap_or_else(|e| e.into_inner()),
+        }
+    }
+
+    fn clicked() -> Anonymous {
+        Anonymous::Clicked {
+            _alone: ANONYMOUS.write().unwrap_or_else(|e| e.into_inner()),
+        }
+    }
+}
+
+fn window(name: &str, fps: f32, size: egui::Vec2) -> (Held, Harness<'static, App>) {
     window_over(name, fps, size, false)
 }
 
@@ -61,7 +98,17 @@ fn window_over(
     fps: f32,
     size: egui::Vec2,
     city: bool,
-) -> (Scratch, Harness<'static, App>) {
+) -> (Held, Harness<'static, App>) {
+    window_held(Anonymous::off(), name, fps, size, city)
+}
+
+fn window_held(
+    anonymous: Anonymous,
+    name: &str,
+    fps: f32,
+    size: egui::Vec2,
+    city: bool,
+) -> (Held, Harness<'static, App>) {
     let s = Scratch::new(&format!("flashui-{name}-{fps}-{}", size.x));
     std::fs::create_dir_all(s.0.join("config")).unwrap();
     std::fs::write(s.0.join("config/settings.json"), br#"{"hint_seen": true}"#).unwrap();
@@ -85,7 +132,11 @@ fn window_over(
     o.lod_frame_ms = Some(25.0);
     let mut h = support::harness(o, size);
     support::settle(&mut h);
-    (s, h)
+    let held = Held {
+        _files: s,
+        _anonymous: anonymous,
+    };
+    (held, h)
 }
 
 fn key(h: &mut Harness<'static, App>, key: egui::Key, repeat: bool) {
@@ -430,21 +481,21 @@ fn a_wheel_spun_over_the_viewer_stays_calm() {
             for _ in 0..(1.5 * fps) as usize {
                 frame(&mut h);
             }
-            // (the file is read on a worker, by the real clock: a busy machine may need longer
-            // than these frames, which run as fast as they are drawn)
-            let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
-            let at = loop {
-                let v = h.state_mut().viewer.as_ref().and_then(|v| v.drawn);
-                if let Some((r, ..)) = v {
-                    break r.center();
-                }
-                assert!(
-                    std::time::Instant::now() < end,
-                    "{fps} fps: the viewer shows no text"
+            // (the reading is waited for each frame: `settle_reads`)
+            let anonymous = axross_files_matrix::anon::on();
+            let a = h.state_mut();
+            let Some((shown, ..)) = a.viewer.as_ref().and_then(|v| v.drawn) else {
+                let why = match &a.viewer {
+                    None => "no viewer: V opened none",
+                    Some(v) if v.view.is_none() => "the file is still being read",
+                    Some(_) => "the file is read and the panel not drawn",
+                };
+                panic!(
+                    "{fps} fps: {why} (a file chosen: {}, anonymous: {anonymous})",
+                    a.selected.is_some()
                 );
-                std::thread::sleep(std::time::Duration::from_millis(5));
-                frame(&mut h);
             };
+            let at = shown.center();
             h.input_mut().events.push(egui::Event::PointerMoved(at));
             frame(&mut h);
             let notches = 240.0 / fps;
@@ -644,7 +695,13 @@ fn k_ev(key: egui::Key, pressed: bool, repeat: bool) -> egui::Event {
 /// `step`: the program's simulated clock then runs ahead of what is shown,
 /// and frames with a change go unpainted).
 fn random_input(fps: f32, size: egui::Vec2, seconds: f32, seed: u64, as_window: bool) -> Reading {
-    let (_s, mut h) = window(&format!("random-{seed}"), fps, size);
+    let (_s, mut h) = window_held(
+        Anonymous::clicked(),
+        &format!("random-{seed}"),
+        fps,
+        size,
+        false,
+    );
     h.state_mut().run_search("scan-");
     h.state_mut().finish_search();
     let mut rng = Lcg(seed);
