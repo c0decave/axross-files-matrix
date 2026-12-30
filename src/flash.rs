@@ -799,13 +799,15 @@ impl FlashGuard {
         // walk over its hundred cells; the guard's cost a frame in VR was
         // 3.7 ms at a headset's field of view - review 12, H-4)
         let w1 = gw + 1;
-        let mut counts = vec![[0u32; 8]; w1 * (gh + 1)];
+        let mut counts = vec![[0u32; 9]; w1 * (gh + 1)];
         let mut sums = vec![0.0f64; w1 * (gh + 1)];
         for y in 0..gh {
             for x in 0..gw {
                 let i = y * gw + x;
-                // ([up, down] lately, by channel; then at the same moment)
-                let mut c = [0u32; 8];
+                // ([up, down] lately, by channel; then at the same moment;
+                // and whether egui's drawing covers the cell)
+                let mut c = [0u32; 9];
+                c[8] = u32::from(fixed[i]);
                 for (j, tracks) in [&self.lum, &self.red].into_iter().enumerate() {
                     let t = &tracks[i];
                     if now - t.when <= AT_ONCE {
@@ -833,7 +835,7 @@ impl FlashGuard {
                     }
                 }
                 let a = (y + 1) * w1 + x + 1;
-                for q in 0..8 {
+                for q in 0..9 {
                     counts[a][q] =
                         c[q] + counts[a - 1][q] + counts[a - w1][q] - counts[a - w1 - 1][q];
                 }
@@ -927,10 +929,7 @@ impl FlashGuard {
             }
             // (egui's drawing over a quarter of the field or more, and its
             // second transition within a fifth of a second: the veil now)
-            let covered = (y0..y0 + fh)
-                .flat_map(|y| (x0..x0 + fw).map(move |x| y * gw + x))
-                .filter(|&i| fixed[i])
-                .count() as f32;
+            let covered = field(8) as f32;
             let count = f.times.len();
             let ui_fast = covered >= cells * AREA
                 && count >= 2
