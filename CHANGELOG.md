@@ -3,7 +3,7 @@
 axross-files-matrix turns the data on your mountpoints into a 3D city you
 fly through, Matrix style, with real file access.
 
-## 0.2.3 - 2026-12-30
+## 0.2.3 - 2026-12-31
 
 Less flashing first (see *Fixed*); the automatic update check asks before it goes out;
 German, English, Polish and Spanish.

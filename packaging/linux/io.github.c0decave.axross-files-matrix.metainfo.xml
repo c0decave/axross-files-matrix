@@ -94,7 +94,7 @@
     </screenshot>
   </screenshots>
   <releases>
-    <release version="0.2.3" date="2026-12-30">
+    <release version="0.2.3" date="2026-12-31">
       <description>
         <p>Less flashing; German, English, Polish and Spanish; the automatic update check asks before it goes out; zbus 5.19.2.</p>
       </description>
